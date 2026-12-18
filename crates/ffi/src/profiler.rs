@@ -22,6 +22,9 @@ pub struct NeziaProfilerBus {
     /// 0 = false / 1 = true。
     pub muted: u8,
     pub _pad: [u8; 3],
+    /// 親 (出力先) バスの EntityId。マスターバス (ルート) は `parent_index = u32::MAX`。
+    pub parent_index: u32,
+    pub parent_generation: u32,
 }
 
 /// アクティブソース 1 本のプロファイル (core `ProfilerSource` の C ABI 形)。
@@ -43,8 +46,21 @@ pub struct NeziaProfilerSource {
     pub state: u8,
     /// 0 = false / 1 = true。
     pub is_virtual: u8,
-    pub _pad: [u8; 2],
+    /// 3D 空間演算が有効か。0 = false / 1 = true。0 のとき position は意味を持たない。
+    pub spatial: u8,
+    pub _pad: u8,
+    /// ワールド座標 (最後に適用された位置更新)。
+    pub position_x: f32,
+    pub position_y: f32,
+    pub position_z: f32,
 }
+
+// C# 側 (Nezia.Unity) の StructLayout と一致させるためサイズを固定する。
+// フィールドを追加したら Unity 側の構造体定義も合わせて更新すること。
+const _: () = {
+    assert!(size_of::<NeziaProfilerBus>() == 24);
+    assert!(size_of::<NeziaProfilerSource>() == 48);
+};
 
 /// プロファイラ publish の有効/無効を切り替える。
 ///
@@ -172,6 +188,8 @@ pub unsafe extern "C" fn nezia_profiler_copy_buses(
                 gain: src.gain,
                 muted: u8::from(src.muted),
                 _pad: [0; 3],
+                parent_index: src.parent_index,
+                parent_generation: src.parent_generation,
             };
         }
         count
@@ -213,7 +231,11 @@ pub unsafe extern "C" fn nezia_profiler_copy_sources(
                 sample_offset: src.sample_offset,
                 state: src.state,
                 is_virtual: u8::from(src.is_virtual),
-                _pad: [0; 2],
+                spatial: u8::from(src.spatial),
+                _pad: 0,
+                position_x: src.position[0],
+                position_y: src.position[1],
+                position_z: src.position[2],
             };
         }
         count

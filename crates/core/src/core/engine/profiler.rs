@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 use crate::bus::{BusWorld, MAX_BUSES};
 use crate::snapshot::ActiveSnapshot;
 use crate::source::{SourceState, SourceWorld};
+use crate::spatial::SpatialWorld;
 
 /// バス 1 本のプロファイル (dense 順)。
 #[derive(Debug, Clone, Copy, Default)]
@@ -26,6 +27,10 @@ pub struct ProfilerBus {
     /// 現在の線形ゲイン (Snapshot 補間中はその瞬間値)。
     pub gain: f32,
     pub muted: bool,
+    /// 親 (出力先) バスの EntityId。マスターバス (ルート) は `parent_index = u32::MAX`。
+    /// フロント側はこれでバスツリーを復元する。
+    pub parent_index: u32,
+    pub parent_generation: u32,
 }
 
 /// アクティブソース 1 本のプロファイル。
@@ -48,6 +53,10 @@ pub struct ProfilerSource {
     pub state: u8,
     /// virtualizer によって mix スキップされているか。
     pub is_virtual: bool,
+    /// 3D 空間演算が有効か。false のとき `position` は意味を持たない。
+    pub spatial: bool,
+    /// ワールド座標 (最後に適用された位置更新)。
+    pub position: [f32; 3],
 }
 
 /// サウンドスレッドが publish する 1 フレームぶんの一貫スナップショット。
@@ -102,6 +111,7 @@ pub(crate) fn publish_profiler_frame(
     channels: usize,
     bus_world: &BusWorld,
     source_world: &SourceWorld,
+    spatial_world: &SpatialWorld,
     active_snapshot: &ActiveSnapshot,
 ) {
     let frame = input.input_buffer_mut();
@@ -138,15 +148,28 @@ pub(crate) fn publish_profiler_frame(
     frame.buses.clear();
     let gains = bus_world.gains();
     let muteds = bus_world.muteds();
+    let parents = bus_world.output_bus_denses();
+    let master = bus_world.master_entity();
     for dense in 0..bus_world.len() {
         let Some(id) = bus_world.entity_at_dense(dense) else {
             continue;
+        };
+        // マスターは自己参照 (dense 0) を持つので、ルートとして u32::MAX を返す。
+        let (parent_index, parent_generation) = if id == master {
+            (u32::MAX, 0)
+        } else {
+            bus_world
+                .entity_at_dense(parents[dense] as usize)
+                .map(|b| (b.index, b.generation))
+                .unwrap_or((u32::MAX, 0))
         };
         frame.buses.push(ProfilerBus {
             index: id.index,
             generation: id.generation,
             gain: gains[dense],
             muted: muteds[dense],
+            parent_index,
+            parent_generation,
         });
     }
 
@@ -159,6 +182,9 @@ pub(crate) fn publish_profiler_frame(
     let buses = source_world.output_buses();
     let offsets = source_world.sample_offsets();
     let buffer_indices = source_world.audio_buffer_indices();
+    // SpatialWorld は SourceWorld と dense index を共有する (同時に push / swap_remove)。
+    let (pos_x, pos_y, pos_z) = spatial_world.position_slices();
+    let spatial_enableds = spatial_world.spatial_enableds();
     for dense in 0..source_world.len() {
         let Some(id) = source_world.entity_at_dense(dense) else {
             continue;
@@ -183,6 +209,11 @@ pub(crate) fn publish_profiler_frame(
                 SourceState::Pausing => 3,
             },
             is_virtual: virtuals[dense],
+            spatial: spatial_enableds.get(dense).copied().unwrap_or(false),
+            position: match (pos_x.get(dense), pos_y.get(dense), pos_z.get(dense)) {
+                (Some(&x), Some(&y), Some(&z)) => [x, y, z],
+                _ => [0.0; 3],
+            },
         });
     }
 
@@ -198,15 +229,95 @@ mod tests {
         let (mut input, mut output) = build_profiler_buffer(4);
         let bus_world = BusWorld::new();
         let source_world = SourceWorld::new();
+        let spatial_world = SpatialWorld::new();
         let active = ActiveSnapshot::new();
         // L=0.5 / R=-0.9 が最大になるインターリーブ列。
         let data = [0.1, -0.2, 0.5, -0.9, -0.3, 0.4];
-        publish_profiler_frame(&mut input, &data, 2, &bus_world, &source_world, &active);
+        publish_profiler_frame(
+            &mut input,
+            &data,
+            2,
+            &bus_world,
+            &source_world,
+            &spatial_world,
+            &active,
+        );
         let frame = output.read();
         assert_eq!(frame.master_peak, [0.5, 0.9]);
         // BusWorld::new() は Master 1 本を持つ。
         assert_eq!(frame.buses.len(), 1);
+        // マスターはルートなので親を持たない。
+        assert_eq!(frame.buses[0].parent_index, u32::MAX);
         assert!(frame.sources.is_empty());
         assert_eq!(frame.snapshot_fade_total, 0);
+    }
+
+    #[test]
+    fn bus_tree_and_source_position_published() {
+        use crate::bus::BusComponent;
+        use crate::source::SourceComponent;
+
+        let (mut input, mut output) = build_profiler_buffer(4);
+        let mut bus_world = BusWorld::new();
+        let master = bus_world.master_entity();
+        // Master ← Sfx ← Footsteps の 3 段ツリー。
+        let sfx = bus_world
+            .spawn(BusComponent {
+                gain: 1.0,
+                output_bus_dense: 0,
+            })
+            .expect("spawn sfx");
+        let sfx_dense = bus_world.resolve(sfx).expect("resolve sfx") as u32;
+        let footsteps = bus_world
+            .spawn(BusComponent {
+                gain: 0.5,
+                output_bus_dense: sfx_dense,
+            })
+            .expect("spawn footsteps");
+
+        let mut source_world = SourceWorld::new();
+        let mut spatial_world = SpatialWorld::new();
+        source_world
+            .spawn(SourceComponent::default())
+            .expect("spawn source");
+        spatial_world.push_defaults();
+        spatial_world.set_enabled(0, true);
+        spatial_world.set_position(0, [1.0, 2.0, -3.0]);
+
+        let active = ActiveSnapshot::new();
+        publish_profiler_frame(
+            &mut input,
+            &[0.0; 4],
+            2,
+            &bus_world,
+            &source_world,
+            &spatial_world,
+            &active,
+        );
+        let frame = output.read();
+
+        let find = |id: crate::entity::EntityId| {
+            frame
+                .buses
+                .iter()
+                .find(|b| b.index == id.index && b.generation == id.generation)
+                .copied()
+                .expect("bus in frame")
+        };
+        assert_eq!(find(master).parent_index, u32::MAX);
+        let sfx_p = find(sfx);
+        assert_eq!(
+            (sfx_p.parent_index, sfx_p.parent_generation),
+            (master.index, master.generation)
+        );
+        let fs_p = find(footsteps);
+        assert_eq!(
+            (fs_p.parent_index, fs_p.parent_generation),
+            (sfx.index, sfx.generation)
+        );
+
+        assert_eq!(frame.sources.len(), 1);
+        assert!(frame.sources[0].spatial);
+        assert_eq!(frame.sources[0].position, [1.0, 2.0, -3.0]);
     }
 }
