@@ -258,6 +258,10 @@ Profiler) に揃う。
 
 ## 0.2.0 までに実装する範囲
 
+> 以下の daemon スコープは全て完了済み。0.2.x ライン全体の区切り (プロファイラ基盤まで
+> 含めて 0.2.0、以降は 0.3.x) は [`roadmap.md`](../../roadmap/roadmap.md) の
+> 「直近の作業キュー」を正とする。
+
 詳細は [`roadmap.md`](../../roadmap/roadmap.md) の
 Phase 4-α / Phase 4-3 を参照。0.2.0 の到達目標は **Unity IP-6 Asset Preview を解除する
 最小スコープ (Tier 2)**:
@@ -265,9 +269,9 @@ Phase 4-α / Phase 4-3 を参照。0.2.0 の到達目標は **Unity IP-6 Asset P
 - [x] `proto/nezia/v1/daemon.proto` 確定 (+ `common.proto`)
 - [x] daemon binary 骨格 (gRPC server + port discovery file + parent PID 監視)
 - [x] `LoadBuffer` / `Play` / `Stop` (Tier 1 相当、`StopAll` / `Ping` を追加)
-- [ ] **`nezia-cli` — daemon gRPC を叩く front door** (`load` / `play` / `stop`、stdout JSON)
+- [x] **`nezia-cli` — daemon gRPC を叩く front door** (`load` / `play` / `stop`、stdout JSON。#50/#51)
 - [x] Bus tree / Mixer asset ロード (`LoadMixer` — バス木 + エフェクト 4 種 + Send/Sidechain、再ロードは破棄再構築)
-- [x] Clip-centric パラメータ反映 (`PlayRequest.clip` — priority / spatial / source effect chain / source send。custom attenuation curve は未対応)
+- [x] Clip-centric パラメータ反映 (`PlayRequest.clip` — priority / spatial / source effect chain / source send。custom attenuation curve も #62 で対応)
 - [x] Random Container プレビュー (`CreateContainer` / `PlayContainer` / `DestroyContainer`)
 - [x] `SubscribeEvents` (SourceStopped / PlayFailed / StreamingUnderrun / CaptureOverflow)
 
