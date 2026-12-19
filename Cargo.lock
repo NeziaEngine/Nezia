@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "nezia"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "cpal",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "nezia-daemon"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "nezia-ffi"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "csbindgen",
  "nezia",
