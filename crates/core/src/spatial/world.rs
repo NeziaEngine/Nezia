@@ -322,6 +322,20 @@ impl SpatialWorld {
         self.spatial_enabled[dense_index] = enabled;
     }
 
+    /// dense 配列の位置スライス (x, y, z) (プロファイラ publish で使用)。
+    #[inline]
+    #[must_use]
+    pub fn position_slices(&self) -> (&[f32], &[f32], &[f32]) {
+        (&self.positions_x, &self.positions_y, &self.positions_z)
+    }
+
+    /// dense 配列の 3D 有効フラグスライス (プロファイラ publish で使用)。
+    #[inline]
+    #[must_use]
+    pub fn spatial_enableds(&self) -> &[bool] {
+        &self.spatial_enabled
+    }
+
     /// ソースのワールド座標を設定する（密配列インデックスで指定）。
     pub fn set_position(&mut self, dense_index: usize, position: [f32; 3]) {
         self.positions_x[dense_index] = position[0];

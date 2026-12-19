@@ -394,6 +394,7 @@ impl AudioThread {
                 self.device_channels,
                 &self.bus_world,
                 &self.source_world,
+                &self.spatial_world,
                 &self.active_snapshot,
             );
         }

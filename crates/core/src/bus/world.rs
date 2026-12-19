@@ -278,6 +278,14 @@ impl BusWorld {
         &self.muted
     }
 
+    /// dense 配列の出力先バス (dense index) スライス (プロファイラ publish で使用)。
+    /// マスターバス (dense 0) は自己参照 (0) を持つ。
+    #[inline]
+    #[must_use]
+    pub fn output_bus_denses(&self) -> &[u32] {
+        &self.output_bus_dense
+    }
+
     /// dense index に対応する EntityId を取得する (プロファイラ publish で使用)。
     #[must_use]
     pub fn entity_at_dense(&self, dense_index: usize) -> Option<EntityId> {

@@ -315,6 +315,14 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
 
 現在地の非対称から導かれる優先順。上から着手する。
 
+**バージョンラインの区切り** (2026-12-18 決定):
+
+- **0.2.x = 項目 1〜5** — 「試聴 (M1) + 可視化基盤 (M3 IP-10)」まで。項目 5 の残スコープを
+  閉じた時点で 0.2.0 をリリースする。
+- **0.3.x = 項目 6 以降** — PlayScheduled 露出 / Sound Dictionary / Switch・Sequence /
+  Sound Cone (M3 差別化)。daemon の 0.3.x 検討事項 (Addressables 等のインメモリ
+  プレビュー、[daemon CONCEPT.md](../design/daemon/CONCEPT.md)) もこちらに含める。
+
 1. ~~**preview daemon — `daemon.proto` 確定 + daemon binary 骨格**~~ **(完了 #49)**
    gRPC server + port discovery file + parent PID 監視 + `LoadBuffer`/`Play`/`Stop`。
 2. ~~**`nezia-cli` — daemon gRPC を叩く薄いクライアント**~~ **(完了 #50/#51)**
@@ -332,15 +340,19 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
    Clip Effects/Sends 反映 (core #60 + Unity #71) / バイナリ同梱 Editor/Bin~ (core #61 +
    Unity #72) / カスタム減衰カーブ (core #62 + Unity #73) / 波形表示 (core #63 + Unity #74)。
    **M1「鳴らせる・試聴できる」が両トラックで完成。**
-5. **ランタイムプロファイラ FFI + デバッグビジュアライザ基盤** (M3、Unity IP-10) ← **次はここ (基盤済み)**
+5. **ランタイムプロファイラ FFI + デバッグビジュアライザ基盤** (M3、Unity IP-10) ← **次はここ (基盤済み)** — **0.2.x の最終項目**
    差別化機能より前。基盤は完了: triple buffer publish + FFI (core #65、OFF 時のサウンドスレッド
    追加コストは atomic load 1 回) と Profiler ウィンドウ (Unity #76)。0.N.x ラインの ffi 変更が
    Unity 同名ブランチへ自動で届くよう unity-release も追従させた (#66)。
    残スコープ: バスツリー (親子関係 publish + `NeziaMixerAsset` 名前解決) / ソース position・
-   Override 表示 (バス単位 dB メーターは任意)。共有メモリ side-channel (daemon CONCEPT.md
+   Override 表示 (バス単位 dB メーターは任意)。
+   - core 側: `ProfilerBus` に親バス (`parent_index/generation`、マスターは `u32::MAX`)、
+     `ProfilerSource` に `spatial` / `position` を追加し FFI まで露出 (実装中)。
+   - Unity 側: バス名は `NeziaMixerAsset` で、「どの Override が効いているか」は
+     Source 設定と Clip の差分で解決する (core は Override の概念を持たないため)。共有メモリ side-channel (daemon CONCEPT.md
    「将来拡張」) は Play 中のインプロセス FFI で足りるため、非 Play 時に daemon 状態を観る
    必要が出る M4 まで見送る。
-6. **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win)
+6. **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win) — **ここから 0.3.x**
 7. **Sound Dictionary 経路の整備** (M3、Unity IP-8)
 8. **Switch / Sequence Container** (M3)
 9. **Sound Cone (SP-11)** (M3)
