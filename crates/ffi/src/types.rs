@@ -240,20 +240,47 @@ impl NeziaSpawnSpatialInit {
     }
 }
 
-/// `nezia_source_batch_set_positions` の入力要素。
+/// エミッターのハンドル（`core::EmitterId` の ABI ミラー）。
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct NeziaSourcePositionUpdate {
-    pub source: NeziaEntityId,
-    pub position: NeziaVec3,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeziaEmitterId {
+    pub index: u32,
+    pub generation: u32,
 }
 
-/// SP-10: `nezia_source_batch_set_velocities` の入力要素。
+impl NeziaEmitterId {
+    pub(crate) const INVALID: Self = Self {
+        index: u32::MAX,
+        generation: 0,
+    };
+
+    #[inline]
+    pub(crate) fn from_core(id: nezia_core::EmitterId) -> Self {
+        Self {
+            index: id.index,
+            generation: id.generation,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_core(self) -> nezia_core::EmitterId {
+        nezia_core::EmitterId {
+            index: self.index,
+            generation: self.generation,
+        }
+    }
+}
+
+/// `nezia_emitter_batch_set_transforms` の入力要素 (`core::EmitterTransform` の ABI ミラー、44 B)。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct NeziaSourceVelocityUpdate {
-    pub source: NeziaEntityId,
+pub struct NeziaEmitterTransform {
+    pub emitter: NeziaEmitterId,
+    pub position: NeziaVec3,
+    /// 速度 (m/s)。ドップラーに使う。
     pub velocity: NeziaVec3,
+    /// 向き (正規化不要)。サウンドコーンに使う。
+    pub forward: NeziaVec3,
 }
 
 /// オーディオファイルのメタデータ（`nezia_audio_peek_metadata` の出力）。
@@ -297,8 +324,10 @@ impl NeziaEngineConfig {
     #[inline]
     pub(crate) fn to_core(self) -> EngineConfig {
         EngineConfig {
+            // エミッター上限は FFI 構造体にまだ載せていない (既定値を使う)。
             max_sources: self.max_sources as usize,
             max_physical_voices: self.max_physical_voices as usize,
+            ..EngineConfig::default()
         }
     }
 

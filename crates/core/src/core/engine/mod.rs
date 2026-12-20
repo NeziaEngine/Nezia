@@ -7,6 +7,7 @@ mod capture_api;
 mod container_api;
 mod effect_alloc;
 mod effect_api;
+mod emitter_api;
 mod live_params;
 mod metrics_api;
 mod notification_dispatch;
@@ -39,7 +40,10 @@ use crate::config::EngineConfig;
 use crate::container::ContainerWorld;
 use crate::core::bus_routing::BusRoutingMirror;
 use crate::effect::{EffectWorld, EffectWorlds};
-use crate::entity::{EntityId, SourcePositionUpdate, SourceVelocityUpdate};
+use crate::emitter::{
+    EmitterAllocator, EmitterReleaseState, EmitterResults, EmitterShared, EmitterWorld,
+};
+use crate::entity::EntityId;
 use crate::metrics::EngineMetrics;
 use crate::notification::{NOTIFICATION_RING_CAPACITY, Notification, VoiceEndState};
 use crate::snapshot::{Snapshot, SnapshotRegistry};
@@ -93,12 +97,12 @@ pub struct SoundEngine {
     pub(super) source_has_sends: Vec<u64>,
     /// リスナー姿勢の triple buffer 入力側（newest-wins, alloc 無し）。
     pub(super) listener_input: triple_buffer::Input<ListenerState>,
-    /// ソース位置更新の triple buffer 入力側（newest-wins, alloc 無し）。
-    /// 内部 Vec の容量は MAX_SOURCES で固定。clear + extend_from_slice で再確保なし。
-    pub(super) position_updates_input: triple_buffer::Input<Vec<SourcePositionUpdate>>,
-    /// SP-10: ソース速度更新の triple buffer 入力側（newest-wins, alloc 無し）。
-    /// position_updates と同じ運用（容量 MAX_SOURCES 固定、clear + extend_from_slice）。
-    pub(super) velocity_updates_input: triple_buffer::Input<Vec<SourceVelocityUpdate>>,
+    /// エミッターの発行・回収 (メインスレッド)。
+    pub(super) emitters: EmitterAllocator,
+    /// エミッターの姿勢 (atomic SoA)。メインが書き、サウンドスレッドが pass 1 で読む。
+    pub(super) emitter_shared: Arc<EmitterShared>,
+    /// destroy したエミッターのボイスが尽きたことの通知 (サウンドスレッドが立てる)。
+    pub(super) emitter_release: Arc<EmitterReleaseState>,
     /// cpal のストリームハンドル。Drop 時に再生が停止される。
     _stream: Stream,
     /// AudioBuffer のスロット管理。
@@ -165,9 +169,6 @@ pub struct SoundEngine {
     /// マスター出力キャプチャ SPSC リングの確保バイト (= capacity_samples * 4)。
     /// `device_sample_rate` × `device_channels` × `CAPTURE_RING_SECONDS` から init 時に算出。
     pub(super) capture_ring_bytes: u64,
-    /// 設定値の論理ソース上限 (`EngineConfig::max_sources`)。
-    /// `batch_set_source_positions` 等の入力切り捨て上限として参照する。
-    pub(super) max_sources: usize,
 }
 
 impl SoundEngine {
@@ -207,10 +208,8 @@ impl SoundEngine {
 
         let (listener_input, listener_output) =
             triple_buffer::triple_buffer(&ListenerState::default());
-        let (position_updates_input, position_updates_output) =
-            build_position_updates_buffer(config.max_sources);
-        let (velocity_updates_input, velocity_updates_output) =
-            build_velocity_updates_buffer(config.max_sources);
+        let emitter_shared = Arc::new(EmitterShared::new(config.max_emitters));
+        let emitter_release = Arc::new(EmitterReleaseState::new(config.max_emitters));
         let (source_snapshots_input, source_snapshots_output) =
             build_source_snapshots_buffer(config.max_sources);
         let (profiler_host, profiler_sink) = profiler::build_profiler_channel(config.max_sources);
@@ -266,11 +265,15 @@ impl SoundEngine {
         // Audio thread 側 World が確保している静的ヒープを memory_stats() 用に集計しておく。
         // `AudioThread::new` で move される前にこのタイミングでしか観測できない。
         // capacity 増加は audio thread 側で起こさない設計。
+        let emitter_world = EmitterWorld::new(config.max_emitters);
+        let emitter_results = EmitterResults::new(config.max_emitters);
         let audio_thread_static_bytes = (bus_world.memory_bytes()
             + source_world.memory_bytes()
             + spatial_world.memory_bytes()
             + effect_world.memory_bytes()
-            + effect_worlds.memory_bytes()) as u64;
+            + effect_worlds.memory_bytes()
+            + emitter_world.memory_bytes()
+            + emitter_results.memory_bytes()) as u64;
         let capture_ring_bytes = (capture_capacity_samples * std::mem::size_of::<f32>()) as u64;
 
         let mut audio_thread = AudioThread::new(
@@ -278,8 +281,10 @@ impl SoundEngine {
             notification_producer,
             Arc::clone(&end_state),
             listener_output,
-            position_updates_output,
-            velocity_updates_output,
+            emitter_world,
+            emitter_results,
+            Arc::clone(&emitter_shared),
+            Arc::clone(&emitter_release),
             source_snapshots_input,
             profiler_sink,
             profiler_enabled_audio,
@@ -320,8 +325,9 @@ impl SoundEngine {
             end_state,
             source_has_sends: vec![0; config.max_sources.div_ceil(64).max(1)],
             listener_input,
-            position_updates_input,
-            velocity_updates_input,
+            emitters: EmitterAllocator::with_capacity(config.max_emitters),
+            emitter_shared,
+            emitter_release,
             _stream: stream,
             buffer_pool: AudioBufferPool::new(shared_buffers),
             curve_registry: CurveRegistry::new(shared_curves),
@@ -347,7 +353,6 @@ impl SoundEngine {
             metrics,
             audio_thread_static_bytes,
             capture_ring_bytes,
-            max_sources: config.max_sources,
         })
     }
 
@@ -370,53 +375,4 @@ impl SoundEngine {
             false
         }
     }
-}
-
-/// ソース位置更新用の triple buffer を初期化する。
-///
-/// 全 3 スロットに `MAX_SOURCES` ぶんの capacity を確保しておくことで、
-/// メインスレッドの `clear + extend_from_slice` で再確保が起きないようにする。
-/// 入力側は publish 直後に空 Vec で 1 回 publish しておき、初回 `update()` で
-/// ダミー位置データが apply されるのを防ぐ。
-type PositionUpdatesIn = triple_buffer::Input<Vec<SourcePositionUpdate>>;
-type PositionUpdatesOut = triple_buffer::Output<Vec<SourcePositionUpdate>>;
-
-type VelocityUpdatesIn = triple_buffer::Input<Vec<SourceVelocityUpdate>>;
-type VelocityUpdatesOut = triple_buffer::Output<Vec<SourceVelocityUpdate>>;
-
-fn build_position_updates_buffer(max_sources: usize) -> (PositionUpdatesIn, PositionUpdatesOut) {
-    let positions_initial: Vec<SourcePositionUpdate> = vec![
-        SourcePositionUpdate {
-            source: EntityId {
-                index: 0,
-                generation: 0,
-            },
-            position: [0.0; 3],
-        };
-        max_sources
-    ];
-    let (mut input, mut output) = triple_buffer::triple_buffer(&positions_initial);
-    input.input_buffer_mut().clear();
-    input.publish();
-    output.update();
-    (input, output)
-}
-
-/// SP-10: ソース速度更新用の triple buffer を初期化する。`build_position_updates_buffer` と同パターン。
-fn build_velocity_updates_buffer(max_sources: usize) -> (VelocityUpdatesIn, VelocityUpdatesOut) {
-    let velocities_initial: Vec<SourceVelocityUpdate> = vec![
-        SourceVelocityUpdate {
-            source: EntityId {
-                index: 0,
-                generation: 0,
-            },
-            velocity: [0.0; 3],
-        };
-        max_sources
-    ];
-    let (mut input, mut output) = triple_buffer::triple_buffer(&velocities_initial);
-    input.input_buffer_mut().clear();
-    input.publish();
-    output.update();
-    (input, output)
 }

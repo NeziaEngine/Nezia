@@ -229,6 +229,7 @@ pub(crate) fn build_profiler_channel(max_sources: usize) -> (ProfilerHost, Profi
 ///
 /// 呼び出し側 (audio_thread) が `enabled` を確認してから呼ぶこと。
 /// alloc なし (capacity 済み Vec への clear + push のみ)。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish_profiler_frame(
     input: &mut ProfilerFrameIn,
     master_data: &[f32],
@@ -236,6 +237,7 @@ pub(crate) fn publish_profiler_frame(
     bus_world: &BusWorld,
     source_world: &SourceWorld,
     spatial_world: &SpatialWorld,
+    emitter_shared: &crate::emitter::EmitterShared,
     active_snapshot: &ActiveSnapshot,
 ) {
     let frame = input.input_buffer_mut();
@@ -307,7 +309,8 @@ pub(crate) fn publish_profiler_frame(
     let offsets = source_world.sample_offsets();
     let buffer_indices = source_world.audio_buffer_indices();
     // SpatialWorld は SourceWorld と dense index を共有する (同時に push / swap_remove)。
-    let (pos_x, pos_y, pos_z) = spatial_world.position_slices();
+    // 位置はボイスではなくエミッターが持つので、ボイスのエミッタースロットから引く。
+    let emitter_slots = spatial_world.emitter_slots();
     let spatial_enableds = spatial_world.spatial_enableds();
     for dense in 0..source_world.len() {
         let Some(id) = source_world.entity_at_dense(dense) else {
@@ -334,10 +337,9 @@ pub(crate) fn publish_profiler_frame(
             },
             is_virtual: virtuals[dense],
             spatial: spatial_enableds.get(dense).copied().unwrap_or(false),
-            position: match (pos_x.get(dense), pos_y.get(dense), pos_z.get(dense)) {
-                (Some(&x), Some(&y), Some(&z)) => [x, y, z],
-                _ => [0.0; 3],
-            },
+            position: emitter_slots
+                .get(dense)
+                .map_or([0.0; 3], |&slot| emitter_shared.position(slot)),
         });
     }
 
@@ -365,6 +367,7 @@ mod tests {
         let bus_world = BusWorld::new();
         let source_world = SourceWorld::new();
         let spatial_world = SpatialWorld::new();
+        let emitters = crate::emitter::EmitterShared::new(4);
         let active = ActiveSnapshot::new();
         let input = sink.input_mut().expect("installed after ensure_allocated");
         publish_profiler_frame(
@@ -374,6 +377,7 @@ mod tests {
             &bus_world,
             &source_world,
             &spatial_world,
+            &emitters,
             &active,
         );
         let frame = host.read();
@@ -402,6 +406,7 @@ mod tests {
         let bus_world = BusWorld::new();
         let source_world = SourceWorld::new();
         let spatial_world = SpatialWorld::new();
+        let emitters = crate::emitter::EmitterShared::new(4);
         let active = ActiveSnapshot::new();
         // L=0.5 / R=-0.9 が最大になるインターリーブ列。
         let data = [0.1, -0.2, 0.5, -0.9, -0.3, 0.4];
@@ -412,6 +417,7 @@ mod tests {
             &bus_world,
             &source_world,
             &spatial_world,
+            &emitters,
             &active,
         );
         let frame = output.read();
@@ -454,8 +460,10 @@ mod tests {
             .expect("spawn source");
         spatial_world.push_defaults();
         spatial_world.set_enabled(0, true);
-        spatial_world.set_position(0, [1.0, 2.0, -3.0]);
+        spatial_world.set_emitter_slot(0, 2);
 
+        let emitters = crate::emitter::EmitterShared::new(4);
+        emitters.set_vec(2, crate::emitter::Field::PosX, [1.0, 2.0, -3.0]);
         let active = ActiveSnapshot::new();
         publish_profiler_frame(
             &mut input,
@@ -464,6 +472,7 @@ mod tests {
             &bus_world,
             &source_world,
             &spatial_world,
+            &emitters,
             &active,
         );
         let frame = output.read();

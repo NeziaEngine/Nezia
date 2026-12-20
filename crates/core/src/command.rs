@@ -89,7 +89,12 @@ pub enum Command {
         priority: u8,
         /// spawn 時に書き込む spatial 設定。2D ソースは `SpawnSpatialInit::NONE`。
         spatial_init: SpawnSpatialInit,
+        /// ボイスが属するエミッターのスロット (位置を持たない音はグローバル = 0)。
+        emitter_slot: u32,
     },
+    /// エミッターを destroy する。ボイスが尽きた時点でサウンドスレッドが解放を通知する。
+    /// `stop = true` なら、そのエミッターのボイスをすべて停止する。
+    ReleaseEmitter { slot: u32, stop: bool },
     /// すべてのボイスを停止する。
     StopAll,
     /// バスを生成する。EntityId はメインスレッド側で事前計算済み。

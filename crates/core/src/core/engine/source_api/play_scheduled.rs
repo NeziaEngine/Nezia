@@ -13,6 +13,7 @@ use std::ffi::c_void;
 
 use crate::buffer_pool::BufferId;
 use crate::command::SpawnSpatialInit;
+use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 
 use super::super::SoundEngine;
@@ -202,8 +203,10 @@ impl SoundEngine {
         )
     }
 
-    /// 絶対 DSP frame 指定の予約再生 (FFI 用、**alloc なし**)。priority / spatial を同梱し、
-    /// `f` が `Some` なら自然終了時に C 関数コールバックを呼ぶ。`start_dsp_frame = 0` で即時再生。
+    /// エミッター上での再生 (FFI 用、**alloc なし**)。絶対 DSP frame 指定の予約再生と
+    /// priority / spatial を同梱し、`f` が `Some` なら自然終了時に C 関数コールバックを呼ぶ。
+    /// `start_dsp_frame = 0` で即時再生。位置はエミッターが持つ (ボイスは位置を持たない)。
+    /// エミッターが破棄済み・無効なら `None`。
     ///
     /// # Safety
     /// `f` / `user_data` は `poll_notifications()` で発火 (または破棄) されるまで有効である必要がある。
@@ -212,6 +215,7 @@ impl SoundEngine {
     pub unsafe fn play_with_handle_at_frame_native(
         &mut self,
         buffer: BufferId,
+        emitter: EmitterId,
         start_dsp_frame: u64,
         vol: f32,
         pitch: f32,
@@ -222,6 +226,9 @@ impl SoundEngine {
         f: Option<NativeFinishFn>,
         user_data: *mut c_void,
     ) -> Option<EntityId> {
+        if !self.emitters.is_live(emitter) {
+            return None;
+        }
         let index = self.buffer_pool.resolve(buffer)?;
         let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
         let callback = match f {
@@ -233,9 +240,43 @@ impl SoundEngine {
                 start_dsp_frame,
                 priority,
                 spatial_init,
+                emitter_slot: emitter.index,
                 ..VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping)
             },
             callback,
         )
+    }
+
+    /// エミッター上で再生を開始し、制御用ハンドルを返す (Rust 版、即時再生・コールバックなし)。
+    /// エミッターが破棄済み・無効なら `None`。
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn play_on_emitter(
+        &mut self,
+        buffer: BufferId,
+        emitter: EmitterId,
+        vol: f32,
+        pitch: f32,
+        bus: EntityId,
+        looping: bool,
+        priority: u8,
+        spatial_init: SpawnSpatialInit,
+    ) -> Option<EntityId> {
+        // SAFETY: コールバックを渡さないので user_data は使われない。
+        unsafe {
+            self.play_with_handle_at_frame_native(
+                buffer,
+                emitter,
+                0,
+                vol,
+                pitch,
+                bus,
+                looping,
+                priority,
+                spatial_init,
+                None,
+                std::ptr::null_mut(),
+            )
+        }
     }
 }

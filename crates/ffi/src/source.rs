@@ -6,26 +6,12 @@ use std::slice;
 use crate::engine::NeziaEngine;
 use crate::panic::{guard_entity, guard_result, guard_value};
 use crate::types::{
-    NeziaAttenuationModel, NeziaBufferId, NeziaEntityId, NeziaFinishCallback, NeziaResult,
-    NeziaSourcePositionUpdate, NeziaSpawnSpatialInit,
+    NeziaAttenuationModel, NeziaBufferId, NeziaEmitterId, NeziaEntityId, NeziaFinishCallback,
+    NeziaResult, NeziaSpawnSpatialInit,
 };
-use nezia_core::SourcePositionUpdate;
 
-// `NeziaSourcePositionUpdate` と `core::SourcePositionUpdate` は両方 `#[repr(C)]` で
-// `{ EntityId index/generation: u32, position: [f32;3] }` という同一バイト並びを持つ。
-// 下記 const アサーションが通る限り、FFI から受け取った配列を変換コピーなしで
-// そのまま core に渡せる。レイアウトを崩す変更があればここでコンパイルエラーになる。
 const _: () = {
     use core::mem::{align_of, size_of};
-    assert!(
-        size_of::<NeziaSourcePositionUpdate>() == size_of::<SourcePositionUpdate>(),
-        "NeziaSourcePositionUpdate と core::SourcePositionUpdate のサイズが一致しない"
-    );
-    assert!(
-        align_of::<NeziaSourcePositionUpdate>() == align_of::<SourcePositionUpdate>(),
-        "NeziaSourcePositionUpdate と core::SourcePositionUpdate のアラインが一致しない"
-    );
-    assert!(size_of::<NeziaSourcePositionUpdate>() == 20);
 
     // `NeziaEntityId` と `core::EntityId` のレイアウト一致を保証する。
     // batch query API（`nezia_source_batch_is_alive` 等）が `&[NeziaEntityId]` を
@@ -161,7 +147,10 @@ pub unsafe extern "C" fn nezia_source_play_to_bus_with_callback(
     })
 }
 
-/// 再生を開始し、制御用ハンドル（EntityId）を返す。失敗時は INVALID。
+/// エミッター上で再生を開始し、制御用ハンドル（EntityId）を返す。失敗時は INVALID。
+///
+/// 位置・速度・向きはボイスではなく `emitter` が持つ (`nezia_emitter_*`)。位置を持たない音は
+/// `nezia_engine_global_emitter()` を渡す。エミッターが破棄済み・無効なら INVALID。
 ///
 /// Source は 1 回の発音インスタンスを表す。バッファ末尾到達 (`looping = 0`) または
 /// `nezia_source_stop()` で despawn され、その時点で EntityId は無効化される。
@@ -188,6 +177,7 @@ pub unsafe extern "C" fn nezia_source_play_to_bus_with_callback(
 pub unsafe extern "C" fn nezia_source_play_with_handle(
     engine: *mut NeziaEngine,
     buffer: NeziaBufferId,
+    emitter: NeziaEmitterId,
     volume: f32,
     pitch: f32,
     bus: NeziaEntityId,
@@ -206,6 +196,7 @@ pub unsafe extern "C" fn nezia_source_play_with_handle(
         unsafe {
             engine.inner.play_with_handle_at_frame_native(
                 buffer.to_core(),
+                emitter.to_core(),
                 start_dsp_frame,
                 volume,
                 pitch,
@@ -614,39 +605,5 @@ pub unsafe extern "C" fn nezia_source_stop_many(
         } else {
             NeziaResult::QueueFull
         }
-    })
-}
-
-/// 複数ソースの位置を一括更新する（毎フレーム想定）。
-///
-/// # 安全性
-/// `updates_ptr` は `updates_len` 要素分の有効領域を指すこと。
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nezia_source_batch_set_positions(
-    engine: *mut NeziaEngine,
-    updates_ptr: *const NeziaSourcePositionUpdate,
-    updates_len: usize,
-) -> NeziaResult {
-    guard_result(|| {
-        let Some(engine) = (unsafe { engine.as_mut() }) else {
-            return NeziaResult::NullPointer;
-        };
-        if updates_len == 0 {
-            engine.inner.batch_set_source_positions(&[]);
-            return NeziaResult::Ok;
-        }
-        if updates_ptr.is_null() {
-            return NeziaResult::NullPointer;
-        }
-        // SAFETY:
-        // - `updates_ptr` は呼出側契約により `updates_len` 要素分の有効領域。
-        // - `NeziaSourcePositionUpdate` と `SourcePositionUpdate` は上の const アサーションで
-        //   レイアウト一致を保証しているので、要素ごとの再解釈はトリビアルに安全。
-        // これにより毎フレームの Vec alloc / 要素コピーがゼロになる（純粋なポインタ読み替え）。
-        let updates: &[SourcePositionUpdate] = unsafe {
-            slice::from_raw_parts(updates_ptr.cast::<SourcePositionUpdate>(), updates_len)
-        };
-        engine.inner.batch_set_source_positions(updates);
-        NeziaResult::Ok
     })
 }

@@ -101,6 +101,7 @@ fn stop_all_releases_every_slot() {
     let config = EngineConfig {
         max_sources: 64,
         max_physical_voices: 64,
+        ..EngineConfig::default()
     };
     let Ok(mut engine) = SoundEngine::with_config(config) else {
         return;

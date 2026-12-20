@@ -32,6 +32,7 @@ use std::sync::Arc;
 use crate::audio::AudioBuffer;
 use crate::bus::{MAX_MIX_BUFFER_SIZE, SendDestKind};
 use crate::effect::{EffectWorld, EffectWorlds};
+use crate::emitter::EmitterResults;
 use crate::spatial::{AttenuationCurve, SpatialSystem, SpatialWorld};
 
 use super::MAX_SENDS_PER_SOURCE;
@@ -68,6 +69,7 @@ impl SourceMixingSystem {
         frames_in_callback: u64,
         buffers: &[Option<Arc<AudioBuffer>>],
         curves: &[Option<Arc<AttenuationCurve>>],
+        emitter_results: &EmitterResults,
         max_physical_voices: usize,
         virtualizer: &mut VoiceVirtualizer,
     ) {
@@ -87,8 +89,9 @@ impl SourceMixingSystem {
             frames_in_callback,
         );
 
-        // Phase 1: 空間ゲインを計算（SpatialWorld に書き込む）。
-        SpatialSystem::compute_gains(spatial, &world.vol, source_count, curves);
+        // Phase 1: 空間ゲインを計算（pass 2、SpatialWorld に書き込む）。pass 1 (エミッター単位の
+        // 幾何計算) は呼び出し側 (audio thread) が先に済ませている。
+        SpatialSystem::compute_gains(spatial, &world.vol, source_count, curves, emitter_results);
 
         // Phase 1.5: Voice Virtualization。空間ゲインを使って実効可聴度をスコアリングし、
         // 上位 MAX_PHYSICAL_VOICES のみ物理化、残りを仮想化する。

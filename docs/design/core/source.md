@@ -26,7 +26,7 @@ EntityId の寿命:
   最も単純。`Idle` 状態を入れると mixing system が毎フレーム skip 判定する分岐が増え、
   キャッシュ効率を損なう。
 - 「3D パラメータを事前設定してから再生」したい場合は、`play_with_handle()` 直後に
-  `set_source_spatial_params()` / `batch_set_source_positions()` / `seek_source()` を
+  `set_source_spatial_params()` / `set_emitter_position()` (0.3.x、位置はエミッターが持つ) / `seek_source()` を
   続けて呼べば triple buffer / コマンドキュー経由で同一フレーム内に反映される
   （`threading.md` 「ミキシング順序」参照）。
 - FMOD の Channel、Wwise の playingID と同じ「短命ボイス」モデルで、サウンド

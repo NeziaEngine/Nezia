@@ -113,19 +113,25 @@ impl SoundEngine {
         // 「main thread 側のソース関連 Vec のみ」を voices に集計し、audio thread 側は
         // graph_bytes に押し込む (元 World の所有者がいないため)。
         // → ユーザ向け表示では `breakdown_total()` がほぼ heap_bytes_in_use と一致する。
-        let triple_buffer_per_source = std::mem::size_of::<crate::entity::SourcePositionUpdate>()
-            + std::mem::size_of::<crate::entity::SourceVelocityUpdate>()
-            + std::mem::size_of::<super::SourceSnapshot>();
+        // 位置・速度はボイスではなくエミッターが持つ (共有 atomic SoA、下の emitter_bytes)。
+        let triple_buffer_per_source = std::mem::size_of::<super::SourceSnapshot>();
         // 各 triple_buffer は 3 スロット (alloc 不要を保つため init 時に max_sources で確保済み)。
         let max_sources = self.live_params.memory_bytes()
             / (3 * std::mem::size_of::<std::sync::atomic::AtomicU64>()).max(1); // 3 fields × AtomicU64
         let triple_buffer_bytes = (3 * max_sources * triple_buffer_per_source) as u64;
 
+        // エミッター: メインの発行管理 + 共有 atomic SoA + 解放ビットセット。
+        // (サウンドスレッド側の EmitterWorld / pass 1 結果は audio_thread_static_bytes に含む)
+        let emitter_bytes = (self.emitters.memory_bytes()
+            + self.emitter_shared.memory_bytes()
+            + self.emitter_release.memory_bytes()) as u64;
+
         let voices_bytes = self.source_slots.memory_bytes() as u64
             + self.live_params.memory_bytes() as u64
             + self.source_state_cache.memory_bytes() as u64
             + vec_cap_bytes(&self.source_sends) as u64
-            + triple_buffer_bytes;
+            + triple_buffer_bytes
+            + emitter_bytes;
 
         // ── buffers_bytes: AudioBufferPool (PCM + streaming リング) ──
         let buffers_bytes = self.buffer_pool.memory_bytes() as u64;

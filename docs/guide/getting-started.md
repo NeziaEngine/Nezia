@@ -56,7 +56,7 @@ loop {
     // ... ゲームの更新処理 ...
 
     engine.set_listener(player_pos, player_forward, player_up);
-    engine.batch_set_source_positions(&source_positions);
+    engine.batch_set_emitter_transforms(&emitter_transforms);
 
     engine.poll_notifications(|_| {}); // ← 毎フレーム必須
 }

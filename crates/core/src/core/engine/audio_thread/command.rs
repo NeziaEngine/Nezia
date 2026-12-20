@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use crate::bus::{BusComponent, BusWorld, SendDestKind};
 use crate::command::{Command, SendDestination, SpawnSpatialInit};
 use crate::effect::{CompressorWorld, EffectKind, EffectWorld, EffectWorlds};
+use crate::emitter::{EmitterReleaseState, EmitterShared, EmitterWorld};
 use crate::entity::EntityId;
 use crate::metrics::EngineMetrics;
 use crate::notification::{EndReason, VoiceEndState};
@@ -26,6 +27,9 @@ pub(super) fn process_command(
     spatial_world: &mut SpatialWorld,
     effect_world: &mut EffectWorld,
     effect_worlds: &mut EffectWorlds,
+    emitter_world: &mut EmitterWorld,
+    emitter_shared: &EmitterShared,
+    emitter_release: &EmitterReleaseState,
     end_state: &VoiceEndState,
     master_bus_id: EntityId,
     metrics: &EngineMetrics,
@@ -37,7 +41,23 @@ pub(super) fn process_command(
         Command::SetVolume(v) => {
             bus_world.set_gain(master_bus_id, v.clamp(0.0, 1.0));
         }
-        Command::StopAll => stop_all(source_world, spatial_world, end_state),
+        Command::StopAll => {
+            emitter_world.clear_all_voices(emitter_release);
+            stop_all(source_world, spatial_world, end_state);
+        }
+        Command::ReleaseEmitter { slot, stop } => {
+            if stop {
+                // そのエミッターのボイスを停止する (despawn は lifecycle が行い、
+                // 最後のボイスが消えた時点で解放が通知される)。
+                let states = source_world.states_mut();
+                for (dense, &s) in spatial_world.emitter_slots().iter().enumerate() {
+                    if s == slot {
+                        states[dense] = SourceState::Stopped;
+                    }
+                }
+            }
+            emitter_world.release(slot, emitter_release);
+        }
         Command::UpdateProcessOrder { order, len } => {
             bus_world.set_process_order(&order[..len as usize]);
         }
@@ -60,10 +80,14 @@ pub(super) fn process_command(
             start_dsp_frame,
             priority,
             spatial_init,
+            emitter_slot,
         } => {
             try_spawn_source(
                 source_world,
                 spatial_world,
+                emitter_world,
+                emitter_shared,
+                emitter_slot,
                 end_state,
                 metrics,
                 id,
@@ -299,9 +323,13 @@ fn build_source_component(
 /// 成功時は spatial_world のスロットを push してから `spatial_init` を反映する。
 /// `enabled = false` の場合も struct 全体を順に書き込む (push_defaults 直後の hot 領域への
 /// 連続書き込みなのでコスト差は無視できる)。
+#[allow(clippy::too_many_arguments)]
 fn try_spawn_source(
     source_world: &mut SourceWorld,
     spatial_world: &mut SpatialWorld,
+    emitter_world: &mut EmitterWorld,
+    emitter_shared: &EmitterShared,
+    emitter_slot: u32,
     end_state: &VoiceEndState,
     metrics: &EngineMetrics,
     id: EntityId,
@@ -323,6 +351,8 @@ fn try_spawn_source(
         spatial_world.set_doppler_level(dense, spatial_init.doppler_level);
         spatial_world.set_curve_index(dense, spatial_init.curve_index);
         spatial_world.set_enabled(dense, spatial_init.enabled);
+        spatial_world.set_emitter_slot(dense, emitter_slot);
+        emitter_world.add_voice(emitter_slot, emitter_shared);
     } else {
         metrics.dropped_play_calls.fetch_add(1, Ordering::Relaxed);
         end_state.mark(id.index, EndReason::Failed);

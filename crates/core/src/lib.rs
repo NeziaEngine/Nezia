@@ -7,6 +7,7 @@ mod config;
 mod container;
 mod core;
 mod effect;
+mod emitter;
 mod entity;
 mod limiter;
 mod memory;
@@ -67,11 +68,8 @@ pub use metrics::{DropoutStats, DspStats};
 /// グローバル統計が有効になる。breakdown は常時取得可能。
 pub use memory::{NeziaMemoryStats, TrackingAllocator};
 
-/// `SoundEngine::batch_set_source_positions()` の入力要素。
-pub use entity::SourcePositionUpdate;
-
-/// SP-10: `SoundEngine::batch_set_source_velocities()` の入力要素。
-pub use entity::SourceVelocityUpdate;
+/// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。
+pub use emitter::{DEFAULT_MAX_EMITTERS, EmitterId, EmitterTransform};
 
 /// 距離減衰モデル。
 pub use spatial::AttenuationModel;
