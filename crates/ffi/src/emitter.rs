@@ -2,10 +2,93 @@
 
 use core::slice;
 
+use crate::attenuation_curve::NeziaAttenuationCurveId;
 use crate::engine::NeziaEngine;
 use crate::panic::{guard_result, guard_value};
-use crate::types::{NeziaEmitterId, NeziaEmitterTransform, NeziaResult};
-use nezia_core::EmitterTransform;
+use crate::types::{
+    NeziaAttenuationModel, NeziaEmitterId, NeziaEmitterTransform, NeziaEntityId, NeziaResult,
+};
+use nezia_core::{EmitterOverride, EmitterTransform, SpatialOverride};
+
+/// `NeziaEmitterOverride::mask` のビット。立っている項目だけ Clip の値を上書きする。
+pub const NEZIA_OVERRIDE_OUTPUT_BUS: u8 = 1 << 0;
+pub const NEZIA_OVERRIDE_LOOP: u8 = 1 << 1;
+pub const NEZIA_OVERRIDE_PRIORITY: u8 = 1 << 2;
+/// `spatial` / `model` / `min_distance` / `max_distance` / `rolloff` をまとめて上書きする。
+pub const NEZIA_OVERRIDE_SPATIAL: u8 = 1 << 3;
+pub const NEZIA_OVERRIDE_DOPPLER: u8 = 1 << 4;
+pub const NEZIA_OVERRIDE_CURVE: u8 = 1 << 5;
+
+/// エミッターの Source Override (`core::EmitterOverride` の ABI 版)。
+/// `mask` のビットが立っていない項目の値は無視する。`mask = 0` で上書きの解除。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct NeziaEmitterOverride {
+    pub mask: u8,
+    /// 0 = ループしない / 1 = ループ。
+    pub looping: u8,
+    pub priority: u8,
+    /// 0 = 2D / 1 = 3D。
+    pub spatial: u8,
+    pub output_bus: NeziaEntityId,
+    pub model: NeziaAttenuationModel,
+    pub min_distance: f32,
+    pub max_distance: f32,
+    pub rolloff: f32,
+    pub doppler_level: f32,
+    pub curve: NeziaAttenuationCurveId,
+}
+
+impl NeziaEmitterOverride {
+    fn to_core(self) -> EmitterOverride {
+        let has = |bit: u8| self.mask & bit != 0;
+        EmitterOverride {
+            output_bus: has(NEZIA_OVERRIDE_OUTPUT_BUS).then(|| self.output_bus.to_core()),
+            looping: has(NEZIA_OVERRIDE_LOOP).then_some(self.looping != 0),
+            priority: has(NEZIA_OVERRIDE_PRIORITY).then_some(self.priority),
+            spatial: has(NEZIA_OVERRIDE_SPATIAL).then(|| SpatialOverride {
+                enabled: self.spatial != 0,
+                model: self.model.to_core(),
+                min_distance: self.min_distance,
+                max_distance: self.max_distance,
+                rolloff: self.rolloff,
+            }),
+            doppler_level: has(NEZIA_OVERRIDE_DOPPLER).then_some(self.doppler_level),
+            curve: has(NEZIA_OVERRIDE_CURVE).then(|| self.curve.to_core()),
+        }
+    }
+}
+
+/// エミッターの Source Override を置き換える。以後このエミッターで鳴らす音
+/// (`nezia_sound_play`) に効く。鳴っている音は変わらない。
+/// エミッター・出力バス・カーブが無効なら `InvalidHandle`。
+///
+/// # 安全性
+/// `o` は有効な `NeziaEmitterOverride` を指すこと。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_emitter_set_override(
+    engine: *mut NeziaEngine,
+    emitter: NeziaEmitterId,
+    o: *const NeziaEmitterOverride,
+) -> NeziaResult {
+    guard_result(|| {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return NeziaResult::NullPointer;
+        };
+        // SAFETY: 呼出側契約により o は NULL か有効な構造体を指す。
+        let Some(o) = (unsafe { o.as_ref() }) else {
+            return NeziaResult::NullPointer;
+        };
+        if engine
+            .inner
+            .set_emitter_override(emitter.to_core(), &o.to_core())
+        {
+            NeziaResult::Ok
+        } else {
+            NeziaResult::InvalidHandle
+        }
+    })
+}
 
 // `NeziaEmitterTransform` と `core::EmitterTransform` は両方 `#[repr(C)]` で同じバイト並び
 // (`{ index, generation: u32, position, velocity, forward: [f32; 3] }`)。一括更新で
@@ -129,4 +212,42 @@ pub unsafe extern "C" fn nezia_emitter_set_pitch(
             NeziaResult::InvalidHandle
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn override_mask_selects_fields() {
+        let o = NeziaEmitterOverride {
+            mask: NEZIA_OVERRIDE_LOOP | NEZIA_OVERRIDE_SPATIAL,
+            looping: 1,
+            priority: 7,
+            spatial: 0,
+            output_bus: NeziaEntityId {
+                index: 1,
+                generation: 0,
+            },
+            model: NeziaAttenuationModel::Linear,
+            min_distance: 2.0,
+            max_distance: 9.0,
+            rolloff: 1.0,
+            doppler_level: 0.5,
+            curve: NeziaAttenuationCurveId {
+                index: u32::MAX,
+                generation: 0,
+            },
+        };
+        let c = o.to_core();
+        assert_eq!(c.looping, Some(true));
+        assert_eq!(
+            c.spatial.map(|s| (s.enabled, s.max_distance)),
+            Some((false, 9.0))
+        );
+        assert!(c.output_bus.is_none() && c.priority.is_none());
+        assert!(c.doppler_level.is_none() && c.curve.is_none());
+        let none = NeziaEmitterOverride { mask: 0, ..o }.to_core();
+        assert_eq!(none, EmitterOverride::default());
+    }
 }

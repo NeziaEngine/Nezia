@@ -121,10 +121,16 @@ impl SoundEngine {
             Some(f) => CallbackKind::native(f, user_data),
             None => CallbackKind::Empty,
         };
+        // 3D 有無はエミッターの Source Override を優先する (ライブパラメータの priming 用。
+        // その他の上書きはサウンドスレッドが発音時に適用する)。
+        let spatial = self
+            .emitters
+            .spatial_override(emitter.index)
+            .unwrap_or(clip.spatial);
         self.spawn_with(
             clip.volume * volume_scale,
             clip.pitch * pitch_scale,
-            clip.spatial,
+            spatial,
             callback,
             |id| Command::PlaySound {
                 id,

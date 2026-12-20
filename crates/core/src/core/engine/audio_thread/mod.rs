@@ -54,6 +54,8 @@ pub(in crate::core::engine) struct AudioThread {
     emitter_shared: Arc<EmitterShared>,
     /// destroy されたエミッターのボイスが尽きたことの通知。
     emitter_release: Arc<EmitterReleaseState>,
+    /// エミッターごとの Source Override (スロット番号で引く)。
+    emitter_overrides: crate::emitter::OverrideTable,
     source_snapshots_input: triple_buffer::Input<Vec<SourceSnapshot>>,
     /// M3 可視化: プロファイラフレームの publish 先 (初回 enable 時にメインから届く)。
     /// `profiler_enabled` で丸ごとゲート。
@@ -119,6 +121,7 @@ impl AudioThread {
         emitter_results: EmitterResults,
         emitter_shared: Arc<EmitterShared>,
         emitter_release: Arc<EmitterReleaseState>,
+        emitter_overrides: crate::emitter::OverrideTable,
         source_snapshots_input: triple_buffer::Input<Vec<SourceSnapshot>>,
         profiler_sink: crate::core::engine::profiler::ProfilerSink,
         profiler_enabled: crate::core::engine::profiler::ProfilerEnabled,
@@ -152,6 +155,7 @@ impl AudioThread {
             emitter_results,
             emitter_shared,
             emitter_release,
+            emitter_overrides,
             source_snapshots_input,
             profiler_sink,
             profiler_enabled,
@@ -223,6 +227,7 @@ impl AudioThread {
                 &mut self.emitter_world,
                 &self.emitter_shared,
                 &self.emitter_release,
+                &mut self.emitter_overrides,
                 &self.sound_objects,
                 &self.end_state,
                 self.master_bus_id,

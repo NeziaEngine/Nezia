@@ -8,8 +8,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use nezia::{
-    BufferId, ClipEffect, ClipParams, ClipSend, EndReason, EntityId, MAX_CLIP_EFFECTS,
-    Notification, SendPosition, SoundEngine,
+    BufferId, ClipEffect, ClipParams, ClipSend, EmitterOverride, EndReason, EntityId,
+    MAX_CLIP_EFFECTS, Notification, SendPosition, SoundEngine,
 };
 
 fn ended(engine: &mut SoundEngine, id: EntityId, within: Duration) -> Option<EndReason> {
@@ -215,4 +215,72 @@ fn clip_with_send_to_missing_bus_is_rejected() {
         position: SendPosition::Post,
     }));
     assert!(engine.register_clip(&p).is_none());
+}
+
+#[test]
+fn emitter_override_applies_to_later_plays_and_resets_on_reuse() {
+    let Ok(mut engine) = SoundEngine::new() else {
+        return;
+    };
+    let buf = engine.load_from_pcm(&[0.2_f32; 480], 1, 48_000); // 10 ms
+    let clip = engine.register_clip(&ClipParams::new(buf)).expect("clip");
+    let em = engine.create_emitter().expect("emitter");
+
+    // ループしない Clip でも、エミッターの上書きでループする (再生コマンドには載せない)。
+    let looping = EmitterOverride {
+        looping: Some(true),
+        ..Default::default()
+    };
+    assert!(engine.set_emitter_override(em, &looping));
+    let v = engine.play_sound(clip, em, 1.0, 1.0).expect("play");
+    assert_eq!(ended(&mut engine, v, Duration::from_millis(150)), None);
+    assert!(engine.stop_source(v));
+    assert_eq!(
+        ended(&mut engine, v, Duration::from_secs(2)),
+        Some(EndReason::Stopped)
+    );
+
+    // 他のエミッターには効かない。
+    let g = engine.global_emitter();
+    let v = engine.play_sound(clip, g, 1.0, 1.0).expect("play global");
+    assert_eq!(
+        ended(&mut engine, v, Duration::from_secs(2)),
+        Some(EndReason::Finished)
+    );
+
+    // 解除すると Clip の値に戻る。
+    assert!(engine.set_emitter_override(em, &EmitterOverride::default()));
+    let v = engine.play_sound(clip, em, 1.0, 1.0).expect("play");
+    assert_eq!(
+        ended(&mut engine, v, Duration::from_secs(2)),
+        Some(EndReason::Finished)
+    );
+
+    // 破棄したエミッターのスロットが再利用されても、上書きは引き継がれない。
+    assert!(engine.set_emitter_override(em, &looping));
+    assert!(engine.destroy_emitter(em, true));
+    assert!(!engine.set_emitter_override(em, &looping), "破棄後は不可");
+    // 解放 (サウンドスレッドの通知 → poll) を待ってから作ると、同じスロットが返る。
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(200) {
+        engine.poll_notifications(|_| {});
+        sleep(Duration::from_millis(5));
+    }
+    let reused = engine.create_emitter().expect("emitter");
+    assert_eq!(reused.index, em.index, "スロットが再利用される");
+    let v = engine.play_sound(clip, reused, 1.0, 1.0).expect("play");
+    assert_eq!(
+        ended(&mut engine, v, Duration::from_secs(2)),
+        Some(EndReason::Finished)
+    );
+
+    // 無効な出力バスは拒否する。
+    let bad = EmitterOverride {
+        output_bus: Some(EntityId {
+            index: 77,
+            generation: 0,
+        }),
+        ..Default::default()
+    };
+    assert!(!engine.set_emitter_override(reused, &bad));
 }

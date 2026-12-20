@@ -5,7 +5,8 @@
 //! (サウンドスレッドには「鳴っているエミッター」しか存在しない)。
 
 use crate::command::Command;
-use crate::emitter::{EmitterId, EmitterTransform, Field};
+use crate::emitter::{EmitterId, EmitterOverride, EmitterTransform, Field, OverrideRow};
+use crate::spatial::CURVE_INDEX_NONE;
 
 use super::SoundEngine;
 
@@ -43,6 +44,39 @@ impl SoundEngine {
             // 次の poll で再送できないため、ここでは失敗を返す (destroy 状態は維持)。
             return false;
         }
+        true
+    }
+
+    /// エミッターの Source Override を置き換える (`EmitterOverride::default()` で解除)。
+    ///
+    /// 以後このエミッターで鳴らす音は、`Some` の項目だけ Clip の値の代わりに上書きの値を使う
+    /// (鳴っている音は変わらない)。Inspector で値を変えたときに呼ぶ想定で、再生のたびに
+    /// 渡す必要はない。エミッター・出力バス・カーブが無効なら `false`。
+    pub fn set_emitter_override(&mut self, id: EmitterId, o: &EmitterOverride) -> bool {
+        if !self.emitters.is_live(id) {
+            return false;
+        }
+        if o.output_bus
+            .is_some_and(|b| self.bus_routing.resolve_dense(b).is_none())
+        {
+            return false;
+        }
+        let curve_index = match o.curve {
+            Some(c) => match self.curve_registry.resolve(c) {
+                Some(i) => i,
+                None => return false,
+            },
+            None => CURVE_INDEX_NONE,
+        };
+        let row = OverrideRow::from_override(o, curve_index);
+        if !self.try_send_command(Command::SetEmitterOverride {
+            slot: id.index,
+            row,
+        }) {
+            return false;
+        }
+        self.emitters
+            .set_spatial_override(id.index, o.spatial.map(|s| s.enabled));
         true
     }
 

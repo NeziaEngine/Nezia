@@ -12,6 +12,9 @@ pub(crate) struct EmitterAllocator {
     in_use: Box<[bool]>,
     /// `destroy` 済みで解放待ち。新しい再生・姿勢更新は受け付けない。
     destroyed: Box<[bool]>,
+    /// Source Override の 3D 有無 (0 = 上書きなし / 1 = 2D / 2 = 3D)。ボイスのライブ
+    /// パラメータを発音時に priming するためメイン側にも持つ (上書きの本体はサウンドスレッド)。
+    spatial_override: Box<[u8]>,
     free_list: Vec<u32>,
     next_index: u32,
 }
@@ -25,6 +28,7 @@ impl EmitterAllocator {
             generation: vec![0; max_emitters].into_boxed_slice(),
             in_use,
             destroyed: vec![false; max_emitters].into_boxed_slice(),
+            spatial_override: vec![0; max_emitters].into_boxed_slice(),
             free_list: Vec::with_capacity(max_emitters),
             next_index: GLOBAL_EMITTER_SLOT + 1,
         }
@@ -34,6 +38,7 @@ impl EmitterAllocator {
         crate::memory::boxed_slice_bytes(&self.generation)
             + crate::memory::boxed_slice_bytes(&self.in_use)
             + crate::memory::boxed_slice_bytes(&self.destroyed)
+            + crate::memory::boxed_slice_bytes(&self.spatial_override)
             + crate::memory::vec_cap_bytes(&self.free_list)
     }
 
@@ -56,6 +61,7 @@ impl EmitterAllocator {
             return None;
         };
         self.in_use[index as usize] = true;
+        self.spatial_override[index as usize] = 0;
         Some(EmitterId {
             index,
             generation: self.generation[index as usize],
@@ -70,6 +76,27 @@ impl EmitterAllocator {
             && self.in_use[i]
             && !self.destroyed[i]
             && self.generation[i] == id.generation
+    }
+
+    /// Source Override の 3D 有無を記録する (`None` で上書きなし)。
+    pub(crate) fn set_spatial_override(&mut self, slot: u32, spatial: Option<bool>) {
+        if let Some(v) = self.spatial_override.get_mut(slot as usize) {
+            *v = match spatial {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+        }
+    }
+
+    /// Source Override で 3D 有無が上書きされていればその値。
+    #[inline]
+    pub(crate) fn spatial_override(&self, slot: u32) -> Option<bool> {
+        match self.spatial_override.get(slot as usize) {
+            Some(1) => Some(false),
+            Some(2) => Some(true),
+            _ => None,
+        }
     }
 
     /// destroy 済みにする。グローバルエミッター・無効な ID は `false`。
@@ -120,6 +147,20 @@ mod tests {
         assert_eq!(reused.index, e.index);
         assert_eq!(reused.generation, e.generation + 1);
         assert!(!a.is_live(e));
+    }
+
+    #[test]
+    fn spatial_override_is_cleared_on_reuse() {
+        let mut a = EmitterAllocator::with_capacity(4);
+        let e = a.alloc().unwrap();
+        assert_eq!(a.spatial_override(e.index), None);
+        a.set_spatial_override(e.index, Some(false));
+        assert_eq!(a.spatial_override(e.index), Some(false));
+        assert!(a.destroy(e));
+        a.free_slot(e.index);
+        let r = a.alloc().unwrap();
+        assert_eq!(r.index, e.index);
+        assert_eq!(a.spatial_override(r.index), None);
     }
 
     #[test]

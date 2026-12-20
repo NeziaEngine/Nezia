@@ -75,7 +75,9 @@ pub use sound_object::{
 };
 
 /// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。
-pub use emitter::{DEFAULT_MAX_EMITTERS, EmitterId, EmitterTransform};
+pub use emitter::{
+    DEFAULT_MAX_EMITTERS, EmitterId, EmitterOverride, EmitterTransform, SpatialOverride,
+};
 
 /// 距離減衰モデル。
 pub use spatial::AttenuationModel;

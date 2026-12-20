@@ -10,7 +10,9 @@ use crate::bus::{BusComponent, BusWorld, SendDestKind};
 use crate::command::{Command, SendDestination, SpawnSpatialInit};
 use crate::effect::VoiceEffectPool;
 use crate::effect::{CompressorWorld, EffectKind, EffectWorld, EffectWorlds};
-use crate::emitter::{EmitterReleaseState, EmitterShared, EmitterWorld};
+use crate::emitter::{
+    EmitterReleaseState, EmitterShared, EmitterWorld, OverrideRow, OverrideTable,
+};
 use crate::entity::EntityId;
 use crate::metrics::EngineMetrics;
 use crate::notification::{EndReason, VoiceEndState};
@@ -35,6 +37,7 @@ pub(super) fn process_command(
     emitter_world: &mut EmitterWorld,
     emitter_shared: &EmitterShared,
     emitter_release: &EmitterReleaseState,
+    overrides: &mut OverrideTable,
     sound_objects: &SoundObjectReader,
     end_state: &VoiceEndState,
     master_bus_id: EntityId,
@@ -71,6 +74,11 @@ pub(super) fn process_command(
                 }
             }
             emitter_world.release(slot, emitter_release);
+            // スロットは再利用されるので上書きを消しておく。
+            overrides.set(slot, OverrideRow::NONE);
+        }
+        Command::SetEmitterOverride { slot, row } => {
+            overrides.set(slot, row);
         }
         Command::UpdateProcessOrder { order, len } => {
             bus_world.set_process_order(&order[..len as usize]);
@@ -133,11 +141,16 @@ pub(super) fn process_command(
                 .clips
                 .get(clip_slot)
                 .filter(|d| d.kind == CLIP_KIND_CLIP && d.generation == clip_generation);
-            let Some(def) = def else {
+            let Some(mut def) = def else {
                 metrics.dropped_play_calls.fetch_add(1, Ordering::Relaxed);
                 end_state.mark(id.index, EndReason::Failed);
                 return;
             };
+            // エミッターの Source Override (マスクが立っている項目だけ) を写しへ上書きする。
+            let mut curve_index = curve_index;
+            overrides
+                .get(emitter_slot)
+                .apply(&mut def, &mut curve_index);
             // バスが消えていればマスターへ流す。
             let output_bus = bus_world.resolve(def.output_bus).unwrap_or(0) as u32;
             let spatial_init = SpawnSpatialInit {

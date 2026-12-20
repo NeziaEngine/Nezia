@@ -279,7 +279,9 @@ impl SoundEngine {
         let emitter_world = EmitterWorld::new(config.max_emitters);
         let emitter_results = EmitterResults::new(config.max_emitters);
         let voice_effects = crate::effect::VoiceEffectPool::new();
+        let emitter_overrides = crate::emitter::OverrideTable::new(config.max_emitters);
         let audio_thread_static_bytes = (bus_world.memory_bytes()
+            + emitter_overrides.memory_bytes()
             + voice_effects.memory_bytes()
             + source_world.memory_bytes()
             + spatial_world.memory_bytes()
@@ -298,6 +300,7 @@ impl SoundEngine {
             emitter_results,
             Arc::clone(&emitter_shared),
             Arc::clone(&emitter_release),
+            emitter_overrides,
             source_snapshots_input,
             profiler_sink,
             profiler_enabled_audio,
