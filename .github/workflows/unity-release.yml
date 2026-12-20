@@ -338,21 +338,25 @@ jobs:
           ref: ${{ steps.cfg.outputs.base_branch }}
           fetch-depth: 0
 
-      - name: Switch to PR branch (existing or new)
+      # PR ブランチは毎回 base から作り直す (bot 専用ブランチなので履歴は持たない)。
+      # 既存ブランチに追記していくと、PR が squash マージされたときに base と履歴が分岐し、
+      # 次の実行で成果物 (バイナリ) が衝突する。成果物は常に「最新ビルドの丸ごと置き換え」
+      # なので、base + 1 コミットで十分。
+      - name: Recreate PR branch from base
+        id: branch
         shell: bash
         working-directory: target
         run: |
           set -euo pipefail
           branch="${{ steps.cfg.outputs.pr_branch }}"
           base="${{ steps.cfg.outputs.base_branch }}"
-          git fetch origin "$branch" || true
-          if git rev-parse --verify "origin/$branch" >/dev/null 2>&1; then
-            echo "existing branch found, appending commits"
-            git checkout -B "$branch" "origin/$branch"
-          else
-            echo "no existing branch, branching from $base"
-            git checkout -B "$branch" "origin/$base"
+          # force-with-lease 用に、作り直す前のリモートの先端を控えておく (無ければ空)。
+          lease=""
+          if git fetch origin "$branch" 2>/dev/null; then
+            lease="$(git rev-parse "origin/$branch")"
           fi
+          echo "lease=$lease" >> "$GITHUB_OUTPUT"
+          git checkout -B "$branch" "origin/$base"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -432,7 +436,7 @@ jobs:
             echo "tools: nezia-daemon + nezia-cli (Editor/Bin~/{macOS,Windows,Linux})"
           } > "$pkg/VERSION.txt"
 
-      - name: Commit & push (no force)
+      - name: Commit & push (force-with-lease, PR ブランチのみ)
         id: push
         shell: bash
         working-directory: target
@@ -449,7 +453,11 @@ jobs:
           git commit -m "chore: update nezia-core artifacts to ${{ steps.cfg.outputs.short_sha }}
 
           source: ${{ github.repository }}@${{ github.sha }}"
-          git push origin "${{ steps.cfg.outputs.pr_branch }}"
+          branch="${{ steps.cfg.outputs.pr_branch }}"
+          lease="${{ steps.branch.outputs.lease }}"
+          # base から作り直したので履歴は書き換わる。上書きしてよいのは bot 専用の
+          # PR ブランチだけで、取得時点から他者が push していたら失敗させる。
+          git push --force-with-lease="$branch:$lease" origin "$branch"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Open or update Pull Request
