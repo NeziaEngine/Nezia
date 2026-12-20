@@ -59,7 +59,9 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [スレッドモデル](docs/design/core/threading.md) — サウンドスレッド/メインスレッドの責務分担、リアルタイム制約、スレッド間通信
 - [Source ワールド](docs/design/core/source.md) — コンポーネント定義、ピッチ内部表現の設計判断
 - [バスルーティング](docs/design/core/bus.md) — バスの木構造ルーティング、ミキシングフロー、処理順序
-- [3D サウンド](docs/design/core/spatial.md) — 距離減衰・パンニング・リスナー管理・ドップラー効果の設計
+- [3D サウンド](docs/design/core/spatial.md) — 距離減衰・パンニング・リスナー管理・ドップラー効果、2 段階の空間計算・サウンドコーン・ボイス内蔵 LPF (0.3.x)
+- [エミッター](docs/design/core/emitter.md) — 音を出す主体 (0.3.x)。共有 atomic SoA の位置、鳴っているものだけのスパースセット、ライフサイクル
+- [サウンドオブジェクト](docs/design/core/sound-object.md) — Clip / Container の定義を core に (0.3.x)。64 B の ClipDef、定義をサウンドスレッドと共有し再生コマンドは 1 件
 - [DSP パイプライン](docs/design/core/dsp.md) — バス単位エフェクトチェーンの土台、種別別 World 構造、パラメータ更新経路
 - [意図マクロ (Intent Macro)](docs/design/core/intent-macro.md) — アルゴリズム非依存エフェクト選択 (柱2)。amount 1 軸が curve 経由で複数 param を協調、メインスレッドで既存エフェクト層に展開
 - [ストリーミング再生](docs/design/core/streaming.md) — 長尺 BGM のストリーミング再生、ミラーバッファ方式 SPSC リング、DoD 維持戦略
