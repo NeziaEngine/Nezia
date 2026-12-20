@@ -8,8 +8,9 @@
 use std::collections::HashMap;
 
 use nezia_core::{
-    CompressorParam, EffectId, EffectKind, EffectPosition, EffectTarget, EntityId, HpfParam,
-    LpfParam, ReverbParam, SendId, SendPosition, SoundEngine,
+    ClipEffect, ClipParams, ClipSend, ClipSendTarget, CompressorParam, EffectId, EffectKind,
+    EffectPosition, EffectTarget, EntityId, HpfParam, LpfParam, ReverbParam, SendId, SendPosition,
+    SoundEngine,
 };
 
 use crate::proto::v1::{ChainPosition, MixerDef, effect_def};
@@ -141,8 +142,8 @@ fn build_inner(
             };
             let (kind, id) = spawn_effect(engine, EffectTarget::Bus(bus_id), position, params)
                 .ok_or_else(|| {
-                format!("bus {:?} effect[{idx}]: effect capacity reached", bus.name)
-            })?;
+                    format!("bus {:?} effect[{idx}]: effect capacity reached", bus.name)
+                })?;
             if !eff.enabled {
                 let _ = engine.set_effect_enabled(id, false);
             }
@@ -170,10 +171,7 @@ fn build_inner(
             Some(Target::Compressor(t)) => {
                 let key = (t.bus.clone(), t.effect_index as usize);
                 let (effect_id, kind) = *effect_lookup.get(&key).ok_or_else(|| {
-                    format!(
-                        "send[{i}]: no effect at {:?}[{}]",
-                        t.bus, t.effect_index
-                    )
+                    format!("send[{i}]: no effect at {:?}[{}]", t.bus, t.effect_index)
                 })?;
                 if kind != EffectKind::Compressor {
                     return Err(format!(
@@ -193,64 +191,53 @@ fn build_inner(
     Ok(())
 }
 
-/// クリップの Source 対象エフェクト / Send をスポーン済みソースへ適用する。
+/// proto の `ClipParams` のエフェクト / Send を、core の Clip の雛形 (`ClipParams`) に書く。
 ///
-/// 戻り値は生成した EffectId 群 (ソース despawn 後に呼び出し側が `remove_effect`
-/// で回収する。Source 起点 Send は core が despawn 時に自動解放するため追跡不要)。
-/// 途中で失敗した場合は生成済みエフェクトを巻き戻してからエラーを返す。
-pub fn apply_clip(
-    engine: &mut SoundEngine,
-    source: EntityId,
+/// 再生のたびにソースへエフェクト / Send を足すのではなく、Clip の雛形として登録し、
+/// 発音時にサウンドスレッドが作る (ボイスの終了で自動的に回収される)。
+///
+/// - ボイスに挿せるのは Pre 位置の LowPass / HighPass だけ。Post 位置・Reverb・Compressor は
+///   以前から core がソース対象を黙って捨てていた (音に影響しなかった) ので、同じく省く。
+///   無効 (`enabled = false`) のエフェクトも素通しなので省く。
+/// - 4 段を超えたエフェクト・Send も省く (ボイスのチェーン長と同じ上限)。
+/// - params の無いエフェクト・未知の送り先バスはエラー。
+pub fn clip_chain(
     clip: &crate::proto::v1::ClipParams,
     mixer: Option<&MixerState>,
-) -> Result<Vec<EffectId>, String> {
-    let mut ids: Vec<EffectId> = Vec::new();
-    let rollback = |engine: &mut SoundEngine, ids: &[EffectId]| {
-        for &id in ids {
-            let _ = engine.remove_effect(id);
-        }
-        let _ = engine.stop_source(source);
-    };
-
+    out: &mut ClipParams,
+) -> Result<(), String> {
     for (idx, eff) in clip.effects.iter().enumerate() {
         let Some(params) = &eff.params else {
-            rollback(engine, &ids);
             return Err(format!("clip effect[{idx}] has no params"));
         };
-        // Reverb / Compressor は core のサウンドスレッドが Source 対象を silently drop
-        // する (bus 専用、core/engine/audio_thread/effect.rs)。以前はここでエラーに
-        // していたが、実機経路 (FFI 直の nezia_effect_add) は同条件で「エラーなく
-        // 無音適用」になるため、preview だけ再生失敗するのは挙動乖離だった。
-        // 実機と同じくエラーにせず通す (適用されないことの警告はフロント側の責務)。
-        let position = to_effect_position(eff.position);
-        let Some((_, id)) = spawn_effect(engine, EffectTarget::Source(source), position, params)
-        else {
-            rollback(engine, &ids);
-            return Err(format!("clip effect[{idx}]: rejected (capacity or unsupported position)"));
-        };
-        if !eff.enabled {
-            let _ = engine.set_effect_enabled(id, false);
+        if !eff.enabled || to_effect_position(eff.position) != EffectPosition::Pre {
+            continue;
         }
-        ids.push(id);
+        let effect = match params {
+            effect_def::Params::LowPass(p) => ClipEffect::Lpf {
+                cutoff_hz: p.cutoff,
+                q: p.q,
+            },
+            effect_def::Params::HighPass(p) => ClipEffect::Hpf {
+                cutoff_hz: p.cutoff,
+                q: p.q,
+            },
+            effect_def::Params::Reverb(_) | effect_def::Params::Compressor(_) => continue,
+        };
+        let _ = out.add_effect(effect);
     }
 
     for (idx, send) in clip.sends.iter().enumerate() {
         let dst = mixer
             .and_then(|m| m.resolve(&send.target_bus))
-            .ok_or_else(|| {
-                rollback(engine, &ids);
-                format!("clip send[{idx}]: unknown target bus {:?}", send.target_bus)
-            })?;
-        if engine
-            .add_source_send(source, dst, to_send_position(send.position), send.gain)
-            .is_none()
-        {
-            rollback(engine, &ids);
-            return Err(format!("clip send[{idx}]: rejected (capacity)"));
-        }
+            .ok_or_else(|| format!("clip send[{idx}]: unknown target bus {:?}", send.target_bus))?;
+        let _ = out.add_send(ClipSend {
+            target: ClipSendTarget::Bus(dst),
+            gain: send.gain,
+            position: to_send_position(send.position),
+        });
     }
-
-    Ok(ids)
+    Ok(())
 }
 
 /// EffectDef の oneof からエフェクトを spawn し、種別ごとのパラメータを流し込む。

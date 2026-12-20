@@ -278,7 +278,7 @@ impl PreviewDaemon for PreviewService {
         let container = req
             .container
             .as_ref()
-            .map(|c| nezia_core::ContainerId {
+            .map(|c| nezia_core::SoundId {
                 index: c.index,
                 generation: c.generation,
             })
@@ -312,7 +312,7 @@ impl PreviewDaemon for PreviewService {
             .into_inner()
             .container
             .as_ref()
-            .map(|c| nezia_core::ContainerId {
+            .map(|c| nezia_core::SoundId {
                 index: c.index,
                 generation: c.generation,
             })

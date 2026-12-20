@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use crate::command::Command;
 use crate::emitter::EmitterId;
 use crate::entity::EntityId;
-use crate::sound_object::{ClipParams, SoundId};
+use crate::sound_object::{ClipParams, ClipSendTarget, SoundId};
 use crate::spatial::CURVE_INDEX_NONE;
 
 use super::SoundEngine;
@@ -36,7 +36,12 @@ impl SoundEngine {
                 let bus_ok = |b: EntityId| self.bus_routing.resolve_dense(b).is_some();
                 self.buffer_pool.resolve(p.buffer).is_some()
                     && p.output_bus.is_none_or(bus_ok)
-                    && p.sends.iter().flatten().all(|s| bus_ok(s.bus))
+                    && p.sends.iter().flatten().all(|s| match s.target {
+                        ClipSendTarget::Bus(b) => bus_ok(b),
+                        ClipSendTarget::CompressorSidechain(c) => {
+                            self.compressor_owners.contains_key(&c)
+                        }
+                    })
             })
             .collect();
         let ok: Vec<ClipParams> = params

@@ -14,7 +14,11 @@
 >   から **固定長 1 件** に変更した
 > - **9c-3 済**: Source Override をエミッター設定に (`set_emitter_override` /
 >   `nezia_emitter_set_override`)。下記「Source Override はエミッターの設定」に実装の形を追記
-> - 9c-4: Unity / daemon の移行と旧 API (`ContainerWorld`・ボイス単位の再生) の削除
+> - 9c-4a: Unity / daemon を `register_clip` / `play_sound` / `set_emitter_override` へ移行。
+>   Send の雛形の送り先に Compressor の sidechain を追加 (`ClipSendTarget`)。daemon は gRPC の API を
+>   変えず、Play ごとに Clip を登録してボイスの終了で解除、Container の再生ごとのループ / バスは
+>   使い捨てのエミッターの上書きで渡す
+> - 9c-4b: 旧 API (`ContainerWorld`・ボイス単位の再生) の削除
 >
 > 9c-1 時点の注記: ボイスの音量・ピッチ・3D 有無は、ライブパラメータ (atomic) を発音時に
 > priming する必要があるため、メインスレッドの登録簿にも持っている。

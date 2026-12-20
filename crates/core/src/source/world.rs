@@ -506,13 +506,14 @@ impl SourceWorld {
         &mut self,
         source_dense: usize,
         dest_dense: u32,
+        dest_kind: SendDestKind,
         gain: f32,
         position: SendPosition,
     ) -> bool {
         self.sends.add_anonymous(
             source_dense,
             dest_dense,
-            SendDestKind::Bus as u8,
+            dest_kind as u8,
             gain,
             position as u8,
         )

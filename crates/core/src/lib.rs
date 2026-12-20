@@ -71,7 +71,8 @@ pub use memory::{NeziaMemoryStats, TrackingAllocator};
 
 /// サウンドオブジェクト (Clip / Random Container) のハンドルと登録用の定義。
 pub use sound_object::{
-    ClipEffect, ClipParams, ClipSend, ClipSpatial, MAX_CLIP_EFFECTS, MAX_CLIP_SENDS, SoundId,
+    ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
+    MAX_CLIP_SENDS, SoundId,
 };
 
 /// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。

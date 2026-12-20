@@ -8,8 +8,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use nezia::{
-    BufferId, ClipEffect, ClipParams, ClipSend, EmitterOverride, EndReason, EntityId,
-    MAX_CLIP_EFFECTS, Notification, SendPosition, SoundEngine,
+    BufferId, ClipEffect, ClipParams, ClipSend, ClipSendTarget, EmitterOverride, EndReason,
+    EntityId, MAX_CLIP_EFFECTS, Notification, SendPosition, SoundEngine,
 };
 
 fn ended(engine: &mut SoundEngine, id: EntityId, within: Duration) -> Option<EndReason> {
@@ -150,7 +150,7 @@ fn clip_effects_come_from_pool_and_return_on_voice_end() {
         q: 0.7
     }));
     assert!(p.add_send(ClipSend {
-        bus: aux,
+        target: ClipSendTarget::Bus(aux),
         gain: 0.5,
         position: SendPosition::Post,
     }));
@@ -207,10 +207,10 @@ fn clip_with_send_to_missing_bus_is_rejected() {
     let buf = engine.load_from_pcm(&[0.2_f32; 480], 1, 48_000);
     let mut p = ClipParams::new(buf);
     assert!(p.add_send(ClipSend {
-        bus: EntityId {
+        target: ClipSendTarget::Bus(EntityId {
             index: 77,
             generation: 0,
-        },
+        }),
         gain: 1.0,
         position: SendPosition::Post,
     }));

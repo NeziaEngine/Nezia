@@ -5,13 +5,14 @@
 //! owner (Bus / Source) のチェーンに slot を追加、という 3 段階を一括で扱う。
 
 use crate::bus::BusWorld;
+use crate::bus::SendDestKind;
 use crate::effect::{
     CompressorParam, EffectKind, EffectPosition, EffectTarget, EffectWorld, EffectWorlds, HpfParam,
     LimiterParam, LpfParam, Owner, PeakingEqParam, ReverbParam,
 };
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE, VoiceEffectPool};
 use crate::metrics::EngineMetrics;
-use crate::sound_object::{ChainDef, ClipEffect};
+use crate::sound_object::{ChainDef, ClipEffect, ClipSendTarget};
 use crate::source::SourceWorld;
 
 /// エフェクトを生成する。
@@ -289,8 +290,22 @@ pub(super) fn attach_clip_chain(
         }
     }
     for send in chain.sends.iter().flatten() {
-        if let Some(dest) = bus_world.resolve(send.bus) {
-            source_world.add_template_send(source_dense, dest as u32, send.gain, send.position);
+        let dest = match send.target {
+            ClipSendTarget::Bus(bus) => bus_world
+                .resolve(bus)
+                .map(|d| (d as u32, SendDestKind::Bus)),
+            ClipSendTarget::CompressorSidechain(effect) => effect_world
+                .resolve(effect)
+                .filter(|&m| effect_world.kinds()[m] == EffectKind::Compressor)
+                .map(|m| {
+                    let state = effect_world.state_indices()[m];
+                    // バス起点の sidechain Send と同じく、駆動を自動で有効にする。
+                    worlds.compressor.set_use_sidechain(state, true);
+                    (state, SendDestKind::CompressorSidechain)
+                }),
+        };
+        if let Some((dest, kind)) = dest {
+            source_world.add_template_send(source_dense, dest, kind, send.gain, send.position);
         }
     }
 }
@@ -368,7 +383,7 @@ mod tests {
     use super::*;
     use crate::bus::{BusComponent, SendPosition};
     use crate::entity::EntityId;
-    use crate::sound_object::{ClipSend, SoundId};
+    use crate::sound_object::{ClipSend, ClipSendTarget, SoundId};
     use crate::source::SourceComponent;
 
     fn voice(w: &mut SourceWorld) -> usize {
@@ -433,16 +448,16 @@ mod tests {
             gain_db: 3.0,
         });
         chain.sends[0] = Some(ClipSend {
-            bus: aux,
+            target: ClipSendTarget::Bus(aux),
             gain: 0.5,
             position: SendPosition::Post,
         });
         // 消えたバスへの Send は省かれる。
         chain.sends[1] = Some(ClipSend {
-            bus: EntityId {
+            target: ClipSendTarget::Bus(EntityId {
                 index: 9,
                 generation: 0,
-            },
+            }),
             gain: 1.0,
             position: SendPosition::Post,
         });
@@ -475,6 +490,73 @@ mod tests {
                 .dropped_clip_effects
                 .load(std::sync::atomic::Ordering::Relaxed),
             0
+        );
+    }
+
+    #[test]
+    fn sidechain_send_template_targets_compressor() {
+        let mut buses = BusWorld::new();
+        let bus = EntityId {
+            index: 0,
+            generation: 0,
+        };
+        buses.spawn_with_id(
+            bus,
+            BusComponent {
+                gain: 1.0,
+                output_bus_dense: 0,
+            },
+        );
+        let mut sources = SourceWorld::new();
+        let mut meta = EffectWorld::new();
+        let mut worlds = EffectWorlds::new();
+        let comp = EntityId {
+            index: 3,
+            generation: 0,
+        };
+        spawn_effect(
+            comp,
+            crate::effect::EffectTarget::Bus(bus),
+            EffectKind::Compressor,
+            0,
+            EffectPosition::Pre,
+            &mut buses,
+            &mut sources,
+            &mut meta,
+            &mut worlds,
+        );
+        assert!(meta.contains(comp));
+
+        let mut chain = ChainDef::EMPTY;
+        chain.sends[0] = Some(ClipSend {
+            target: ClipSendTarget::CompressorSidechain(comp),
+            gain: 1.0,
+            position: SendPosition::Pre,
+        });
+        // Compressor ではない / 存在しない ID は省かれる。
+        chain.sends[1] = Some(ClipSend {
+            target: ClipSendTarget::CompressorSidechain(EntityId {
+                index: 4,
+                generation: 0,
+            }),
+            gain: 1.0,
+            position: SendPosition::Pre,
+        });
+        let d = voice(&mut sources);
+        attach_clip_chain(
+            &chain,
+            d,
+            &buses,
+            &mut sources,
+            &mut meta,
+            &mut worlds,
+            &mut VoiceEffectPool::new(),
+            &EngineMetrics::default(),
+        );
+        assert_eq!(sources.send_count_at(d), 1);
+        assert_eq!(
+            sources.send_at(d, 0).3,
+            crate::bus::SendDestKind::CompressorSidechain as u8
         );
     }
 
