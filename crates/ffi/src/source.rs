@@ -173,6 +173,9 @@ pub unsafe extern "C" fn nezia_source_play_to_bus_with_callback(
 /// 個別 push) を置き換える。`spatial_init.enabled = 0` の 2D ソースで spatial 系
 /// プロパティはダミー値で構わない。
 ///
+/// `start_dsp_frame` は発音開始の絶対 DSP frame (`nezia_engine_dsp_time_samples` と同じ時計)。
+/// `0` または過去の時刻なら即時再生 (サンプル単位の予約再生、`docs/design/core/scheduling.md`)。
+///
 /// `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
 /// 1 度だけ呼ばれる（`looping != 0` の場合は呼ばれない）。`user_data` のライフタイムは
 /// コールバック発火まで呼出側が保証する。
@@ -191,6 +194,7 @@ pub unsafe extern "C" fn nezia_source_play_with_handle(
     looping: u8,
     priority: u8,
     spatial_init: NeziaSpawnSpatialInit,
+    start_dsp_frame: u64,
     callback: NeziaFinishCallback,
     user_data: *mut c_void,
 ) -> NeziaEntityId {
@@ -198,35 +202,23 @@ pub unsafe extern "C" fn nezia_source_play_with_handle(
         let Some(engine) = (unsafe { engine.as_mut() }) else {
             return NeziaEntityId::INVALID;
         };
-        let core_init = spatial_init.to_core();
-        let result = match callback {
-            Some(f) => unsafe {
-                // SAFETY: 呼出側契約により f / user_data は発火時まで有効。
-                engine.inner.play_with_handle_and_callback_native(
-                    buffer.to_core(),
-                    volume,
-                    pitch,
-                    bus.to_core(),
-                    looping != 0,
-                    priority,
-                    core_init,
-                    f,
-                    user_data,
-                )
-            },
-            None => engine.inner.play_with_handle(
+        // SAFETY: 呼出側契約により callback / user_data は発火時まで有効。
+        unsafe {
+            engine.inner.play_with_handle_at_frame_native(
                 buffer.to_core(),
+                start_dsp_frame,
                 volume,
                 pitch,
                 bus.to_core(),
                 looping != 0,
                 priority,
-                core_init,
-            ),
-        };
-        result
-            .map(NeziaEntityId::from_core)
-            .unwrap_or(NeziaEntityId::INVALID)
+                spatial_init.to_core(),
+                callback,
+                user_data,
+            )
+        }
+        .map(NeziaEntityId::from_core)
+        .unwrap_or(NeziaEntityId::INVALID)
     })
 }
 

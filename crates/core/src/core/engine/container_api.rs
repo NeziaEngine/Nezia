@@ -121,4 +121,39 @@ impl SoundEngine {
             CallbackKind::native(f, user_data),
         )
     }
+
+    /// Container から子を 1 つ選び、絶対 DSP frame 指定で予約再生する (FFI 用、**alloc なし**)。
+    /// `f` が `Some` なら自然終了時に C 関数コールバックを呼ぶ。`start_dsp_frame = 0` で即時再生。
+    ///
+    /// # Safety
+    /// `f` / `user_data` は `poll_notifications()` で発火 (または破棄) されるまで有効である必要がある。
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn play_container_with_handle_at_frame_native(
+        &mut self,
+        container: ContainerId,
+        start_dsp_frame: u64,
+        vol: f32,
+        pitch: f32,
+        bus: EntityId,
+        looping: bool,
+        f: Option<NativeFinishFn>,
+        user_data: *mut c_void,
+    ) -> Option<EntityId> {
+        let pick = self.container_world.pick(container)?;
+        let RandomPick::Source(buffer) = pick;
+        let audio_buffer_index = self.buffer_pool.resolve(buffer)?;
+        let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
+        let callback = match f {
+            Some(f) => CallbackKind::native(f, user_data),
+            None => CallbackKind::Empty,
+        };
+        self.spawn_voice(
+            VoiceSpawn {
+                start_dsp_frame,
+                ..VoiceSpawn::new(audio_buffer_index, vol, pitch, output_bus_dense, looping)
+            },
+            callback,
+        )
+    }
 }
