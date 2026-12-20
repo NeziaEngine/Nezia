@@ -123,7 +123,7 @@ Wwise / FMOD / Unity はいずれも**アルゴリズムのパラメータを露
 **革新性の柱には数えない**。
 
 > **3 本柱の現状サマリ**: 柱1 は実在・稼働中、柱2 は設計方針確定 (意図マクロ)・未実装、
-> 柱3 は**試聴が完成** (daemon + nezia-cli #50〜#57 + 残課題 #59〜#63、Unity IP-6 #69〜#74 完了)。可視化はこれから。
+> 柱3 は**試聴が完成** (daemon + nezia-cli #50〜#57 + 残課題 #59〜#63、Unity IP-6 #69〜#74 完了)、**可視化も基盤が完成** (プロファイラ + Profiler ウィンドウ、v0.2.0)。
 > **「既にある」のは柱1 と柱3 の backend**であり、柱2 と柱3 のフロント (Editor 試聴/可視化) を
 > 実体化することが NEZIA を「語れるエンジン」にする本丸である。これは後続のマイルストーン
 > (M1 = 柱3 の試聴、M3 = 柱3 の可視化 + 柱2 の意図マクロ) と直接対応する。
@@ -193,7 +193,7 @@ Authoring  preview      Clip-centric  プロファイラ   B経路
 | **Runtime (鳴らす力)** | **M2 相当まで到達**。M3 の一部も先取り | DSP/Send/Snapshot/PlayScheduled/Voice Virtualization まで実装済。Listener Focus 等の差別化機能も既にある |
 | **Authoring — Config 設計** | **成立** | Mixer / Snapshot / Clip-centric authoring が Inspector で組める (Unity IP-1〜4 完了) |
 | **Authoring — 試聴 (試す)** | **完成** | daemon + `nezia-cli` (Tier 2 + streaming/curve/peaks #59〜#63)、Unity IP-6 全スコープ (#69〜#74)。▶ 試聴・波形・Clip 音響パラメータ込みで完結 |
-| **Authoring — 可視化 (観る)** | **基盤済み** ← 現在の最前線 | プロファイラ FFI (core #65) + Profiler ウィンドウ (Unity #76) で master dB メーター / Snapshot 進行 / バス gain・mute / アクティブソース (Clip 名・進捗) が Play 中に見える。残: バスツリー (親子 + 名前)・ソース position / Override 表示 |
+| **Authoring — 可視化 (観る)** | **成立** (v0.2.0) | プロファイラ FFI (core #65/#69) + Profiler ウィンドウ (Unity #76/#78) で master dB メーター / Snapshot 進行 / バスツリー (親子 + gain・mute) / アクティブソース (Clip 名・進捗・position・Override) が Play 中に見える。v0.2.1 (#71) でプロファイラ領域を遅延確保化 |
 | **Authoring — 本格オーサリング (B経路)** | **未着手** | M4。プロジェクトファイル方式・`.nez` 形式は構想段階 |
 
 ### この非対称から導かれる直近の最優先
@@ -202,12 +202,14 @@ Authoring  preview      Clip-centric  プロファイラ   B経路
 > `nezia-cli` #50〜#57) と Unity IP-6 (#69〜#74) の全スコープ — 基本試聴 / streaming /
 > Clip Effects・Sends / 減衰カーブ / 波形表示 / バイナリ同梱 — が完了している。
 >
-> したがって直近の最優先は **ランタイムプロファイラ + デバッグビジュアライザ基盤
-> (M3 可視化、Unity IP-10)** に移った。データ指向設計の利点は可視化で初めて伝わり、
-> post-unity-performance.md の「測ってから書く」の前提でもある。
+> 続く M3 可視化 (ランタイムプロファイラ + Profiler ウィンドウ、Unity IP-10) も
+> v0.2.0 で完了した (0.2.x ライン終了)。
 >
-> 基盤 (core #65 + Unity #76) は完了し、IP-10 の残スコープ (バスツリー・ソース
-> position / Override) を閉じる段階にある。
+> 0.3.x の最優先は **再生モデル (Event / エミッター / サウンドオブジェクト /
+> Notification) の実装** と、その上に乗る M3 差別化 (PlayScheduled 露出 / Sound
+> Dictionary / Switch・Sequence / Sound Cone)。再生モデルの方針は
+> [core CONCEPT.md「再生モデル」](../design/core/CONCEPT.md#再生モデル--event--エミッター--サウンドオブジェクト--notification)
+> で確定した (2026-12-20)。
 
 ---
 
@@ -226,7 +228,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
 |---|---|---|
 | Runtime | ECS / バス / Source / Spatial 基本 / DSP (LPF/HPF/Reverb) / Ogg・MP3 ストリーミング | **済** |
 | Authoring・Experience | **preview daemon + `nezia-cli`** (backend) — core を別プロセスで駆動し試聴 | **済** (0.2.x #50〜#57) |
-| Authoring・Experience | **Unity IP-6 Asset Preview** (Editor UI) — Project ビューで ▶ 試聴 | **実装中 ← 最優先** |
+| Authoring・Experience | **Unity IP-6 Asset Preview** (Editor UI) — Project ビューで ▶ 試聴 | **済** (Unity #69〜#74、v0.2.0) |
 
 - daemon の責務・IPC 設計は [daemon CONCEPT.md](../design/daemon/CONCEPT.md) で確定済み
   (gRPC over loopback TCP / per-Editor-session spawn / parent PID 監視)。
@@ -235,12 +237,12 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
   Bus/Mixer ロード (#54) → Clip-centric パラメータ反映 (#55) → Random Container
   プレビュー (#56) → `SubscribeEvents` (#52)。daemon CONCEPT.md の「0.2.0 スコープ (Tier 2)」
   はすべて完了。
-- Unity 側ペア (**実装中**): **IP-6 Asset Preview** — `nezia-cli` を `Process` 起動して
+- Unity 側ペア (**完了**): **IP-6 Asset Preview** — `nezia-cli` を `Process` 起動して
   試聴する (Editor 側に gRPC / HTTP クライアントを持たない。追加 DLL ゼロ)。
-  残課題: Effects/Sends の preview 反映・減衰カーブ・波形表示・バイナリ同梱パイプライン。
+  Effects/Sends の preview 反映・減衰カーブ・波形表示・バイナリ同梱まで完了。
 
 **M1 が揃う条件**: アーティストが Project ビューで ▶ を押すと daemon 経由で
-**Clip の音響パラメータ込みの音が出る**。← backend は達成済み、Editor UI (IP-6) が閉じれば成立。
+**Clip の音響パラメータ込みの音が出る**。← **成立** (v0.2.0)。
 
 ### M2 — Unity から移行できる
 
@@ -266,9 +268,10 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
 
 | トラック | 項目 | 状態 | 連動 |
 |---|---|---|---|
-| Authoring・Experience | **ランタイムプロファイラ FFI + デバッグビジュアライザ基盤** (バスツリー/アクティブソース/dB メーター) | **基盤済** (core #65 + Unity #76、残: バスツリー・position/Override) | Unity IP-10 |
+| Authoring・Experience | **ランタイムプロファイラ FFI + デバッグビジュアライザ基盤** (バスツリー/アクティブソース/dB メーター) | **済** (core #65/#69/#71 + Unity #76/#78、v0.2.0〜0.2.1) | Unity IP-10 |
+| Runtime (基盤) | **再生モデル** — Event / エミッター / Notification ([方針](../design/core/CONCEPT.md#再生モデル--event--エミッター--サウンドオブジェクト--notification)) | **未 (方針確定)** | Unity 露出 (`NeziaAudioSource` = エミッター) |
 | Runtime (露出) | **PlayScheduled の Unity 露出** (core 完了済) | **未** | Unity IP-7 |
-| Runtime (露出) | **論理ID / Sound Dictionary 経路** (Hash ID ↔ EntityId の二層を実プロダクトで活かす) | **未** | Unity IP-8 |
+| Runtime (露出) | **論理ID / Sound Dictionary 経路** (Hash ID ↔ EntityId の二層を実プロダクトで活かす。論理 ID は Event とサウンドオブジェクトを指す) | **未** | Unity IP-8 |
 | Runtime (差別化) | **Switch / Sequence Container** ([設計](../design/core/container.md)、Random は実装済) | **未** | Unity Container Inspector |
 | Runtime (差別化) | **Sound Cone (SP-11)** 指向性音源 | **未** | Unity 露出 (薄い) |
 | Runtime (差別化) | **意図マクロ (Intent Macro)** — アルゴリズム非依存エフェクト ([設計](../design/core/intent-macro.md)) | **未 (設計確定)** | Unity 露出 (意図ノブ) |
@@ -279,6 +282,8 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
   可視化で初めて伝わり、[`post-unity-performance.md`](post-unity-performance.md) の
   「測ってから書く」前提でもある。Sound Cone 等の性能影響もこの上で測りたい。
 - **PlayScheduled 露出**はコスト小・core 完了済で Unity IP-7 を即解除できる cheap win。
+- **再生モデル** を Sound Dictionary より前に置く。論理 ID の参照先 (Event /
+  サウンドオブジェクト) と、エミッター単位の制御が先に決まっている必要がある。
 - **Sound Dictionary** は CLAUDE.md が掲げる二層 ID 設計の真価が現れる箇所。
   IP-4 (Clip-centric) 完了で前提が揃った。
 - **Switch/Sequence** と **Sound Cone** は純粋差別化として可視化基盤の上に積む。
@@ -294,7 +299,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
 
 | 項目 | 内容 |
 |---|---|
-| **プロジェクトファイル方式オーサリング** | 論理 ID 体系・バス階層・イベント・ランダム化を専用ツールで設計し、プロジェクトファイルとして出力。ランタイムがロードしてプレイ |
+| **プロジェクトファイル方式オーサリング** | 論理 ID 体系・バス階層・Event ([再生モデル](../design/core/CONCEPT.md#再生モデル--event--エミッター--サウンドオブジェクト--notification))・ランダム化を専用ツールで設計し、プロジェクトファイルとして出力。ランタイムがロードしてプレイ |
 | **`.nez` 独自フォーマット** | loop point・メタを埋め込んだ独自コンテナ ([付録参照](#付録-nez-独自フォーマット-asset-container)) |
 | **ホットリロード / 編集時プレビュー** | preview daemon (M1) の上に構築 |
 | **大型差別化 (ターゲット層で分岐)** | Occlusion / HRTF / 5.1・7.1 サラウンド。両方やるとフェーズが伸びすぎるため案件で分岐 |
@@ -319,9 +324,11 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
 
 - **0.2.x = 項目 1〜5** — 「試聴 (M1) + 可視化基盤 (M3 IP-10)」まで。項目 5 の残スコープを
   閉じた時点で 0.2.0 をリリースする。
-- **0.3.x = 項目 6 以降** — PlayScheduled 露出 / Sound Dictionary / Switch・Sequence /
-  Sound Cone (M3 差別化)。daemon の 0.3.x 検討事項 (Addressables 等のインメモリ
-  プレビュー、[daemon CONCEPT.md](../design/daemon/CONCEPT.md)) もこちらに含める。
+- **0.3.x = 項目 6 以降** — 再生モデル (Event / エミッター / Notification) と
+  PlayScheduled 露出 / Sound Dictionary / Switch・Sequence / Sound Cone (M3 差別化)。
+  daemon の 0.3.x 検討事項 (Addressables 等のインメモリプレビュー、
+  [daemon CONCEPT.md](../design/daemon/CONCEPT.md)) もこちらに含める。
+  再生モデルの順序は 2026-12-20 に追加・決定。
 
 1. ~~**preview daemon — `daemon.proto` 確定 + daemon binary 骨格**~~ **(完了 #49)**
    gRPC server + port discovery file + parent PID 監視 + `LoadBuffer`/`Play`/`Stop`。
@@ -340,22 +347,29 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
    Clip Effects/Sends 反映 (core #60 + Unity #71) / バイナリ同梱 Editor/Bin~ (core #61 +
    Unity #72) / カスタム減衰カーブ (core #62 + Unity #73) / 波形表示 (core #63 + Unity #74)。
    **M1「鳴らせる・試聴できる」が両トラックで完成。**
-5. **ランタイムプロファイラ FFI + デバッグビジュアライザ基盤** (M3、Unity IP-10) ← **次はここ (基盤済み)** — **0.2.x の最終項目**
-   差別化機能より前。基盤は完了: triple buffer publish + FFI (core #65、OFF 時のサウンドスレッド
-   追加コストは atomic load 1 回) と Profiler ウィンドウ (Unity #76)。0.N.x ラインの ffi 変更が
-   Unity 同名ブランチへ自動で届くよう unity-release も追従させた (#66)。
-   残スコープ: バスツリー (親子関係 publish + `NeziaMixerAsset` 名前解決) / ソース position・
-   Override 表示 (バス単位 dB メーターは任意)。
-   - core 側: `ProfilerBus` に親バス (`parent_index/generation`、マスターは `u32::MAX`)、
-     `ProfilerSource` に `spatial` / `position` を追加し FFI まで露出 (実装中)。
-   - Unity 側: バス名は `NeziaMixerAsset` で、「どの Override が効いているか」は
-     Source 設定と Clip の差分で解決する (core は Override の概念を持たないため)。共有メモリ side-channel (daemon CONCEPT.md
+5. ~~**ランタイムプロファイラ FFI + デバッグビジュアライザ基盤**~~ **(完了 — 0.2.x の最終項目、v0.2.0)**
+   triple buffer publish + FFI (core #65、OFF 時のサウンドスレッド追加コストは atomic load 1 回)、
+   バスツリー (親バス) とソース position (core #69)、Profiler ウィンドウ (Unity #76: dB メーター /
+   Snapshot 進行 / バス / ソース、Unity #78: バスツリー表示 / Position / Override 列)。
+   v0.2.1 (core #71) でフレーム領域を初回 enable 時の遅延確保に変更し、事前確保が効かず
+   サウンドスレッドで再確保が起きていた問題も修正。共有メモリ side-channel (daemon CONCEPT.md
    「将来拡張」) は Play 中のインプロセス FFI で足りるため、非 Play 時に daemon 状態を観る
    必要が出る M4 まで見送る。
-6. **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win) — **ここから 0.3.x**
-7. **Sound Dictionary 経路の整備** (M3、Unity IP-8)
-8. **Switch / Sequence Container** (M3)
-9. **Sound Cone (SP-11)** (M3)
+6. **`Event` → `Notification` 改名** (再生モデルの前提、破壊的変更) — **ここから 0.3.x**
+   core の通知型 / イベントリング / FFI コールバック系 / daemon `SubscribeEvents` / Unity 受け口を
+   一括で改名する。FFI・proto が変わるため 0.3.0 の早い段階で済ませる。
+7. **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win) — core 実装済み。
+8. **エミッター + Event 層** (再生モデル本体) — Event 定義 (閉じたアクション集合) /
+   暗黙の Play・Stop / Playing ID / 入れ子制限・循環検出。メインスレッドで解決し、
+   既存コマンドとしてサウンドスレッドへ流す。core → ffi → daemon → Unity
+   (`NeziaAudioSource` をエミッターとして露出)。
+9. **Notification の拡充** — Event インスタンス (開始 / アクション実行 / 終了 / 失敗)、
+   ボイス (発音開始 / 理由付き停止 / 仮想化・復帰 / ループ境界)、Snapshot 遷移、
+   ボイス上限による発音失敗など ([callbacks.md](../design/core/callbacks.md) の計画中
+   イベントを含む)。高頻度のものは購読制。
+10. **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
+11. **Switch / Sequence Container** (M3)
+12. **Sound Cone (SP-11)** (M3)
 
 ---
 
@@ -504,9 +518,9 @@ M2 (parity) の判断根拠となる、Unity 標準との領域別ギャップ�
 
 | 機能 | Unity 標準 | NEZIA | 区分 |
 |------|-----------|-------|------|
-| 編集中の試聴 (preview) | △ (Editor 内蔵) | △ (backend 済 / IP-6 実装中) | **M1 最優先 (Unity IP-6)** |
-| ランタイムプロファイラ | △ (素朴) | ✕ | **M3 差別化機会** |
-| デバッグビジュアライザ (バス・Source 一覧) | ✕ | ✕ | **M3 差別化** |
+| 編集中の試聴 (preview) | △ (Editor 内蔵) | ○ (daemon + Unity IP-6、波形・Clip パラメータ込み) | M1 (済) |
+| ランタイムプロファイラ | △ (素朴) | ○ (IP-10) | M3 (済) |
+| デバッグビジュアライザ (バス・Source 一覧) | ✕ | ○ (バスツリー / Source position・Override) | M3 (済) |
 | プロジェクトファイル方式 (本格オーサリング) | ✕ | ✕ | **M4 (CONCEPT.md B 経路)** |
 | ホットリロード | △ | ✕ | M4 |
 | Unity Inspector 上の表示 | ○ | **○** | 実装済 (Nezia.Unity 側 IP-1〜4) |
