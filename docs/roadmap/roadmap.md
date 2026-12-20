@@ -316,6 +316,47 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
 
 ---
 
+## 横断テーマ — メモリ優位
+
+> 2026-12-20 決定。CPU 優位 (柱1) に加え、**メモリでも競合に対して優位を取る**。
+> データ指向設計で浮いた CPU 余力をメモリ削減に再投資する (デコードやフォーマット変換を
+> CPU 側で吸収し、メモリフレンドリーな表現を選ぶ) ことを基本方針とする。
+
+### 競合との思想の違い
+
+| | 確保方式 | ボイスあたり | 音声データ |
+|---|---|---|---|
+| Wwise | 動的 (カテゴリ別管理、アロケータ差し替え可) | デコーダ状態 + 中間バッファ (KB オーダー) | 圧縮のまま保持 (ADPCM / Vorbis / Opus 等) |
+| CRI ADX | 初期化時に作業メモリを算出して一括確保 | ボイスプール × 最大フォーマットのデコードバッファ | 圧縮のまま保持 (ADX / HCA / HCA-MX) |
+| Unity (FMOD) | 実/仮想ボイス上限ぶんを事前確保、アセット側は動的 | チャンネルごとの状態・バッファ | Decompress On Load (PCM16) / Compressed In Memory / Streaming |
+| **NEZIA** | **サウンドスレッドは全量を初期化時に固定確保 (実行中確保ゼロ)** | **SoA 数百 B のみ** (中間バッファなし、バスへ直接ミックス) | 0.2.x: 静的バッファを **f32 PCM** で全展開 ← **最大の弱点** |
+
+ボイスあたりコストと確保量の予測可能性では既に優位。一方、メモリの大半を占めるのは
+管理構造ではなく音声データであり、f32 全展開は Unity (PCM16) の 2 倍、圧縮保持の
+10〜40 倍になる。ここを埋めることが本テーマの本丸。
+
+### 段階
+
+1. **静的バッファの i16 化** (0.3.x、作業キュー項目 6) — メモリ半減。CPU コストは変換のみ。
+2. **ADPCM 等の圧縮保持** (0.4.x 以降) — さらに 1/4。ボイスごとのデコードバッファは持たず、
+   コールバックごとに必要なボイスぶんを共有スクラッチへバッチデコードする
+   (ボイスあたりは数〜数十 B のデコーダ状態のみ)。シーク・ループのしやすいブロック形式を選ぶ。
+   `.nez` 形式 (M4、[付録 C](#付録-c--nez-独自フォーマット-asset-container)) と合わせて設計する。
+3. **メモリ比較ベンチ** — [`post-unity-performance.md`](post-unity-performance.md) の計測基盤に、
+   同一シーン (SE N 本 × 同時発音 M 本) でのメモリ使用量比較を追加する。
+
+### メモリのガードレール
+
+- サウンドスレッドの容量はすべて `EngineConfig` の上限から算出して初期化時に確保する。
+  各設計ドキュメントに **算出式とバイト数の表** を書く。
+- アセット (バッファ・サウンドオブジェクト・Event・Dictionary) は **登録量に比例** させ、
+  最大数ぶんを先取りしない。
+- 任意機能は遅延確保 (例: プロファイラ、v0.2.1)。
+- `memory_stats()` の内訳を新しい構造に追従させる。事前確保が実際に効いていること
+  (triple buffer の clone で capacity が失われる等) をテストで担保する。
+
+---
+
 ## 直近の作業キュー
 
 現在地の非対称から導かれる優先順。上から着手する。
@@ -328,7 +369,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
   PlayScheduled 露出 / Sound Dictionary / Switch・Sequence / Sound Cone (M3 差別化)。
   daemon の 0.3.x 検討事項 (Addressables 等のインメモリプレビュー、
   [daemon CONCEPT.md](../design/daemon/CONCEPT.md)) もこちらに含める。
-  再生モデルの順序は 2026-12-20 に追加・決定。
+  再生モデルの順序は 2026-12-20 に追加・決定。i16 化 (項目 6) も同日追加。
 
 1. ~~**preview daemon — `daemon.proto` 確定 + daemon binary 骨格**~~ **(完了 #49)**
    gRPC server + port discovery file + parent PID 監視 + `LoadBuffer`/`Play`/`Stop`。
@@ -355,21 +396,25 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
    サウンドスレッドで再確保が起きていた問題も修正。共有メモリ side-channel (daemon CONCEPT.md
    「将来拡張」) は Play 中のインプロセス FFI で足りるため、非 Play 時に daemon 状態を観る
    必要が出る M4 まで見送る。
-6. **`Event` → `Notification` 改名** (再生モデルの前提、破壊的変更) — **ここから 0.3.x**
+6. **静的バッファの i16 化** (メモリ優位テーマの第一歩) — **ここから 0.3.x**
+   静的 PCM を f32 → i16 で保持し、メモリを半減する。i16 → f32 変換はゲインに
+   スケールを畳み込んでミックス時に吸収する (追加乗算なし)。デコードも i16 へ直接行い、
+   ロード時のピークメモリも下げる。
+7. **`Event` → `Notification` 改名** (再生モデルの前提、破壊的変更)
    core の通知型 / イベントリング / FFI コールバック系 / daemon `SubscribeEvents` / Unity 受け口を
    一括で改名する。FFI・proto が変わるため 0.3.0 の早い段階で済ませる。
-7. **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win) — core 実装済み。
-8. **エミッター + Event 層** (再生モデル本体) — Event 定義 (閉じたアクション集合) /
+8. **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win) — core 実装済み。
+9. **エミッター + Event 層** (再生モデル本体) — Event 定義 (閉じたアクション集合) /
    暗黙の Play・Stop / Playing ID / 入れ子制限・循環検出。メインスレッドで解決し、
    既存コマンドとしてサウンドスレッドへ流す。core → ffi → daemon → Unity
    (`NeziaAudioSource` をエミッターとして露出)。
-9. **Notification の拡充** — Event インスタンス (開始 / アクション実行 / 終了 / 失敗)、
+10. **Notification の拡充** — Event インスタンス (開始 / アクション実行 / 終了 / 失敗)、
    ボイス (発音開始 / 理由付き停止 / 仮想化・復帰 / ループ境界)、Snapshot 遷移、
    ボイス上限による発音失敗など ([callbacks.md](../design/core/callbacks.md) の計画中
    イベントを含む)。高頻度のものは購読制。
-10. **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
-11. **Switch / Sequence Container** (M3)
-12. **Sound Cone (SP-11)** (M3)
+11. **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
+12. **Switch / Sequence Container** (M3)
+13. **Sound Cone (SP-11)** (M3)
 
 ---
 
