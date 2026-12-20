@@ -10,6 +10,7 @@ fn main() {
         "src/buffer.rs",
         "src/buffer_reader.rs",
         "src/source.rs",
+        "src/sound_object.rs",
         "src/bus.rs",
         "src/spatial.rs",
         "src/audio_meta.rs",

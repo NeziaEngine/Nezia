@@ -92,6 +92,20 @@ pub enum Command {
         /// ボイスが属するエミッターのスロット (位置を持たない音はグローバル = 0)。
         emitter_slot: u32,
     },
+    /// サウンドオブジェクト (Clip) を再生する。鳴り方 (バス・ループ・優先度・3D) は
+    /// サウンドスレッドが共有の Clip 定義表から読む。世代が一致しなければ発音失敗。
+    PlaySound {
+        id: EntityId,
+        emitter_slot: u32,
+        clip_slot: u32,
+        clip_generation: u32,
+        /// メインが検証して解決したカスタムカーブの index (`CURVE_INDEX_NONE` で未指定)。
+        curve_index: u32,
+        /// Clip の音量・ピッチに掛ける倍率。
+        volume_scale: f32,
+        pitch_scale: f32,
+        start_dsp_frame: u64,
+    },
     /// エミッターを destroy する。ボイスが尽きた時点でサウンドスレッドが解放を通知する。
     /// `stop = true` なら、そのエミッターのボイスをすべて停止する。
     ReleaseEmitter { slot: u32, stop: bool },

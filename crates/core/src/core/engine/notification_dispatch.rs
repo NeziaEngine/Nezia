@@ -38,6 +38,9 @@ impl SoundEngine {
         let release = std::sync::Arc::clone(&self.emitter_release);
         release.drain(|slot| self.emitters.free_slot(slot));
 
+        // 1.6 差し替えで不要になった古い Clip 定義表を解放する (猶予を過ぎたもの)。
+        self.sound_objects.collect_garbage();
+
         // 2. 低頻度通知 (小リング)。
         while let Some(n) = self.notification_consumer.try_pop() {
             f(n);

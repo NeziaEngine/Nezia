@@ -70,6 +70,33 @@ impl SoundEngine {
         v: VoiceSpawn,
         callback: CallbackKind,
     ) -> Option<EntityId> {
+        self.spawn_with(v.vol, v.pitch, v.spatial_init.enabled, callback, |id| {
+            Command::SpawnSource {
+                id,
+                audio_buffer_index: v.audio_buffer_index,
+                vol: v.vol,
+                pitch: v.pitch,
+                output_bus_dense: v.output_bus_dense,
+                looping: v.looping,
+                start_dsp_frame: v.start_dsp_frame,
+                priority: v.priority,
+                spatial_init: v.spatial_init,
+                emitter_slot: v.emitter_slot,
+            }
+        })
+    }
+
+    /// 発音の共通部分: ボイスのスロットを発行し、ライブパラメータを priming し、
+    /// コールバックをスロットに置いてから `make(id)` のコマンドを送る。
+    /// スロット上限なら `dropped_play_calls` を数えて `None`、送信失敗なら巻き戻して `None`。
+    pub(in crate::core::engine) fn spawn_with(
+        &mut self,
+        vol: f32,
+        pitch: f32,
+        spatial: bool,
+        callback: CallbackKind,
+        make: impl FnOnce(EntityId) -> Command,
+    ) -> Option<EntityId> {
         let Some(id) = self.source_slots.alloc() else {
             self.metrics
                 .dropped_play_calls
@@ -77,26 +104,13 @@ impl SoundEngine {
             return None;
         };
         // ライブパラメータスロットを priming（古い値・古い generation を上書き）。
-        // spawn 時に spatial を有効化する場合は live_params 側のフラグも合わせる
-        // (audio thread の参照経路が live_params 経由のため)。
-        self.live_params.prime(id, v.vol, v.pitch);
-        if v.spatial_init.enabled {
+        // audio thread は毎コールバックこの値を読むので、最終的な音量・ピッチを書く。
+        self.live_params.prime(id, vol, pitch);
+        if spatial {
             self.live_params.store_spatial_enabled(id, true);
         }
         self.callbacks.set(id.index, callback);
-        let ok = self.try_send_command(Command::SpawnSource {
-            id,
-            audio_buffer_index: v.audio_buffer_index,
-            vol: v.vol,
-            pitch: v.pitch,
-            output_bus_dense: v.output_bus_dense,
-            looping: v.looping,
-            start_dsp_frame: v.start_dsp_frame,
-            priority: v.priority,
-            spatial_init: v.spatial_init,
-            emitter_slot: v.emitter_slot,
-        });
-        if !ok {
+        if !self.try_send_command(make(id)) {
             let _ = self.callbacks.take(id.index);
             self.source_slots.free(id);
             return None;
