@@ -148,13 +148,8 @@ impl AudioBufferPool {
     /// 既にデコード済みの PCM サンプル列からロードし、ハンドルを返す。
     ///
     /// Unity の `AudioClip.GetData()` 結果を直接アップロードする経路（移行用ブリッジ）。
-    /// `samples` はインターリーブ形式。
-    pub fn load_from_pcm(
-        &mut self,
-        samples: Vec<f32>,
-        channels: u16,
-        sample_rate: u32,
-    ) -> BufferId {
+    /// `samples` はインターリーブ形式。内部では i16 に量子化して保持する。
+    pub fn load_from_pcm(&mut self, samples: &[f32], channels: u16, sample_rate: u32) -> BufferId {
         let buffer = Arc::new(AudioBuffer::from_pcm(samples, channels, sample_rate));
         self.insert(buffer)
     }

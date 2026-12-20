@@ -38,7 +38,7 @@ impl BufferReader {
         if channels == 0 {
             return 0;
         }
-        // BufferReader は静的バッファ (`load_from_pcm` 等で確保された Vec<f32>) を前提とする。
+        // BufferReader は静的バッファ (内部は i16) を前提とし、f32 に戻して書き込む。
         // streaming バッファ向けには別途 streaming reader を提供する想定 (Phase 2-4 では未対応)。
         let Some(samples) = self.buffer.static_samples() else {
             return 0;
@@ -49,7 +49,12 @@ impl BufferReader {
         let frames = requested_frames.min(available);
         let sample_offset = frame_offset * channels;
         let sample_count = frames * channels;
-        dst[..sample_count].copy_from_slice(&samples[sample_offset..sample_offset + sample_count]);
+        for (d, &s) in dst[..sample_count]
+            .iter_mut()
+            .zip(&samples[sample_offset..sample_offset + sample_count])
+        {
+            *d = s as f32 * crate::audio::I16_TO_F32;
+        }
         frames
     }
 }

@@ -361,7 +361,7 @@ impl PreviewDaemon for PreviewService {
 /// (フレーム数がビン数より少ない場合、余りのビンは 0.0)。
 ///
 /// 波形表示という Editor 固有の加工なので core ではなく daemon (ツール層) に置く。
-fn compute_peak_bins(samples: &[f32], channels: usize, bins: usize) -> Vec<f32> {
+fn compute_peak_bins(samples: &[i16], channels: usize, bins: usize) -> Vec<f32> {
     let mut peaks = vec![0.0f32; bins];
     let frames = samples.len() / channels;
     if frames == 0 {
@@ -371,7 +371,7 @@ fn compute_peak_bins(samples: &[f32], channels: usize, bins: usize) -> Vec<f32> 
         let bin = (frame * bins) / frames;
         let base = frame * channels;
         for ch in 0..channels {
-            let v = samples[base + ch].abs();
+            let v = (samples[base + ch] as f32 * nezia_core::I16_TO_F32).abs();
             if v > peaks[bin] {
                 peaks[bin] = v;
             }

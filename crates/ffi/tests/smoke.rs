@@ -91,8 +91,11 @@ fn lifecycle_smoke() {
         let mut dst = vec![0.0f32; 8];
         let read = nezia_buffer_reader_read(reader, 0, dst.as_mut_ptr(), dst.len());
         assert_eq!(read, 4); // 4 frames (8 samples / 2 channels)
-        assert_eq!(dst[0], 0.0);
-        assert!((dst[1] - 0.001).abs() < 1e-6);
+        // 静的バッファは i16 で保持する (0.001 刻みは 16bit 格子に乗らないので TPDF ディザ付き
+        // 量子化)。誤差は 2 LSB 以内。
+        let lsb2 = 2.0 / 32768.0;
+        assert!(dst[0].abs() <= lsb2);
+        assert!((dst[1] - 0.001).abs() <= lsb2);
         nezia_buffer_reader_close(reader);
         nezia_buffer_reader_close(std::ptr::null_mut()); // NULL 安全
 

@@ -31,12 +31,8 @@ impl SoundEngine {
     /// Unity 標準 `AudioClip.GetData()` 結果のような、ホスト側で既に展開済みの
     /// PCM を Nezia バッファに取り込む経路（移行期間用ブリッジ）。
     /// `samples` はインターリーブ形式（ステレオなら `[L0, R0, L1, R1, ...]`）。
-    pub fn load_from_pcm(
-        &mut self,
-        samples: Vec<f32>,
-        channels: u16,
-        sample_rate: u32,
-    ) -> BufferId {
+    /// 内部では i16 に量子化して保持する (16bit 格子上なら誤差なし、それ以外は TPDF ディザ)。
+    pub fn load_from_pcm(&mut self, samples: &[f32], channels: u16, sample_rate: u32) -> BufferId {
         self.buffer_pool
             .load_from_pcm(samples, channels, sample_rate)
     }
