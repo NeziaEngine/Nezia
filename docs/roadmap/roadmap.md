@@ -410,7 +410,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ
    (`NeziaAudioSource` をエミッターとして露出)。
 10. **Notification の拡充** — Event インスタンス (開始 / アクション実行 / 終了 / 失敗)、
    ボイス (発音開始 / 理由付き停止 / 仮想化・復帰 / ループ境界)、Snapshot 遷移、
-   ボイス上限による発音失敗など ([callbacks.md](../design/core/callbacks.md) の計画中
+   ボイス上限による発音失敗など ([notification.md](../design/core/notification.md) の計画中
    イベントを含む)。高頻度のものは購読制。
 11. **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
 12. **Switch / Sequence Container** (M3)
@@ -680,4 +680,5 @@ default volume・category を指定し、ビルド時に走らせる。Wwise Sou
 - [Source ワールド](../design/core/source.md) — 再生制御領域 (E) の詳細
 - [スレッドモデル](../design/core/threading.md) — すべての新機能が守るべき制約
 - [ECS アーキテクチャ](../design/core/ecs.md) — 新機能を載せる土台
-- [コールバック](../design/core/callbacks.md) — イベント通知の設計
+- [Notification](../design/core/notification.md) — エンジンからの通知 (0.2.x のコールバック / イベントを置き換え)
+- [スレッドモデル](../design/core/threading.md) — ゲーム / 制御 / サウンドの 3 層 (0.3.x)

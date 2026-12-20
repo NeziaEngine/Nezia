@@ -150,6 +150,56 @@ impl BusSystem {
 }
 ```
 
+## データ構造の使い分け (0.3.x)
+
+> 2026-12-20 決定。ここまでの節はサウンドスレッドの ECS を説明している。0.3.x では
+> 制御スレッド ([threading.md](threading.md)) にも毎フレーム一括処理するものが増えるため、
+> どこで何の形を取るかを次の基準で決める。
+
+### 基準
+
+| 性質 | 形 | 理由 |
+|---|---|---|
+| **毎フレーム (毎コールバック / 毎 `update()`) 一括で処理する Entity** | **ECS**: World (スパースセット + SoA) + System | 連続メモリを端から舐める。SIMD とプリフェッチが効く |
+| **参照されるときだけ 1 件ずつランダムに引くアセット** | **登録簿**: 世代付きスロット配列。1 件は **AoS** (キャッシュライン 1 本に収める) | 1 件を読むとき全フィールドを使うので、まとめて置くほうが速い |
+| **一部の Entity だけが持つデータ** | **任意コンポーネント**: 持つ Entity だけの密配列 (Entity への参照付き)、上限は `EngineConfig` | 使わない Entity のぶんのメモリを取らない |
+| **件数が可変な子要素** (アクション列・エフェクト雛形・Container の子) | **平らな配列 + 範囲**: 全件を 1 本の配列に並べ、親は (開始位置, 長さ) だけ持つ | 親ごとの `Vec` を持たない。細かい確保もポインタ追跡もない |
+| **キー検索** (論理 ID → 実体) | ソート済み配列 + 二分探索 | `HashMap` の空きバケット・管理領域を持たない。検索は登録時と `PostEvent` 時だけ |
+
+### スレッドごとの配置
+
+| スレッド | ECS (World + System) | 登録簿 (アセット) |
+|---|---|---|
+| サウンド | `SourceWorld` / `BusWorld` / `SpatialWorld` / `EffectWorld` (既存)、`EmitterWorld` / `TimedActionWorld` / `SequenceWorld` (0.3.x)、任意コンポーネント `FilteredVoiceWorld` (コーン + ボイス内蔵 LPF) | `ClipDef` 表・カーブ表・バッファ表 (制御スレッドから `ArcSwap` で共有、読み取り専用) |
+| 制御 | `PlayingWorld` + `PlayingSystem`、通知の差分取得 `NotificationSystem` | `SoundObjectWorld` / `EventWorld` / `SoundDictionary` / Switch Group |
+| ゲーム | — (ID の発行と共有 SoA への書き込み口のみ) | — |
+
+`update()` (制御スレッド) は System を決まった順番で呼ぶ処理になり、
+サウンドスレッドのコールバックと同じ構図になる:
+
+1. `NotificationSystem` — サウンドスレッドのビットセット・状態から差分を取る
+2. ボイス終了の後始末 (スロット回収) を一括で行う
+3. `PlayingSystem` — Playing ごとのボイス数を更新し、終了した Playing を判定する
+4. コマンドバッファの処理 (Event の展開 → サウンドスレッドへのコマンド)
+5. ゲームスレッドへの通知の公開
+
+### CPU を使ってメモリを減らすときの条件
+
+メモリ優位 ([ロードマップ「横断テーマ — メモリ優位」](../../roadmap/roadmap.md#横断テーマ--メモリ優位)) のために
+CPU 処理を増やすことは積極的に採用する。ただし **増やす CPU 処理は一括処理 (連続した
+メモリを読むループ) に限る**。例: ビットセットを 64 語読む、i16 → f32 変換をミックスに畳み込む、
+量子化した値を毎コールバック展開する。ボイスごとの `HashMap` 検索やポインタ追跡のように
+キャッシュを乱す処理は、メモリが減っても採らない。
+
+### メモリのガードレール
+
+- サウンドスレッドの容量はすべて `EngineConfig` の上限から算出して初期化時に確保する。
+  各設計書に **算出式とバイト数の表** を書く。
+- アセットは登録量に比例させ、最大数ぶんを先取りしない。
+- 任意機能は遅延確保 (例: プロファイラ)。
+- 事前確保が実際に効いていること (triple buffer の clone で capacity が失われる等) と、
+  既定設定での `memory_stats()` 合計が予算内であることをテストで担保する。
+
 ## 命名規則まとめ
 
 | 役割 | 接尾辞 | 例 |
@@ -159,4 +209,6 @@ impl BusSystem {
 | World（データ） | `World` | `SourceWorld` |
 | System（処理） | `System` | `SourceSystem`, `BusSystem` |
 | ファサード | — | `SoundEngine` |
-| アセット | — | `AudioBuffer` |
+| アセット | — | `AudioBuffer`, `ClipDef` |
+| アセット登録簿 | `World` (一括処理しないもの) | `SoundObjectWorld`, `EventWorld` |
+| 任意コンポーネント | `World` | `FilteredVoiceWorld` |
