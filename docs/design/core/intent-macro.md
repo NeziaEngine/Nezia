@@ -36,7 +36,7 @@ curve を評価し、**既存の `add_effect` / `set_effect_param` コマンド�
 サウンドスレッドが見るのは従来どおりのエフェクトチェーンとパラメータコマンドのみ。
 
 → これにより [スレッドモデル](threading.md) のリアルタイム制約と
-[ロードマップ ガードレール 1](../../roadmap/roadmap.md#設計上のガードレール)
+[ロードマップ ガードレール 1](../../roadmap/guardrails.md)
 「新しい同期機構をデフォルトで増やさない」を**完全に守る**。意図マクロは新しい同期機構を 1 つも増やさない。
 
 ---
@@ -49,7 +49,7 @@ curve を評価し、**既存の `add_effect` / `set_effect_param` コマンド�
 | 意味軸の数 | **単一 `amount: 0..1`**（MVP） | 最初から多軸 | 「1 ノブで複数エフェクト協調」が差別化の核。多軸は後続拡張で接続 |
 | マクロ定義の所有 | **データ（`IntentMacroDef`）**。同梱 curated セット + ユーザー定義 | コード埋め込み | Clip-centric / Mixer-as-asset と同じ「設計情報はデータ」の思想に一貫。LLM が生成・編集する中間表現にもなる（[副軸](#副軸-llm--cli-連動)） |
 | curve 表現 | **既存のカスタム減衰カーブ（[spatial.md](spatial.md) / Phase 3-1）と同じサンプリング済みカーブ表現を流用** | 新規 curve 型 | 既存資産の再利用（ガードレール準拠）。定義域だけ「距離」→「amount 0..1」に読み替える |
-| amount = 0 の扱い | **配下エフェクトを `enabled=false` に落として最速経路へ** | 常に係数計算を流す | [ガードレール 3](../../roadmap/roadmap.md#設計上のガードレール)「最速経路を保つ」。意図ノブを 0 にしたら素通しコストに戻る |
+| amount = 0 の扱い | **配下エフェクトを `enabled=false` に落として最速経路へ** | 常に係数計算を流す | [ガードレール 3](../../roadmap/guardrails.md)「最速経路を保つ」。意図ノブを 0 にしたら素通しコストに戻る |
 | escape hatch | **展開すると配下の `EffectId` 群が露出し、生 param を直接編集できる** | マクロは不可分のブラックボックス | 「プロが手で組みたい」逃げ道。展開後は既存 type-safe effect API がそのまま使える |
 | 配下エフェクトの所有 | **マクロインスタンスが `EffectId` 群を保持・ライフサイクル管理** | エフェクトを別管理 | apply で spawn、remove で despawn を一括。ユーザーは個々の EffectId を意識しない |
 | 適用対象 | **既存 `EffectTarget`（Bus / Source）をそのまま使う** | 専用ターゲット | エフェクト層と同じ語彙。Bus にも Source にも意図を載せられる |
@@ -232,7 +232,7 @@ impl SoundEngine {
 
 ## 副軸: LLM / CLI 連動
 
-`IntentMacroDef` は**データ（JSON 化可能）**であることで、[柱3](../../roadmap/roadmap.md#柱3-daemon-による統合作業環境--エディタ内でライブに観る試す)
+`IntentMacroDef` は**データ（JSON 化可能）**であることで、[柱3](../../roadmap/roadmap.md#柱3-エディタ内の統合作業環境--その場で聴く観る試す)
 の daemon CLI / LLM 経路と自然に合成できる:
 
 - 「もっとチープに、電話越しみたいに」→ LLM が `IntentMacroDef`（JSON）を新規生成 or 既存の
