@@ -50,6 +50,9 @@ pub(crate) struct EngineMetrics {
     pub streaming_underrun_count: AtomicU64,
     /// `MAX_SOURCES` 上限到達による Play コマンド失敗の累積回数。
     pub dropped_play_calls: AtomicU64,
+    /// Clip の雛形のエフェクトを付けられなかった累積数 (ボイスのエフェクトのプール
+    /// `MAX_VOICE_EFFECTS` か種別ごとの上限に達した)。ボイス自体はエフェクトなしで鳴る。
+    pub dropped_clip_effects: AtomicU64,
     /// SPSC コマンドリングが満杯で `try_push` が失敗した累積回数。
     /// `dropped_play_calls` (= MAX_SOURCES 到達) と原因が異なる:
     /// こちらは「1 フレームで大量の API 呼び出しを行ったがリングが drain される前に
@@ -120,6 +123,9 @@ pub struct DropoutStats {
     /// 低頻度通知の小リングが満杯で audio thread 側の発行が失敗した累積回数。
     /// ボイスの終了はこの経路を使わないので、増えても失われるのは低頻度通知だけ。
     pub notification_queue_full: u64,
+    /// Clip の雛形のエフェクトを付けられなかった累積数 (`MAX_VOICE_EFFECTS` か種別ごとの
+    /// 上限に達した)。ボイス自体はエフェクトなしで鳴る。
+    pub dropped_clip_effects: u64,
 }
 
 /// audio thread 側で `peak_callback_ns` を最大値に更新するヘルパ。

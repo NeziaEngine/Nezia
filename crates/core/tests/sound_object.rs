@@ -7,7 +7,10 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use nezia::{BufferId, ClipParams, EndReason, EntityId, Notification, SoundEngine};
+use nezia::{
+    BufferId, ClipEffect, ClipParams, ClipSend, EndReason, EntityId, MAX_CLIP_EFFECTS,
+    Notification, SendPosition, SoundEngine,
+};
 
 fn ended(engine: &mut SoundEngine, id: EntityId, within: Duration) -> Option<EndReason> {
     let start = Instant::now();
@@ -112,4 +115,104 @@ fn random_container_plays_a_child() {
             Some(EndReason::Finished)
         );
     }
+}
+
+/// 全ボイスの終了通知 (`StopAll` を含む) を待つ。
+fn wait_all_ended(engine: &mut SoundEngine, mut remaining: usize) {
+    let start = Instant::now();
+    while remaining > 0 && start.elapsed() < Duration::from_secs(3) {
+        engine.poll_notifications(|n| {
+            if let Notification::VoiceEnded { .. } = n {
+                remaining -= 1;
+            }
+        });
+        sleep(Duration::from_millis(5));
+    }
+    assert_eq!(remaining, 0, "ボイスが終わらない");
+}
+
+#[test]
+fn clip_effects_come_from_pool_and_return_on_voice_end() {
+    let Ok(mut engine) = SoundEngine::new() else {
+        return;
+    };
+    let buf = engine.load_from_pcm(&[0.2_f32; 480], 1, 48_000);
+    let aux = engine.create_bus(1.0).expect("aux bus");
+    let mut p = ClipParams::new(buf);
+    for _ in 0..MAX_CLIP_EFFECTS {
+        assert!(p.add_effect(ClipEffect::Lpf {
+            cutoff_hz: 2000.0,
+            q: 0.7,
+        }));
+    }
+    assert!(!p.add_effect(ClipEffect::Hpf {
+        cutoff_hz: 100.0,
+        q: 0.7
+    }));
+    assert!(p.add_send(ClipSend {
+        bus: aux,
+        gain: 0.5,
+        position: SendPosition::Post,
+    }));
+    let once = engine.register_clip(&p).expect("clip");
+    let looping = engine
+        .register_clip(&ClipParams { looping: true, ..p })
+        .expect("looping clip");
+    let g = engine.global_emitter();
+
+    // 64 ボイス × 4 段 = プール (256) ちょうど。終了で返却されるので何周しても尽きない。
+    for _ in 0..3 {
+        for _ in 0..64 {
+            engine.play_sound(once, g, 1.0, 1.0).expect("play");
+        }
+        wait_all_ended(&mut engine, 64);
+    }
+    assert_eq!(engine.dropouts().dropped_clip_effects, 0);
+
+    // 鳴り続けるボイスで 65 個目を出すと、そのボイスのエフェクトは付かない (音は鳴る)。
+    for _ in 0..65 {
+        engine
+            .play_sound(looping, g, 1.0, 1.0)
+            .expect("play looping");
+    }
+    let start = Instant::now();
+    while engine.dropouts().dropped_clip_effects < MAX_CLIP_EFFECTS as u64
+        && start.elapsed() < Duration::from_secs(2)
+    {
+        sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        engine.dropouts().dropped_clip_effects,
+        MAX_CLIP_EFFECTS as u64
+    );
+
+    // StopAll でも返却される。
+    assert!(engine.stop_all());
+    wait_all_ended(&mut engine, 65);
+    for _ in 0..64 {
+        engine.play_sound(once, g, 1.0, 1.0).expect("play");
+    }
+    wait_all_ended(&mut engine, 64);
+    assert_eq!(
+        engine.dropouts().dropped_clip_effects,
+        MAX_CLIP_EFFECTS as u64
+    );
+}
+
+#[test]
+fn clip_with_send_to_missing_bus_is_rejected() {
+    let Ok(mut engine) = SoundEngine::new() else {
+        return;
+    };
+    let buf = engine.load_from_pcm(&[0.2_f32; 480], 1, 48_000);
+    let mut p = ClipParams::new(buf);
+    assert!(p.add_send(ClipSend {
+        bus: EntityId {
+            index: 77,
+            generation: 0,
+        },
+        gain: 1.0,
+        position: SendPosition::Post,
+    }));
+    assert!(engine.register_clip(&p).is_none());
 }

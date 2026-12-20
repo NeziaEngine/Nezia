@@ -8,16 +8,19 @@ use std::sync::atomic::Ordering;
 
 use crate::bus::{BusComponent, BusWorld, SendDestKind};
 use crate::command::{Command, SendDestination, SpawnSpatialInit};
+use crate::effect::VoiceEffectPool;
 use crate::effect::{CompressorWorld, EffectKind, EffectWorld, EffectWorlds};
 use crate::emitter::{EmitterReleaseState, EmitterShared, EmitterWorld};
 use crate::entity::EntityId;
 use crate::metrics::EngineMetrics;
 use crate::notification::{EndReason, VoiceEndState};
-use crate::sound_object::{CLIP_KIND_CLIP, ClipTableReader};
+use crate::sound_object::{CHAIN_NONE, CLIP_KIND_CLIP, SoundObjectReader};
 use crate::source::{SourceComponent, SourceState, SourceWorld};
 use crate::spatial::SpatialWorld;
 
-use super::effect::{apply_effect_param, despawn_effect, spawn_effect};
+use super::effect::{
+    apply_effect_param, attach_clip_chain, despawn_effect, release_voice_effects, spawn_effect,
+};
 
 /// 1 個のコマンドをサウンドスレッド側のワールドに反映する。
 #[allow(clippy::too_many_arguments)]
@@ -28,10 +31,11 @@ pub(super) fn process_command(
     spatial_world: &mut SpatialWorld,
     effect_world: &mut EffectWorld,
     effect_worlds: &mut EffectWorlds,
+    voice_effects: &mut VoiceEffectPool,
     emitter_world: &mut EmitterWorld,
     emitter_shared: &EmitterShared,
     emitter_release: &EmitterReleaseState,
-    clips: &ClipTableReader,
+    sound_objects: &SoundObjectReader,
     end_state: &VoiceEndState,
     master_bus_id: EntityId,
     metrics: &EngineMetrics,
@@ -45,6 +49,14 @@ pub(super) fn process_command(
         }
         Command::StopAll => {
             emitter_world.clear_all_voices(emitter_release);
+            for dense in 0..source_world.len() {
+                release_voice_effects(
+                    source_world.pre_chain_slice(dense),
+                    effect_world,
+                    effect_worlds,
+                    voice_effects,
+                );
+            }
             stop_all(source_world, spatial_world, end_state);
         }
         Command::ReleaseEmitter { slot, stop } => {
@@ -117,7 +129,8 @@ pub(super) fn process_command(
             start_dsp_frame,
         } => {
             // 共有の Clip 定義表から鳴り方を読む。解除済み・再利用済みなら世代が合わない。
-            let def = clips
+            let def = sound_objects
+                .clips
                 .get(clip_slot)
                 .filter(|d| d.kind == CLIP_KIND_CLIP && d.generation == clip_generation);
             let Some(def) = def else {
@@ -136,7 +149,7 @@ pub(super) fn process_command(
                 doppler_level: def.doppler_level,
                 curve_index,
             };
-            try_spawn_source(
+            let spawned = try_spawn_source(
                 source_world,
                 spatial_world,
                 emitter_world,
@@ -156,6 +169,30 @@ pub(super) fn process_command(
                 ),
                 spatial_init,
             );
+            // エフェクト / Send の雛形。持ち主が違えば (件が再利用された直後) 使わない。
+            if spawned && def.chain != CHAIN_NONE {
+                let owner = crate::sound_object::SoundId {
+                    index: clip_slot,
+                    generation: clip_generation,
+                };
+                if let Some(chain) = sound_objects
+                    .chains
+                    .get(def.chain)
+                    .filter(|c| c.owner == owner)
+                {
+                    // 発音したボイスは密配列の末尾にいる。
+                    attach_clip_chain(
+                        &chain,
+                        source_world.len() - 1,
+                        bus_world,
+                        source_world,
+                        effect_world,
+                        effect_worlds,
+                        voice_effects,
+                        metrics,
+                    );
+                }
+            }
         }
 
         // ── ライブソース制御 ──────────────────────────────────────────────
@@ -389,7 +426,7 @@ fn try_spawn_source(
     id: EntityId,
     component: SourceComponent,
     spatial_init: SpawnSpatialInit,
-) {
+) -> bool {
     if source_world.spawn_with_id(id, component) {
         spatial_world.push_defaults();
         // push_defaults 直後の末尾エントリに対して spatial_init を適用する。
@@ -407,9 +444,11 @@ fn try_spawn_source(
         spatial_world.set_enabled(dense, spatial_init.enabled);
         spatial_world.set_emitter_slot(dense, emitter_slot);
         emitter_world.add_voice(emitter_slot, emitter_shared);
+        true
     } else {
         metrics.dropped_play_calls.fetch_add(1, Ordering::Relaxed);
         end_state.mark(id.index, EndReason::Failed);
+        false
     }
 }
 

@@ -8,7 +8,10 @@
 > - **9c-1 済**: `SoundObjectWorld` (Clip / Random、世代付きスロット、子は先に登録)、
 >   `ClipDef` (64 B) の 256 件チャンク共有表 + 退避リスト、再生コマンド `PlaySound` 1 件、
 >   `register_clip(s)` / `register_random` / `unregister_sound` / `play_sound`、FFI (`nezia_sound_*`)
-> - 9c-2: エフェクト / Send の雛形とサウンドスレッドのプール
+> - **9c-2 済**: エフェクト / Send の雛形 (`ClipParams::add_effect` / `add_send`、FFI は
+>   `NeziaClipParams` に固定長で同梱)。発音時にサウンドスレッドがプールから作り、ボイスの
+>   終了 (`StopAll` を含む) で回収する。下記「雛形の表」の通り、当初案の「平らな配列 + 範囲」
+>   から **固定長 1 件** に変更した
 > - 9c-3: Source Override をエミッター設定に
 > - 9c-4: Unity / daemon の移行と旧 API (`ContainerWorld`・ボイス単位の再生) の削除
 >
@@ -50,24 +53,54 @@ ECS 上の分類は **アセット** (`AudioBuffer` と同じ)。1 件ずつラ�
 | priority / flags (loop・spatial・cone・custom curve) / attenuation_model | u8 × 3 | 3 |
 | curve | index u16 + generation u16 | 4 |
 | cone | cos_inner / cos_outer (i16 量子化) + outer_gain / outer_lpf (u8) | 6 |
-| effects 範囲 | start u32 + len u8 | 5 |
-| sends 範囲 | start u32 + len u8 | 5 |
-| (パディング) | | 1 |
+| chain (雛形の位置、9c-2) | u32 | 4 |
+| (予約・パディング) | | 7 |
 | **合計** | | **64** |
 
 `size_of::<ClipDef>() <= 64` をコンパイル時に検査する。
 
-### 雛形は平らな配列 + 範囲
+### 雛形の表 (9c-2 で確定)
 
-| 配列 | 1 件 | 中身 |
+エフェクト / Send の雛形は、**雛形を持つ Clip だけが 1 件 (`ChainDef`、136 B) を使う**
+別の共有表に置く。`ClipDef.chain` がその位置 (無ければ `u32::MAX`)。
+
+| 中身 | 1 件 | 上限 |
 |---|---|---|
-| エフェクト雛形 | 約 32 B | 種類、挿入位置 (Pre)、パラメータ (最大 6 個) |
-| Send 雛形 | 16 B | 送り先バス (`EntityId`)、量、タップ位置 |
-| Container の子 | 4 B | サウンドオブジェクトのスロット |
+| 持ち主の Clip (`SoundId`) | 8 B | — |
+| エフェクト雛形 (`ClipEffect`: LPF / HPF / PeakingEq とパラメータ) | 16 B | 4 (= ボイスのチェーン長) |
+| Send 雛形 (`ClipSend`: 送り先バス・量・タップ位置) | 16 B | 4 (= ボイスの Send 本数) |
 
-Clip ごとに `Vec` を持たず、全件を 1 本の配列に並べて範囲で参照する。
-Source 対象で無効な組み合わせ (Reverb / Compressor、Post 位置) は **登録時に拒否** する
-(0.2.x では再生時に黙って捨てていた)。
+当初案は「全 Clip の雛形を 1 本の配列に並べ、`ClipDef` は範囲だけを持つ」だった。固定長に
+変えた理由:
+
+- 上限はボイス側で 4 / 4 に決まっているので、可変長にしても 1 Clip あたりの最大は同じ。
+- 解除で空いた件をそのまま再利用でき、配列の断片化と詰め直し (詰め直すと範囲が全部ずれ、
+  表の大半を差し替えることになる) が要らない。
+- 代償: 雛形を 1 つしか使わない Clip も 136 B を使う。Clip 5,000 件のうち 1,000 件が雛形を
+  持つ場合で約 136 KB (全件が持つ極端な場合で約 680 KB、範囲方式なら約 180 KB)。
+  雛形を持たない Clip は 0 B。
+
+表は Clip の定義表と同じチャンク方式 (256 件ずつ、`ArcSwap`、退避リスト) で、登録時は
+**雛形を先に公開してから** Clip の定義を公開する。`ChainDef.owner` を再生時に照合するので、
+解除直後に件が再利用されても、古い再生が他の Clip の雛形を使うことはない。
+
+- ボイスに挿せない種類 (Reverb / Compressor / Limiter) と Post 位置は、`ClipEffect` の型に
+  そもそも無い (0.2.x では再生時に黙って捨てていた)。
+- Send の送り先バスが無効なら **登録を拒否** する。登録後にバスが消えた場合は、発音時に
+  その Send だけ省く。
+
+### サウンドスレッドのプール
+
+- エフェクトの ID は、サウンドスレッドが持つプール (`MAX_VOICE_EFFECTS` = 256、起動時に
+  全件確保) から取る。メインが発行する ID (`[0, MAX_EFFECTS)`) とは番号の範囲を分けている。
+- 状態は既存の種別 World (LPF / HPF / PeakingEq) に置くので、そちらの上限 (各 256) も共有する。
+- Send は ID を持たない (逆引きに載せない) 行として、ボイスの Send 表に直接書く。ボイスの行は
+  元から `max_sources` ぶん確保済みなので、追加のプールは要らない。
+- 回収: ボイスが消える直前 (lifecycle / `StopAll`) に、プール由来のエフェクトだけを消して
+  ID を返す。Send は行ごと消える。
+- プールか種別 World が尽きたら、そのボイスは残りのエフェクトなしで鳴る (音は止めない)。
+  件数は `DropoutStats::dropped_clip_effects` で数える。Notification での通知は 10
+  (Notification の拡充) でまとめて足す。
 
 ## Container
 
@@ -139,8 +172,8 @@ Unity の「Source 側で Clip の値を上書きする」設定 (どの項目�
 | 構造 | 確保 | 1 件 | 例: Clip 5,000 件 |
 |---|---|---|---|
 | `ClipDef` | 登録量に比例 | 64 B | 320 KB |
-| エフェクト雛形 | 登録量に比例 | 約 32 B | 平均 1 個 / Clip で 160 KB |
-| Send 雛形 | 登録量に比例 | 16 B | 平均 0.3 個 / Clip で 24 KB |
+| エフェクト / Send 雛形 (`ChainDef`) | 雛形を持つ Clip に比例 | 136 B | 1,000 件が持つなら 136 KB |
+| ボイスのエフェクトのプール | 固定 | 8 B (+ メタ層 1 件) | 256 件で数 KB |
 | Container の子・状態 | 登録量に比例 | 4 B / 16 B | 小さい |
 | 表の差し替え時の一時コピー | 1 チャンク | 16 KB | — |
 | Source Override (エミッター設定) | 固定 (max_emitters) | 約 40 B | 40 KB |

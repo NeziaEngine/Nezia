@@ -9,6 +9,9 @@ use crate::effect::{
     CompressorParam, EffectKind, EffectPosition, EffectTarget, EffectWorld, EffectWorlds, HpfParam,
     LimiterParam, LpfParam, Owner, PeakingEqParam, ReverbParam,
 };
+use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE, VoiceEffectPool};
+use crate::metrics::EngineMetrics;
+use crate::sound_object::{ChainDef, ClipEffect};
 use crate::source::SourceWorld;
 
 /// エフェクトを生成する。
@@ -141,6 +144,15 @@ pub(super) fn despawn_effect(
         }
     }
 
+    despawn_effect_state(id, effect_world, worlds);
+}
+
+/// メタ層と種別 World から消す (チェーンからの除去は呼出側)。
+fn despawn_effect_state(
+    id: crate::effect::EffectId,
+    effect_world: &mut EffectWorld,
+    worlds: &mut EffectWorlds,
+) {
     // 2. メタ層から削除し state_index を取得。
     let Some((kind, state_index)) = effect_world.despawn(id) else {
         return;
@@ -243,5 +255,262 @@ pub(super) fn apply_effect_param(
                 worlds.limiter.set_release_ms(state_index, value);
             }
         }
+    }
+}
+
+/// Clip の雛形からボイス (`source_dense`) のエフェクトと Send を作る (`PlaySound`)。
+///
+/// エフェクトの ID はサウンドスレッドのプールから取る。プールか種別 World が尽きたら、
+/// 残りのエフェクトは付けずに鳴らし (音は止めない)、`dropped_clip_effects` を数える。
+/// Send は送り先バスが消えていればその 1 本だけ省く。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn attach_clip_chain(
+    chain: &ChainDef,
+    source_dense: usize,
+    bus_world: &BusWorld,
+    source_world: &mut SourceWorld,
+    effect_world: &mut EffectWorld,
+    worlds: &mut EffectWorlds,
+    pool: &mut VoiceEffectPool,
+    metrics: &EngineMetrics,
+) {
+    for effect in chain.effects.iter().flatten() {
+        if !attach_effect(
+            *effect,
+            source_dense,
+            source_world,
+            effect_world,
+            worlds,
+            pool,
+        ) {
+            metrics
+                .dropped_clip_effects
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    for send in chain.sends.iter().flatten() {
+        if let Some(dest) = bus_world.resolve(send.bus) {
+            source_world.add_template_send(source_dense, dest as u32, send.gain, send.position);
+        }
+    }
+}
+
+fn attach_effect(
+    effect: ClipEffect,
+    source_dense: usize,
+    source_world: &mut SourceWorld,
+    effect_world: &mut EffectWorld,
+    worlds: &mut EffectWorlds,
+    pool: &mut VoiceEffectPool,
+) -> bool {
+    // 発音直後のボイスなのでチェーンは空のはずだが、念のため先に空きを確かめる
+    // (後で失敗すると種別 World の巻き戻しが要る)。
+    if source_world.pre_chain_slice(source_dense).len() >= MAX_EFFECTS_PER_SOURCE {
+        return false;
+    }
+    let Some(id) = pool.alloc() else {
+        return false;
+    };
+    let spawned = match effect {
+        ClipEffect::Lpf { cutoff_hz, q } => worlds
+            .lpf
+            .spawn(id, cutoff_hz, q)
+            .map(|d| (EffectKind::Lpf, d)),
+        ClipEffect::Hpf { cutoff_hz, q } => worlds
+            .hpf
+            .spawn(id, cutoff_hz, q)
+            .map(|d| (EffectKind::Hpf, d)),
+        ClipEffect::PeakingEq {
+            center_hz,
+            q,
+            gain_db,
+        } => worlds
+            .peq
+            .spawn(id, center_hz, q, gain_db)
+            .map(|d| (EffectKind::PeakingEq, d)),
+    };
+    let Some((kind, state_index)) = spawned else {
+        pool.free(id);
+        return false;
+    };
+    // 空きは上で確かめてある。
+    let slot = source_world.push_pre_effect(source_dense, id).unwrap_or(0);
+    effect_world.spawn_with_id(
+        id,
+        kind,
+        0,
+        Owner::Source(source_dense as u32),
+        EffectPosition::Pre,
+        slot,
+        state_index,
+    );
+    true
+}
+
+/// ボイスの終了時に、雛形から作ったエフェクトを回収する (メインが追加したものは触らない)。
+/// ボイス自体はこのあと消えるので、チェーンからの除去はしない。
+pub(super) fn release_voice_effects(
+    chain: &[EffectId],
+    effect_world: &mut EffectWorld,
+    worlds: &mut EffectWorlds,
+    pool: &mut VoiceEffectPool,
+) {
+    for &id in chain {
+        if VoiceEffectPool::owns(id) {
+            despawn_effect_state(id, effect_world, worlds);
+            pool.free(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::{BusComponent, SendPosition};
+    use crate::entity::EntityId;
+    use crate::sound_object::{ClipSend, SoundId};
+    use crate::source::SourceComponent;
+
+    fn voice(w: &mut SourceWorld) -> usize {
+        w.spawn(SourceComponent {
+            vol: 1.0,
+            pitch: 1.0,
+            sample_offset: 0.0,
+            audio_buffer_index: 0,
+            output_bus: 0,
+            looping: false,
+            priority: 128,
+            start_dsp_frame: 0,
+        })
+        .unwrap();
+        w.len() - 1
+    }
+
+    #[test]
+    fn chain_is_attached_from_pool_and_released_on_voice_end() {
+        let mut buses = BusWorld::new();
+        let aux = EntityId {
+            index: 1,
+            generation: 0,
+        };
+        buses.spawn_with_id(
+            EntityId {
+                index: 0,
+                generation: 0,
+            },
+            BusComponent {
+                gain: 1.0,
+                output_bus_dense: 0,
+            },
+        );
+        buses.spawn_with_id(
+            aux,
+            BusComponent {
+                gain: 1.0,
+                output_bus_dense: 0,
+            },
+        );
+        let mut sources = SourceWorld::new();
+        let mut meta = EffectWorld::new();
+        let mut worlds = EffectWorlds::new();
+        let mut pool = VoiceEffectPool::new();
+        let metrics = EngineMetrics::default();
+
+        let mut chain = ChainDef {
+            owner: SoundId {
+                index: 0,
+                generation: 0,
+            },
+            ..ChainDef::EMPTY
+        };
+        chain.effects[0] = Some(ClipEffect::Lpf {
+            cutoff_hz: 500.0,
+            q: 0.7,
+        });
+        chain.effects[1] = Some(ClipEffect::PeakingEq {
+            center_hz: 1000.0,
+            q: 1.0,
+            gain_db: 3.0,
+        });
+        chain.sends[0] = Some(ClipSend {
+            bus: aux,
+            gain: 0.5,
+            position: SendPosition::Post,
+        });
+        // 消えたバスへの Send は省かれる。
+        chain.sends[1] = Some(ClipSend {
+            bus: EntityId {
+                index: 9,
+                generation: 0,
+            },
+            gain: 1.0,
+            position: SendPosition::Post,
+        });
+
+        let d = voice(&mut sources);
+        attach_clip_chain(
+            &chain,
+            d,
+            &buses,
+            &mut sources,
+            &mut meta,
+            &mut worlds,
+            &mut pool,
+            &metrics,
+        );
+        let ids = sources.pre_chain_slice(d).to_vec();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().all(|&id| VoiceEffectPool::owns(id)));
+        assert_eq!(meta.len(), 2);
+        assert_eq!((worlds.lpf.len(), worlds.peq.len()), (1, 1));
+        assert_eq!(sources.send_count_at(d), 1);
+        assert_eq!(sources.send_at(d, 0).1, 0.5);
+
+        release_voice_effects(&ids, &mut meta, &mut worlds, &mut pool);
+        assert_eq!(meta.len(), 0);
+        assert_eq!((worlds.lpf.len(), worlds.peq.len()), (0, 0));
+        assert_eq!(pool.available(), crate::effect::MAX_VOICE_EFFECTS);
+        assert_eq!(
+            metrics
+                .dropped_clip_effects
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+    }
+
+    #[test]
+    fn exhausted_pool_plays_without_effects_and_counts() {
+        let buses = BusWorld::new();
+        let mut sources = SourceWorld::new();
+        let mut meta = EffectWorld::new();
+        let mut worlds = EffectWorlds::new();
+        let mut pool = VoiceEffectPool::new();
+        let metrics = EngineMetrics::default();
+        while pool.alloc().is_some() {}
+
+        let mut chain = ChainDef::EMPTY;
+        chain.effects[0] = Some(ClipEffect::Hpf {
+            cutoff_hz: 200.0,
+            q: 0.7,
+        });
+        let d = voice(&mut sources);
+        attach_clip_chain(
+            &chain,
+            d,
+            &buses,
+            &mut sources,
+            &mut meta,
+            &mut worlds,
+            &mut pool,
+            &metrics,
+        );
+        assert!(sources.pre_chain_slice(d).is_empty());
+        assert_eq!(worlds.hpf.len(), 0);
+        assert_eq!(
+            metrics
+                .dropped_clip_effects
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
     }
 }

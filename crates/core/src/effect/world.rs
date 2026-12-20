@@ -1,7 +1,7 @@
 use crate::core::sparse_set::SparseSet;
 use crate::entity::EntityId;
 
-use super::{EffectId, MAX_EFFECTS};
+use super::{EffectId, MAX_EFFECTS, MAX_VOICE_EFFECTS};
 
 /// 公開: 論理エフェクト種別。
 ///
@@ -77,15 +77,17 @@ impl Default for EffectWorld {
 #[allow(dead_code)] // 一部 API は外部クレート (FFI / 統合テスト) からのみ使用。
 impl EffectWorld {
     pub fn new() -> Self {
+        // メインが発行する ID とボイスのプールの ID の両方を収める。
+        const CAP: usize = MAX_EFFECTS + MAX_VOICE_EFFECTS;
         Self {
-            entities: SparseSet::new(MAX_EFFECTS),
-            kind: Vec::with_capacity(MAX_EFFECTS),
-            algo: Vec::with_capacity(MAX_EFFECTS),
-            owner: Vec::with_capacity(MAX_EFFECTS),
-            position: Vec::with_capacity(MAX_EFFECTS),
-            slot_index: Vec::with_capacity(MAX_EFFECTS),
-            enabled: Vec::with_capacity(MAX_EFFECTS),
-            state_index: Vec::with_capacity(MAX_EFFECTS),
+            entities: SparseSet::new(CAP),
+            kind: Vec::with_capacity(CAP),
+            algo: Vec::with_capacity(CAP),
+            owner: Vec::with_capacity(CAP),
+            position: Vec::with_capacity(CAP),
+            slot_index: Vec::with_capacity(CAP),
+            enabled: Vec::with_capacity(CAP),
+            state_index: Vec::with_capacity(CAP),
         }
     }
 

@@ -64,6 +64,8 @@ pub(in crate::core::engine) struct AudioThread {
     spatial_world: SpatialWorld,
     effect_world: EffectWorld,
     effect_worlds: EffectWorlds,
+    /// Clip の雛形から作るボイスのエフェクトの ID プール (起動時に全件確保)。
+    voice_effects: crate::effect::VoiceEffectPool,
     /// Source Pre-Spatial chain 適用用の事前確保 mono スクラッチ。
     /// 容量は `MAX_MIX_BUFFER_SIZE / 1ch` でフレーム単位。サウンドスレッド alloc 0。
     mono_scratch: Vec<f32>,
@@ -77,7 +79,7 @@ pub(in crate::core::engine) struct AudioThread {
     /// `compute_gains` が `AttenuationModel::Custom` 指定ソースで参照する。
     shared_curves: Arc<ArcSwap<Vec<Option<Arc<AttenuationCurve>>>>>,
     /// サウンドオブジェクト (Clip) の定義表 (メインが書き、ここは読むだけ)。
-    clips: crate::sound_object::ClipTableReader,
+    sound_objects: crate::sound_object::SoundObjectReader,
     /// Phase 3-2: Mixer Snapshot のレジストリ snapshot。
     /// `Command::ApplySnapshot` 受信時に 1 度 load して `ActiveSnapshot` に展開する。
     shared_snapshots: Arc<ArcSwap<Vec<Option<Arc<crate::snapshot::Snapshot>>>>>,
@@ -125,9 +127,10 @@ impl AudioThread {
         spatial_world: SpatialWorld,
         effect_world: EffectWorld,
         effect_worlds: EffectWorlds,
+        voice_effects: crate::effect::VoiceEffectPool,
         shared_buffers: Arc<ArcSwap<Vec<Option<Arc<AudioBuffer>>>>>,
         shared_curves: Arc<ArcSwap<Vec<Option<Arc<AttenuationCurve>>>>>,
-        clips: crate::sound_object::ClipTableReader,
+        sound_objects: crate::sound_object::SoundObjectReader,
         shared_snapshots: Arc<ArcSwap<Vec<Option<Arc<crate::snapshot::Snapshot>>>>>,
         live_params: Arc<SourceLiveParams>,
         master_bus_id: EntityId,
@@ -157,11 +160,12 @@ impl AudioThread {
             spatial_world,
             effect_world,
             effect_worlds,
+            voice_effects,
             mono_scratch: vec![0.0; crate::bus::MAX_MIX_BUFFER_SIZE],
             start_offset_scratch: vec![0; max_sources],
             shared_buffers,
             shared_curves,
-            clips,
+            sound_objects,
             shared_snapshots,
             active_snapshot: crate::snapshot::ActiveSnapshot::new(),
             live_params,
@@ -215,10 +219,11 @@ impl AudioThread {
                 &mut self.spatial_world,
                 &mut self.effect_world,
                 &mut self.effect_worlds,
+                &mut self.voice_effects,
                 &mut self.emitter_world,
                 &self.emitter_shared,
                 &self.emitter_release,
-                &self.clips,
+                &self.sound_objects,
                 &self.end_state,
                 self.master_bus_id,
                 &self.metrics,
@@ -321,6 +326,14 @@ impl AudioThread {
             &self.emitter_release,
             &buffers,
             &self.end_state,
+            |world, dense| {
+                effect::release_voice_effects(
+                    world.pre_chain_slice(dense),
+                    &mut self.effect_world,
+                    &mut self.effect_worlds,
+                    &mut self.voice_effects,
+                )
+            },
         );
 
         // バス処理 → output_buffer へ書き出し。
