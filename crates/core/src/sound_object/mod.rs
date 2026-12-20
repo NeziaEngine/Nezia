@@ -296,7 +296,7 @@ impl ClipDef {
     }
 }
 
-fn model_to_u8(m: AttenuationModel) -> u8 {
+pub(crate) fn model_to_u8(m: AttenuationModel) -> u8 {
     match m {
         AttenuationModel::None => 0,
         AttenuationModel::Linear => 1,

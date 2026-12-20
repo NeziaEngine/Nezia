@@ -109,6 +109,11 @@ pub enum Command {
     /// エミッターを destroy する。ボイスが尽きた時点でサウンドスレッドが解放を通知する。
     /// `stop = true` なら、そのエミッターのボイスをすべて停止する。
     ReleaseEmitter { slot: u32, stop: bool },
+    /// エミッターの Source Override を置き換える (`mask = 0` で解除)。
+    SetEmitterOverride {
+        slot: u32,
+        row: crate::emitter::OverrideRow,
+    },
     /// すべてのボイスを停止する。
     StopAll,
     /// バスを生成する。EntityId はメインスレッド側で事前計算済み。

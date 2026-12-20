@@ -5,7 +5,9 @@
 > **実装状況** (作業キュー 9b): 済 — ゲーム / 共有 / サウンドの 3 面、鳴っているエミッターだけの
 > スパースセット、2 段階の空間計算、`destroy(stop)`、FFI (`nezia_emitter_*`)。
 > 共有状態は **ベンチの結果、AoS 行 + dirty ビット** に変更した ([位置の受け渡し](#位置の受け渡し-共有-atomic-1-面))。
-> 未 — Source Override / Switch の置き場 (9c / 12)、停止・一時停止の直接経路と順序柵 (9a)、
+> Source Override (9c-3) はサウンドスレッドの表 + コマンドで実装
+> ([sound-object.md](sound-object.md#実装-9c-3))。
+> 未 — Switch の置き場 (12)、停止・一時停止の直接経路と順序柵 (9a)、
 > Unity 統合 (別 PR)、FFI の `EngineConfig` への `max_emitters` 追加。
 
 **エミッター** は音を出す主体。位置・速度・向き・エミッター単位の gain / pitch を持ち、
@@ -32,7 +34,8 @@ Wwise の Game Object、FMOD の 3D 属性を持つ Event インスタンスに�
 | ゲームスレッド | `EmitterAllocator` | 世代、フリーリスト | 8 B | 8 KB |
 | 共有 (ゲームが書き、サウンドが読む) | `EmitterShared` (atomic、**1 面**、スロットごとに 11 値を連続配置) | 位置・速度・向き (各 xyz、f32 ビット)、gain、pitch | 44 B | 44 KB |
 | 共有 | ビットセット | 書き換え (dirty) / 解放 (idle)。停止要求・一時停止は 9a | — | 256 B |
-| 制御スレッド | エミッター設定 | Source Override (マスク + 値、[sound-object.md](sound-object.md#source-override-はエミッターの設定))、Switch の上書き最大 4 件 | 約 56 B | 約 56 KB |
+| サウンドスレッド (9c-3) | `OverrideTable` | Source Override (マスク + 値、[sound-object.md](sound-object.md#source-override-はエミッターの設定))。3D 有無だけメインにも 1 B | 40 B | 40 KB |
+| 制御スレッド (予定) | エミッター設定 | Switch の上書き最大 4 件 (12) | 約 16 B | 約 16 KB |
 | サウンドスレッド | `EmitterWorld` (スパースセット) | スロット ↔ 密配列、生きているボイス数 | 約 10 B | 約 10 KB |
 | サウンドスレッド | pass 1 の結果 (**スロット番号で引く**) | 距離、パン用 2 成分 (リスナー空間の x / z)、音源側の接近速度、コーン用の cos θ | 20 B | 20 KB |
 

@@ -12,10 +12,13 @@
 //! [`GLOBAL_EMITTER_SLOT`] (スロット 0、エンジンが最初から持つ) に属する。
 
 mod allocator;
+mod overrides;
 mod shared;
 mod world;
 
 pub(crate) use allocator::EmitterAllocator;
+pub use overrides::{EmitterOverride, SpatialOverride};
+pub(crate) use overrides::{OverrideRow, OverrideTable};
 pub(crate) use shared::{EmitterReleaseState, EmitterShared, Field};
 pub(crate) use world::{EmitterResults, EmitterSpatialSystem, EmitterWorld};
 
