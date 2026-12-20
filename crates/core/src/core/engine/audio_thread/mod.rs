@@ -24,9 +24,9 @@ use crate::capture::CaptureShared;
 use crate::command::Command;
 use crate::effect::{EffectWorld, EffectWorlds};
 use crate::entity::{EntityId, SourcePositionUpdate, SourceVelocityUpdate};
-use crate::event::Event;
 use crate::limiter::apply_soft_clip;
 use crate::metrics::{EngineMetrics, update_peak};
+use crate::notification::{Notification, VoiceEndState};
 use crate::source::{SourceLifecycleSystem, SourceMixingSystem, SourceWorld, VoiceVirtualizer};
 use crate::spatial::{AttenuationCurve, ListenerState, SpatialWorld};
 
@@ -39,7 +39,9 @@ use snapshot::{apply_snapshot, tick_snapshot_interpolation};
 /// オーディオスレッド側の所有状態を一括で持つ構造体。
 pub(in crate::core::engine) struct AudioThread {
     command_consumer: ringbuf::HeapCons<Command>,
-    event_producer: ringbuf::HeapProd<Event>,
+    notification_producer: ringbuf::HeapProd<Notification>,
+    /// ボイス終了の共有状態 (終了ビットセット + 理由)。メインスレッドと共有。
+    end_state: Arc<VoiceEndState>,
     listener_output: triple_buffer::Output<ListenerState>,
     position_updates_output: triple_buffer::Output<Vec<SourcePositionUpdate>>,
     velocity_updates_output: triple_buffer::Output<Vec<SourceVelocityUpdate>>,
@@ -97,7 +99,8 @@ impl AudioThread {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::core::engine) fn new(
         command_consumer: ringbuf::HeapCons<Command>,
-        event_producer: ringbuf::HeapProd<Event>,
+        notification_producer: ringbuf::HeapProd<Notification>,
+        end_state: Arc<VoiceEndState>,
         listener_output: triple_buffer::Output<ListenerState>,
         position_updates_output: triple_buffer::Output<Vec<SourcePositionUpdate>>,
         velocity_updates_output: triple_buffer::Output<Vec<SourceVelocityUpdate>>,
@@ -125,7 +128,8 @@ impl AudioThread {
     ) -> Self {
         Self {
             command_consumer,
-            event_producer,
+            notification_producer,
+            end_state,
             listener_output,
             position_updates_output,
             velocity_updates_output,
@@ -194,7 +198,7 @@ impl AudioThread {
                 &mut self.spatial_world,
                 &mut self.effect_world,
                 &mut self.effect_worlds,
-                &mut self.event_producer,
+                &self.end_state,
                 self.master_bus_id,
                 &self.metrics,
             );
@@ -297,16 +301,12 @@ impl AudioThread {
             );
         }
 
-        // 再生終了 Source の despawn。SourceFinished イベントを push する。
-        let event_producer = &mut self.event_producer;
-        let metrics = &self.metrics;
+        // 再生終了 Source の despawn。終了理由を end_state に記録する。
         SourceLifecycleSystem::update(
             &mut self.source_world,
             &mut self.spatial_world,
             &buffers,
-            &mut |ev| {
-                emit_event(event_producer, metrics, ev);
-            },
+            &self.end_state,
         );
 
         // バス処理 → output_buffer へ書き出し。
@@ -338,10 +338,10 @@ impl AudioThread {
                 // 1 度だけ発火する。連続発火時は「何 sample 落ちたか」が累積で
                 // dropped_samples() 経由で取れるので、イベント側は U32_MAX で頭打ち。
                 let dropped_u32 = dropped.min(u32::MAX as u64) as u32;
-                emit_event(
-                    &mut self.event_producer,
+                emit_notification(
+                    &mut self.notification_producer,
                     &self.metrics,
-                    Event::CaptureOverflow {
+                    Notification::CaptureOverflow {
                         dropped_samples: dropped_u32,
                     },
                 );
@@ -371,10 +371,10 @@ impl AudioThread {
                     .streaming_underrun_count
                     .fetch_add(1, Ordering::Relaxed);
                 if let Some(id) = state.buffer_id() {
-                    emit_event(
-                        &mut self.event_producer,
+                    emit_notification(
+                        &mut self.notification_producer,
                         &self.metrics,
-                        Event::StreamingUnderrun { buffer: id },
+                        Notification::StreamingUnderrun { buffer: id },
                     );
                 }
             }
@@ -453,18 +453,19 @@ impl AudioThread {
     }
 }
 
-/// イベントリングへ push し、満杯による失敗を `event_queue_full` で計数する。
+/// 低頻度の通知を小リングへ push し、満杯による失敗を `notification_queue_full` で計数する。
 ///
 /// audio thread から呼ばれるため非ブロッキング必須 (`try_push` + atomic add のみ)。
-/// リング容量は `event_ring_capacity()` で worst-case バーストを収容するよう
-/// 設計されているので、このカウンタが増える = 容量前提の破れを意味する。
-pub(super) fn emit_event(
-    producer: &mut ringbuf::HeapProd<Event>,
+/// ボイスの終了はこのリングを使わない (`VoiceEndState` のビットセット)。
+pub(super) fn emit_notification(
+    producer: &mut ringbuf::HeapProd<Notification>,
     metrics: &EngineMetrics,
-    ev: Event,
+    n: Notification,
 ) {
-    if producer.try_push(ev).is_err() {
-        metrics.event_queue_full.fetch_add(1, Ordering::Relaxed);
+    if producer.try_push(n).is_err() {
+        metrics
+            .notification_queue_full
+            .fetch_add(1, Ordering::Relaxed);
     }
 }
 

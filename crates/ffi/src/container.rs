@@ -135,7 +135,7 @@ pub unsafe extern "C" fn nezia_container_play(
 /// Container から子を 1 つ選んでハンドル付きで再生する。
 /// 戻り値は **選ばれた 1 つの Source の `EntityId`** (Container ハンドルとは別)。
 ///
-/// `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_events()` 経由で
+/// `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
 /// 1 度だけ呼ばれる (`looping != 0` の場合は呼ばれない)。`user_data` のライフタイムは
 /// コールバック発火まで呼出側が保証する。
 #[unsafe(no_mangle)]

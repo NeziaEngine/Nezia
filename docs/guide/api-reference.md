@@ -19,7 +19,7 @@
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `new()` | `Result<Self, _>` | エンジンを起動する |
-| `poll_events(&mut self)` | `()` | サウンドスレッドからのイベントを取り込みコールバックを発火 |
+| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (ボイス終了など) を取り出して `f` に渡し、コールバックを発火 |
 
 ### バッファ
 

@@ -1,7 +1,7 @@
 //! メインスレッド側のソース状態スナップショットとキャッシュ。
 //!
 //! サウンドスレッドが各オーディオコールバック末尾で `SourceSnapshot` を triple buffer
-//! 経由で publish し、メインスレッドが `poll_events()` で `SourceStateCache` に詰め替える。
+//! 経由で publish し、メインスレッドが `poll_notifications()` で `SourceStateCache` に詰め替える。
 //! `is_source_alive` / `source_position` / `batch_*` 系のクエリはこのキャッシュを線形
 //! スキャンする。`SourceWorld` の所有自体はサウンドスレッド側に残し、クエリだけが
 //! 同期される構造。

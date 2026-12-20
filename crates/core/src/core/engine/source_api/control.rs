@@ -13,10 +13,10 @@ use super::super::SoundEngine;
 impl SoundEngine {
     /// すべてのボイスを停止する。
     ///
-    /// 登録済みのコールバックは解放されるが呼び出されない。
+    /// 全ボイスが `VoiceEnded { reason: StopAll }` で終わる。登録済みのコールバックは
+    /// 呼び出されずに破棄される。
     #[must_use]
     pub fn stop_all(&mut self) -> bool {
-        self.callbacks.clear();
         self.try_send_command(Command::StopAll)
     }
 

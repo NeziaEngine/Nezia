@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let deadline = Instant::now() + Duration::from_secs(PLAY_SECONDS);
     while Instant::now() < deadline {
-        engine.poll_events();
+        engine.poll_notifications(|_| {});
         thread::sleep(Duration::from_millis(50));
     }
 

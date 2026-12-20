@@ -68,33 +68,7 @@ pub enum SendDestination {
 pub enum Command {
     /// マスター音量を設定する（0.0〜1.0）。マスターバスの gain として処理される。
     SetVolume(f32),
-    /// ボイスをマスターバスに再生する（fire-and-forget）。
-    Play {
-        audio_buffer_index: u32,
-        vol: f32,
-        pitch: f32,
-        /// コールバックトークン。0 = コールバックなし。
-        token: u32,
-        /// ループ再生フラグ。
-        looping: bool,
-        /// Phase 3-4: 予約再生開始時刻 (絶対 DSP frame)。`0` で即時再生。
-        start_dsp_frame: u64,
-    },
-    /// ボイスを指定バス（密配列インデックス）に再生する（fire-and-forget）。
-    PlayToBus {
-        audio_buffer_index: u32,
-        vol: f32,
-        pitch: f32,
-        /// 出力先バスの密配列インデックス（メインスレッドで解決済み）。
-        output_bus_dense: u32,
-        /// コールバックトークン。0 = コールバックなし。
-        token: u32,
-        /// ループ再生フラグ。
-        looping: bool,
-        /// Phase 3-4: 予約再生開始時刻 (絶対 DSP frame)。`0` で即時再生。
-        start_dsp_frame: u64,
-    },
-    /// EntityId 付きでソースをスポーンする（3D ソース用）。
+    /// EntityId 付きでソースをスポーンする。すべての再生はこのコマンドを通る。
     ///
     /// メインスレッドが事前発行した EntityId を使うことで、
     /// スポーン後に空間パラメータを EntityId で参照できる。
@@ -107,8 +81,6 @@ pub enum Command {
         pitch: f32,
         /// 出力先バスの密配列インデックス（メインスレッドで解決済み）。
         output_bus_dense: u32,
-        /// コールバックトークン。0 = コールバックなし。
-        token: u32,
         /// ループ再生フラグ。
         looping: bool,
         /// Phase 3-4: 予約再生開始時刻 (絶対 DSP frame)。`0` で即時再生。

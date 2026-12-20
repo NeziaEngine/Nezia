@@ -125,7 +125,7 @@ iOS や IL2CPP のような AOT・静的リンク前提のターゲットでも�
 
 ### コールバック
 
-`nezia_engine_poll_events` に対し、呼出側は以下のシグネチャの関数ポインタと
+`nezia_engine_poll_notifications` に対し、呼出側は以下のシグネチャの関数ポインタと
 任意のユーザーデータを渡す。
 
 ```c

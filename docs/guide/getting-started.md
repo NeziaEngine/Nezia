@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     while !finished.load(Ordering::Relaxed) {
-        engine.poll_events();
+        engine.poll_notifications(|_| {});
         std::thread::sleep(Duration::from_millis(16));
     }
     Ok(())
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## ゲームループでの使い方
 
-毎フレームの末尾で `poll_events()` を呼ぶ。
+毎フレームの末尾で `poll_notifications()` を呼ぶ。
 これを忘れるとコールバックが呼ばれない
 （公式 Integration を使う場合は内部で吸収されるため不要）。
 
@@ -58,7 +58,7 @@ loop {
     engine.set_listener(player_pos, player_forward, player_up);
     engine.batch_set_source_positions(&source_positions);
 
-    engine.poll_events(); // ← 毎フレーム必須
+    engine.poll_notifications(|_| {}); // ← 毎フレーム必須
 }
 ```
 

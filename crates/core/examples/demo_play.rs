@@ -114,7 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     while std::time::Instant::now() < deadline {
-        engine.poll_events();
+        engine.poll_notifications(|_| {});
         if finished.load(std::sync::atomic::Ordering::Relaxed) {
             break;
         }
@@ -139,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     thread::sleep(Duration::from_millis(400));
     let _ = engine.stop_all();
     thread::sleep(Duration::from_millis(400));
-    engine.poll_events();
+    engine.poll_notifications(|_| {});
     if not_called.load(std::sync::atomic::Ordering::Relaxed) {
         panic!("stop_all() 後にコールバックが呼ばれた");
     } else {

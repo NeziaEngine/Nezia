@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs_f32(total_frames as f32 / reader.sample_rate().max(1) as f32);
     let mut next_mark = Instant::now() + loop_period;
     while Instant::now() < deadline {
-        engine.poll_events();
+        engine.poll_notifications(|_| {});
         if Instant::now() >= next_mark {
             println!("  ▶ ~ループ境界通過");
             next_mark += loop_period;

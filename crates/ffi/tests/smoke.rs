@@ -20,7 +20,7 @@ use nezia::nezia_bus_set_gain;
 use nezia::nezia_engine_free;
 use nezia::nezia_engine_master_bus;
 use nezia::nezia_engine_new;
-use nezia::nezia_engine_poll_events;
+use nezia::nezia_engine_poll_notifications;
 use nezia::nezia_engine_set_volume;
 use nezia::nezia_engine_stop_all;
 use nezia::nezia_listener_set;
@@ -124,7 +124,7 @@ fn lifecycle_smoke() {
         assert_eq!(res2, NeziaResult::NullPointer);
 
         // poll は空でも OK
-        assert_eq!(nezia_engine_poll_events(engine), NeziaResult::Ok);
+        assert!(nezia_engine_poll_notifications(engine, std::ptr::null_mut(), 0) >= 0);
 
         // stop_all
         assert_eq!(nezia_engine_stop_all(engine), NeziaResult::Ok);

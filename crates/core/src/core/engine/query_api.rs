@@ -1,6 +1,6 @@
 //! メインスレッドからソース状態を問い合わせる公開 API。
 //!
-//! いずれも `poll_events()` で更新された `source_state_cache` を参照する。
+//! いずれも `poll_notifications()` で更新された `source_state_cache` を参照する。
 //! 最後の poll 以降の生成・終了は反映されない。フレーム末尾で poll する想定。
 
 use crate::entity::EntityId;

@@ -120,9 +120,13 @@ impl SparseSet {
         }
         // sparse 上に古いエントリ (dealloc 済みの残骸) があっても、
         // 現在 dense に居なければ (= 使用中でなければ) 再利用してよい。
-        // dense_to_sparse に index が登場するかで使用中判定する。
-        if self.dense_to_sparse.iter().any(|&i| i == id.index) {
-            return None;
+        // 使用中判定は「エントリが指す dense 位置に自分の index が居るか」で O(1) に行う
+        // (すべての再生がこの経路を通るため、dense 全走査は発音ごとに O(n) になる)。
+        if let Some(e) = self.sparse[id.index as usize] {
+            let d = e.dense_index as usize;
+            if self.dense_to_sparse.get(d) == Some(&id.index) {
+                return None;
+            }
         }
 
         let dense_index = self.len();

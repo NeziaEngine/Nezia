@@ -1,26 +1,13 @@
-//! 再生終了コールバックの登録テーブル。
+//! 再生終了コールバックの登録テーブル (ボイスのスロット index で引く)。
 //!
-//! `play_with_callback` などで採番したトークン（`u32`、`0` はコールバックなしの予約値）と
-//! コールバック実体を対応付けて保持する。サウンドスレッドからは
-//! `Event::SourceFinished { token }` 経由で完了通知が届くため、メインスレッド側で
-//! `complete()` を呼んでコールバックを取り出して実行する。
+//! ボイスのスロットはメインスレッドの `SourceSlotAllocator` が発行し、ボイスが終わって
+//! `poll_notifications()` で回収されるまで再利用されない。そのため、コールバックは
+//! **ボイスのスロット index をそのまま添字** にした固定長配列に置ける (トークンも
+//! 世代管理も不要)。終了理由が `Finished` なら呼び、それ以外 (停止・StopAll・失敗) は
+//! 呼ばずに破棄する。
 //!
-//! ## データ構造
-//!
-//! HashMap ではなく **固定サイズのスロット配列**（`[CallbackKind; self.callback_slots]`）を
-//! 使う。spawn ごとに `Box::new(closure) + HashMap::insert` していた旧実装と比較し、
-//! Native（FFI 経由）コールバックでは spawn ごとの alloc がゼロになる。
-//! Rust API 経由の closure は `dyn FnOnce` の動的サイズ要件で `Box` が原理上必要。
-//!
-//! ## トークン形式
-//!
-//! `token: u32 = (generation: u16) << 16 | (slot index: u16)`
-//!
-//! - `generation` はスロット再利用ごとに +1（0 は欠番）。
-//!   旧 token を持っている呼出側が新スロットを誤って取り出すのを防ぐ。
-//! - `slot index` はスロット配列の直接 index（HashMap lookup 不要）。
-//! - 全 generation スロットの初期値を 1 にすることで、有効 token は `>> 16 != 0`
-//!   が保証される。`token == 0` は「コールバックなし」の予約値として使える。
+//! 0.3.x の Event 層 (event.md) でコールバックの振り分けは統合層へ移り、この表は
+//! Playing 単位に置き換わる予定。
 
 use std::ffi::c_void;
 
@@ -39,238 +26,89 @@ pub(in crate::core) enum CallbackKind {
     Rust(Box<dyn FnOnce() + Send>),
 }
 
+impl CallbackKind {
+    pub(in crate::core) fn native(
+        f: unsafe extern "C" fn(*mut c_void),
+        user_data: *mut c_void,
+    ) -> Self {
+        Self::Native {
+            f,
+            user_data: user_data as usize,
+        }
+    }
+
+    /// コールバックを呼ぶ (Empty なら何もしない)。
+    pub(in crate::core) fn invoke(self) {
+        match self {
+            CallbackKind::Native { f, user_data } => {
+                // SAFETY: 呼出側契約により f / user_data は発火時まで有効。
+                unsafe { f(user_data as *mut c_void) };
+            }
+            CallbackKind::Rust(closure) => closure(),
+            CallbackKind::Empty => {}
+        }
+    }
+}
+
 pub(in crate::core) struct CallbackRegistry {
     slots: Vec<CallbackKind>,
-    generation: Vec<u16>,
-    free_list: Vec<u16>,
-    next_index: u16,
-    /// スロット数 = 同時 callback 数の上限 = `EngineConfig::max_sources`。
-    callback_slots: usize,
 }
 
 impl CallbackRegistry {
-    #[cfg(test)]
-    pub(super) fn new() -> Self {
-        Self::with_capacity(crate::source::DEFAULT_MAX_SOURCES)
-    }
-
-    pub(super) fn with_capacity(callback_slots: usize) -> Self {
-        let mut slots = Vec::with_capacity(callback_slots);
-        for _ in 0..callback_slots {
-            slots.push(CallbackKind::Empty);
-        }
-        Self {
-            slots,
-            generation: vec![1; callback_slots], // 0 を欠番にして token != 0 を保証
-            free_list: Vec::with_capacity(callback_slots),
-            next_index: 0,
-            callback_slots,
-        }
+    pub(super) fn with_capacity(max_sources: usize) -> Self {
+        let mut slots = Vec::with_capacity(max_sources);
+        slots.resize_with(max_sources, || CallbackKind::Empty);
+        Self { slots }
     }
 
     /// 内部 `Vec` の確保ヒープ実バイト数 (`memory_stats` walker 用)。
-    /// `Box<dyn FnOnce>` 個別の確保サイズは追跡不能 (アロケータ側でしか分からない) ので、
-    /// ポインタ分のみ計上する。
+    /// `Box<dyn FnOnce>` 個別の確保サイズは追跡不能なので、スロット分のみ計上する。
     pub(crate) fn memory_bytes(&self) -> usize {
-        use crate::memory::vec_cap_bytes;
-        vec_cap_bytes(&self.slots)
-            + vec_cap_bytes(&self.generation)
-            + vec_cap_bytes(&self.free_list)
+        crate::memory::vec_cap_bytes(&self.slots)
     }
 
-    /// FFI 用: 関数ポインタ + user_data を直接登録する（**alloc なし**）。
-    /// 失敗時（スロット枯渇）は `None`。
-    pub(super) fn register_native(
-        &mut self,
-        f: unsafe extern "C" fn(*mut c_void),
-        user_data: *mut c_void,
-    ) -> Option<u32> {
-        let idx = self.alloc_slot()?;
-        self.slots[idx as usize] = CallbackKind::Native {
-            f,
-            user_data: user_data as usize,
-        };
-        Some(pack_token(self.generation[idx as usize], idx))
-    }
-
-    /// Rust API 用: 任意 closure を登録する（`Box` 1 個 alloc）。
-    /// 失敗時（スロット枯渇）は `None`。
-    pub(super) fn register_rust(&mut self, callback: Box<dyn FnOnce() + Send>) -> Option<u32> {
-        let idx = self.alloc_slot()?;
-        self.slots[idx as usize] = CallbackKind::Rust(callback);
-        Some(pack_token(self.generation[idx as usize], idx))
-    }
-
-    /// 登録を取り消す（コマンド push 失敗時のロールバック用）。
-    /// generation を進めてスロットを返却する。
-    pub(super) fn cancel(&mut self, token: u32) {
-        if let Some((g, idx)) = unpack_token(token)
-            && self.generation[idx as usize] == g
-        {
-            self.release_slot(idx);
+    /// ボイスのスロットにコールバックを置く (既存の中身は破棄)。
+    pub(super) fn set(&mut self, slot: u32, kind: CallbackKind) {
+        if let Some(s) = self.slots.get_mut(slot as usize) {
+            *s = kind;
         }
     }
 
-    /// 完了通知を受けてコールバック実体を取り出す。
-    /// stale token / 未登録なら `Empty`。
-    pub(super) fn complete(&mut self, token: u32) -> CallbackKind {
-        let Some((g, idx)) = unpack_token(token) else {
-            return CallbackKind::Empty;
-        };
-        if self.generation[idx as usize] != g {
-            return CallbackKind::Empty;
-        }
-        let cb = std::mem::replace(&mut self.slots[idx as usize], CallbackKind::Empty);
-        self.release_slot(idx);
-        cb
-    }
-
-    /// 全コールバックを破棄する（`StopAll` 時のクリア用）。
-    pub(super) fn clear(&mut self) {
-        for i in 0..self.callback_slots {
-            if !matches!(self.slots[i], CallbackKind::Empty) {
-                self.slots[i] = CallbackKind::Empty;
-                bump_generation(&mut self.generation[i]);
-            }
-        }
-        self.free_list.clear();
-        self.next_index = 0;
-    }
-
-    fn alloc_slot(&mut self) -> Option<u16> {
-        if let Some(idx) = self.free_list.pop() {
-            return Some(idx);
-        }
-        if (self.next_index as usize) < self.callback_slots {
-            let i = self.next_index;
-            self.next_index += 1;
-            return Some(i);
-        }
-        None
-    }
-
-    fn release_slot(&mut self, idx: u16) {
-        bump_generation(&mut self.generation[idx as usize]);
-        self.free_list.push(idx);
-    }
-}
-
-#[inline]
-fn pack_token(generation: u16, idx: u16) -> u32 {
-    ((generation as u32) << 16) | (idx as u32)
-}
-
-/// `token == 0`（コールバックなし）は `None`。`generation == 0` は欠番のため `None`。
-#[inline]
-fn unpack_token(token: u32) -> Option<(u16, u16)> {
-    if token == 0 {
-        return None;
-    }
-    let g = (token >> 16) as u16;
-    if g == 0 {
-        return None;
-    }
-    Some((g, token as u16))
-}
-
-#[inline]
-fn bump_generation(g: &mut u16) {
-    *g = g.wrapping_add(1);
-    if *g == 0 {
-        *g = 1; // 欠番をスキップ
+    /// ボイスのスロットからコールバックを取り出す (スロットは Empty になる)。
+    pub(super) fn take(&mut self, slot: u32) -> CallbackKind {
+        self.slots
+            .get_mut(slot as usize)
+            .map(|s| std::mem::replace(s, CallbackKind::Empty))
+            .unwrap_or(CallbackKind::Empty)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::c_void;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     #[test]
-    fn register_rust_complete_roundtrip() {
-        let mut reg = CallbackRegistry::new();
-        let flag = Arc::new(AtomicBool::new(false));
-        let f = flag.clone();
-        let token = reg
-            .register_rust(Box::new(move || f.store(true, Ordering::Relaxed)))
-            .expect("register");
-        assert_ne!(token, 0);
-        match reg.complete(token) {
-            CallbackKind::Rust(cb) => cb(),
-            _ => panic!("expected Rust"),
-        }
-        assert!(flag.load(Ordering::Relaxed));
-    }
-
-    unsafe extern "C" fn noop(_: *mut c_void) {}
-
-    #[test]
-    fn register_native_complete_roundtrip() {
-        let mut reg = CallbackRegistry::new();
-        let token = reg
-            .register_native(noop, 0xDEAD as *mut c_void)
-            .expect("register");
-        assert_ne!(token, 0);
-        match reg.complete(token) {
-            CallbackKind::Native { f: _, user_data } => {
-                assert_eq!(user_data, 0xDEAD);
-            }
-            _ => panic!("expected Native"),
-        }
+    fn set_take_roundtrip() {
+        let mut r = CallbackRegistry::with_capacity(4);
+        let hits = Arc::new(AtomicU32::new(0));
+        let h = Arc::clone(&hits);
+        r.set(
+            2,
+            CallbackKind::Rust(Box::new(move || {
+                h.fetch_add(1, Ordering::Relaxed);
+            })),
+        );
+        r.take(2).invoke();
+        r.take(2).invoke(); // 2 回目は Empty
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
     }
 
     #[test]
-    fn complete_with_stale_token_returns_empty() {
-        let mut reg = CallbackRegistry::new();
-        let t1 = reg.register_native(noop, std::ptr::null_mut()).unwrap();
-        // 完了して slot を解放
-        let _ = reg.complete(t1);
-        // 古い token で complete してもなにも返らない
-        assert!(matches!(reg.complete(t1), CallbackKind::Empty));
-        // 新しい登録は新 token でのみ取り出せる
-        let t2 = reg.register_native(noop, std::ptr::null_mut()).unwrap();
-        assert_ne!(t1, t2);
-    }
-
-    #[test]
-    fn cancel_returns_slot_to_free_list() {
-        let mut reg = CallbackRegistry::new();
-        let t1 = reg.register_native(noop, std::ptr::null_mut()).unwrap();
-        reg.cancel(t1);
-        // cancel 後はその token は無効
-        assert!(matches!(reg.complete(t1), CallbackKind::Empty));
-        // 解放された slot が free_list にある
-        let t2 = reg.register_native(noop, std::ptr::null_mut()).unwrap();
-        assert_ne!(t1, t2);
-    }
-
-    #[test]
-    fn slot_exhaustion_returns_none() {
-        let mut reg = CallbackRegistry::new();
-        for _ in 0..crate::source::DEFAULT_MAX_SOURCES {
-            assert!(reg.register_native(noop, std::ptr::null_mut()).is_some());
-        }
-        assert!(reg.register_native(noop, std::ptr::null_mut()).is_none());
-    }
-
-    #[test]
-    fn token_never_zero() {
-        let mut reg = CallbackRegistry::new();
-        for _ in 0..crate::source::DEFAULT_MAX_SOURCES {
-            let t = reg.register_native(noop, std::ptr::null_mut()).unwrap();
-            assert_ne!(t, 0);
-        }
-    }
-
-    #[test]
-    fn clear_invalidates_all_tokens() {
-        let mut reg = CallbackRegistry::new();
-        let t1 = reg.register_native(noop, std::ptr::null_mut()).unwrap();
-        let t2 = reg.register_native(noop, std::ptr::null_mut()).unwrap();
-        reg.clear();
-        assert!(matches!(reg.complete(t1), CallbackKind::Empty));
-        assert!(matches!(reg.complete(t2), CallbackKind::Empty));
+    fn out_of_range_is_noop() {
+        let mut r = CallbackRegistry::with_capacity(1);
+        r.set(5, CallbackKind::Empty);
+        assert!(matches!(r.take(5), CallbackKind::Empty));
     }
 }

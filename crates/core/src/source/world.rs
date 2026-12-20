@@ -14,8 +14,6 @@ pub struct SourceComponent {
     pub audio_buffer_index: u32,
     /// 出力先バスの密配列インデックス。0 = マスターバス。
     pub output_bus: u32,
-    /// コールバックトークン。0 = コールバックなし。
-    pub token: u32,
     /// ループ再生フラグ。`true` の場合、バッファ末尾到達時に先頭へ巻き戻す。
     pub looping: bool,
     /// Voice Virtualization 用優先度。Wwise / CRI ADX2 互換 (0..255、**高いほど高優先**)。
@@ -35,7 +33,6 @@ impl Default for SourceComponent {
             sample_offset: 0.0,
             audio_buffer_index: 0,
             output_bus: 0,
-            token: 0,
             looping: false,
             priority: 128,
             start_dsp_frame: 0,
@@ -83,8 +80,6 @@ pub struct SourceWorld {
     pub(super) state: Vec<SourceState>,
     /// 出力先バスの密配列インデックス。
     pub(super) output_bus: Vec<u32>,
-    /// コールバックトークン。0 = コールバックなし。
-    pub(super) token: Vec<u32>,
     /// ループ再生フラグ。
     pub(super) looping: Vec<bool>,
     /// Voice Virtualization 用優先度 (0..255, **高いほど高優先**, Wwise / ADX2 互換)。
@@ -136,7 +131,6 @@ impl SourceWorld {
             audio_buffer_index: Vec::with_capacity(max_sources),
             state: Vec::with_capacity(max_sources),
             output_bus: Vec::with_capacity(max_sources),
-            token: Vec::with_capacity(max_sources),
             looping: Vec::with_capacity(max_sources),
             priority: Vec::with_capacity(max_sources),
             is_virtual: Vec::with_capacity(max_sources),
@@ -163,7 +157,6 @@ impl SourceWorld {
         };
         self.state.push(initial_state);
         self.output_bus.push(params.output_bus);
-        self.token.push(params.token);
         self.looping.push(params.looping);
         self.priority.push(params.priority);
         // 仮想化判定は次のフレーム冒頭で行う。spawn 時点では物理として登録。
@@ -222,7 +215,6 @@ impl SourceWorld {
         self.audio_buffer_index.swap_remove(dense_index);
         self.state.swap_remove(dense_index);
         self.output_bus.swap_remove(dense_index);
-        self.token.swap_remove(dense_index);
         self.looping.swap_remove(dense_index);
         self.priority.swap_remove(dense_index);
         self.is_virtual.swap_remove(dense_index);
@@ -257,7 +249,6 @@ impl SourceWorld {
             + vec_cap_bytes(&self.audio_buffer_index)
             + vec_cap_bytes(&self.state)
             + vec_cap_bytes(&self.output_bus)
-            + vec_cap_bytes(&self.token)
             + vec_cap_bytes(&self.looping)
             + vec_cap_bytes(&self.priority)
             + vec_cap_bytes(&self.is_virtual)

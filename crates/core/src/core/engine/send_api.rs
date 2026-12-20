@@ -198,6 +198,7 @@ impl SoundEngine {
         if let Some(slot) = self.source_sends.get_mut(send_id.index as usize) {
             *slot = Some((send_id, src));
         }
+        self.mark_source_has_sends(src);
         Some(send_id)
     }
 
@@ -231,6 +232,7 @@ impl SoundEngine {
         if let Some(slot) = self.source_sends.get_mut(send_id.index as usize) {
             *slot = Some((send_id, src));
         }
+        self.mark_source_has_sends(src);
         Some(send_id)
     }
 
@@ -288,5 +290,13 @@ impl SoundEngine {
             return false;
         }
         self.try_send_command(Command::SetSendPosition { id, position })
+    }
+
+    /// ボイスが Source 起点 Send を持つことを記録する (終了時の解放対象を絞るため)。
+    fn mark_source_has_sends(&mut self, src: EntityId) {
+        let i = src.index as usize;
+        if let Some(w) = self.source_has_sends.get_mut(i / 64) {
+            *w |= 1u64 << (i % 64);
+        }
     }
 }

@@ -6,9 +6,9 @@
 use std::sync::atomic::Ordering;
 
 use crate::command::Command;
-use crate::event::Event;
 use crate::memory::{self, NeziaMemoryStats, vec_cap_bytes};
 use crate::metrics::{DropoutStats, DspStats};
+use crate::notification::Notification;
 
 use ringbuf::traits::Observer;
 
@@ -46,9 +46,9 @@ impl SoundEngine {
 
     /// 直近 audio callback 末尾で観測された生存ソース数 (Playing/Pausing/Stopped 含む)。
     ///
-    /// `poll_events()` 経由のスナップショットではなく、audio thread が atomic に
+    /// `poll_notifications()` 経由のスナップショットではなく、audio thread が atomic に
     /// 公開した最新値。ベンチマーク時に「実際にいま鳴っているボイス本数」を
-    /// 計測するのに使う。`poll_events()` 不要。
+    /// 計測するのに使う。`poll_notifications()` 不要。
     #[must_use]
     pub fn active_source_count(&self) -> u32 {
         self.metrics.active_source_count.load(Ordering::Relaxed)
@@ -82,7 +82,7 @@ impl SoundEngine {
                 .load(Ordering::Relaxed),
             dropped_play_calls: self.metrics.dropped_play_calls.load(Ordering::Relaxed),
             command_queue_full: self.metrics.command_queue_full.load(Ordering::Relaxed),
-            event_queue_full: self.metrics.event_queue_full.load(Ordering::Relaxed),
+            notification_queue_full: self.metrics.notification_queue_full.load(Ordering::Relaxed),
         }
     }
 
@@ -143,11 +143,14 @@ impl SoundEngine {
         let effects_bytes = self.effect_slots.memory_bytes() as u64 + compressor_owners_bytes;
 
         // ── graph_bytes: バス routing / send / snapshot / curve / container / callbacks /
-        //                 SPSC リング (command/event/capture) + audio thread 側 World 全体 +
+        //                 SPSC リング (command/notification/capture) + audio thread 側 World 全体 +
         //                 プロファイラ triple buffer (有効化後のみ) ──
         let command_ring_bytes = (COMMAND_RING_CAPACITY * std::mem::size_of::<Command>()) as u64;
-        let event_ring_bytes =
-            (self.event_consumer.capacity().get() * std::mem::size_of::<Event>()) as u64;
+        // 通知: 低頻度の小リング + ボイス終了ビットセット / 理由 + Send 保持ビットセット。
+        let notification_bytes =
+            (self.notification_consumer.capacity().get() * std::mem::size_of::<Notification>()
+                + self.end_state.memory_bytes()
+                + self.source_has_sends.capacity() * std::mem::size_of::<u64>()) as u64;
 
         let graph_bytes = self.bus_routing.memory_bytes() as u64
             + self.send_slots.memory_bytes() as u64
@@ -156,7 +159,7 @@ impl SoundEngine {
             + self.container_world.memory_bytes() as u64
             + self.callbacks.memory_bytes() as u64
             + command_ring_bytes
-            + event_ring_bytes
+            + notification_bytes
             + self.capture_ring_bytes
             + self.audio_thread_static_bytes
             + self
