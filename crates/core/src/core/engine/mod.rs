@@ -148,8 +148,10 @@ pub struct SoundEngine {
     /// サウンドスレッドが publish する生存ソースのスナップショット出力側。
     /// `poll_events()` で update し、`source_state_cache` にコピーされる。
     pub(super) source_snapshots_output: triple_buffer::Output<Vec<SourceSnapshot>>,
-    /// M3 可視化: プロファイラフレームの読み口と有効フラグ。
-    pub(super) profiler_output: profiler::ProfilerFrameOut,
+    /// M3 可視化: プロファイラの遅延確保状態 (読み口含む) と有効フラグ。
+    /// `set_profiling_enabled(&self)` から確保するため Mutex で包む (メインスレッド専用、
+    /// サウンドスレッドは触らない)。
+    pub(super) profiler_host: std::sync::Mutex<profiler::ProfilerHost>,
     pub(super) profiler_enabled: profiler::ProfilerEnabled,
     /// メインスレッド側の最新スナップショット（SoA）。
     /// `is_source_alive()` / `source_position()` / `batch_*` 系がここを参照する。
@@ -223,7 +225,7 @@ impl SoundEngine {
             build_velocity_updates_buffer(config.max_sources);
         let (source_snapshots_input, source_snapshots_output) =
             build_source_snapshots_buffer(config.max_sources);
-        let (profiler_input, profiler_output) = profiler::build_profiler_buffer(config.max_sources);
+        let (profiler_host, profiler_sink) = profiler::build_profiler_channel(config.max_sources);
         let profiler_enabled: profiler::ProfilerEnabled =
             Arc::new(std::sync::atomic::AtomicBool::new(false));
         let profiler_enabled_audio = Arc::clone(&profiler_enabled);
@@ -290,7 +292,7 @@ impl SoundEngine {
             position_updates_output,
             velocity_updates_output,
             source_snapshots_input,
-            profiler_input,
+            profiler_sink,
             profiler_enabled_audio,
             bus_world,
             source_world,
@@ -345,7 +347,7 @@ impl SoundEngine {
             live_params,
             callbacks: CallbackRegistry::with_capacity(config.max_sources),
             source_snapshots_output,
-            profiler_output,
+            profiler_host: std::sync::Mutex::new(profiler_host),
             profiler_enabled,
             source_state_cache: SourceStateCache::with_capacity(config.max_sources),
             device_channels: device_channels as u16,

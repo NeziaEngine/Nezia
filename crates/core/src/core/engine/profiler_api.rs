@@ -14,7 +14,16 @@ impl SoundEngine {
     ///
     /// 無効時のサウンドスレッド追加コストは atomic load 1 回のみ。
     /// 可視化ウィンドウを開いたときだけ有効にする運用を想定する。
+    ///
+    /// フレーム領域 (triple buffer) は初回の有効化時にメインスレッドで確保する。
+    /// 一度も有効にしなければ確保しない。無効化しても解放はせず、再有効化で再利用する。
     pub fn set_profiling_enabled(&self, enabled: bool) {
+        if enabled {
+            self.profiler_host
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .ensure_allocated();
+        }
         self.profiler_enabled.store(enabled, Ordering::Relaxed);
     }
 
@@ -27,10 +36,13 @@ impl SoundEngine {
     /// 最新のプロファイラフレームを取得する。
     ///
     /// triple buffer を update してから参照を返す (newest-wins、tearing なし)。
-    /// `set_profiling_enabled(true)` 前は初期値 (空フレーム) が返る。
+    /// `set_profiling_enabled(true)` 前は空フレーム (容量 0) が返る。
     #[must_use]
     pub fn profiler_frame(&mut self) -> &ProfilerFrame {
-        // read() = 新フレームがあれば取り込み + 最新参照 (newest-wins)。
-        self.profiler_output.read()
+        // read() = 新フレームがあれば取り込み + 最新参照 (newest-wins)。未確保なら空フレーム。
+        self.profiler_host
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read()
     }
 }
