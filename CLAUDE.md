@@ -66,7 +66,9 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [Mixer Snapshot](docs/design/core/snapshot.md) — ミキサーパラメータの宣言的 Snapshot とクロスフェード補間 (Phase 3-2)
 - [Send / Sidechain Ducking](docs/design/core/send.md) — バス間副ルート (DAG 化) と Sidechain 駆動 Compressor (Phase 3-3)
 - [PlayScheduled](docs/design/core/scheduling.md) — サンプル精度の予約再生 (Phase 3-4、`SourceState::Scheduled` + サブ callback offset)
-- [Container (Random / Switch / Sequence)](docs/design/core/container.md) — メインスレッド完結型の再生指示解決 (Phase 4-2、現状 Random のみ)
+- [Container (Random / Switch / Sequence)](docs/design/core/container.md) — Random (実装済み)、Switch Group (Switch と State を統合) / Sequence (Step・Continuous) は 0.3.x
+- [Event 層](docs/design/core/event.md) — Event (アクションのリスト) / Playing / 時刻付きアクション (0.3.x)。遅延は DSP フレームでサウンドスレッドが実行
+- [Sound Dictionary](docs/design/core/dictionary.md) — 論理 ID (FNV-1a 32bit、小文字化) → Event / サウンドオブジェクト。ソート済み配列 + 二分探索 (0.3.x)
 - [マスター出力キャプチャ](docs/design/core/capture.md) — Unity Recorder 等向けの master post-fader PCM タップ (lock-free SPSC + DSP クロック)
 - [コールバック](docs/design/core/callbacks.md) — イベントリングバッファ経由のコールバック設計、イベント種別と優先度、実装方針
 - [統合戦略](docs/design/integration/CONCEPT.md) — エンジン標準サウンド API（Unity AudioSource / UE AudioComponent 等）とのドロップイン互換方針
