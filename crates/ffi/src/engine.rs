@@ -10,6 +10,9 @@ use crate::types::{NeziaEngineConfig, NeziaEntityId, NeziaResult};
 /// `*mut NeziaEngine` は `Box<SoundEngine>` を `into_raw` したポインタとして扱う。
 pub struct NeziaEngine {
     pub(crate) inner: SoundEngine,
+    /// `nezia_engine_poll_notifications` で取り出したが、呼出側の配列に入りきらなかった通知。
+    /// 次の呼び出しで先に返す (メインスレッドなので確保してよい、容量は再利用)。
+    pub(crate) pending: std::collections::VecDeque<crate::types::NeziaNotification>,
 }
 
 /// エンジンを生成する。失敗時は NULL を返す。
@@ -19,7 +22,10 @@ pub struct NeziaEngine {
 #[unsafe(no_mangle)]
 pub extern "C" fn nezia_engine_new() -> *mut NeziaEngine {
     guard_value(std::ptr::null_mut(), || match SoundEngine::new() {
-        Ok(engine) => Box::into_raw(Box::new(NeziaEngine { inner: engine })),
+        Ok(engine) => Box::into_raw(Box::new(NeziaEngine {
+            inner: engine,
+            pending: std::collections::VecDeque::new(),
+        })),
         Err(_) => std::ptr::null_mut(),
     })
 }
@@ -43,7 +49,10 @@ pub unsafe extern "C" fn nezia_engine_new_with_config(
         // SAFETY: 呼出側契約により `config` が非 NULL なら `*config` は有効。
         let cfg = unsafe { (*config).to_core() };
         match SoundEngine::with_config(cfg) {
-            Ok(engine) => Box::into_raw(Box::new(NeziaEngine { inner: engine })),
+            Ok(engine) => Box::into_raw(Box::new(NeziaEngine {
+                inner: engine,
+                pending: std::collections::VecDeque::new(),
+            })),
             Err(_) => std::ptr::null_mut(),
         }
     })
@@ -119,17 +128,45 @@ pub unsafe extern "C" fn nezia_engine_stop_all(engine: *mut NeziaEngine) -> Nezi
     })
 }
 
-/// イベントをドレインし、登録済み再生終了コールバックを呼び出す。
+/// 通知を取り出し、呼出側の配列 `out` (容量 `cap`) に一括コピーする。戻り値はコピーした件数
+/// (`engine` が NULL なら -1)。
 ///
-/// ゲームループの毎フレーム末尾で呼ぶ想定。
+/// ゲームループの毎フレーム末尾で呼ぶ想定。内部処理 (ボイスのスロット回収・Send 解放・
+/// 再生終了コールバックの発火) は `out` に関わらず必ず行う。
+///
+/// - `out` が NULL または `cap <= 0`: 通知は捨て、内部処理だけ行って 0 を返す。
+/// - `cap` を超えた分は保持し、次の呼び出しで先に返す (取りこぼさない)。
+///
+/// # 安全性
+/// - `out` は `cap` 要素分の書き込み可能な領域を指すこと。
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nezia_engine_poll_events(engine: *mut NeziaEngine) -> NeziaResult {
-    guard_result(|| {
+pub unsafe extern "C" fn nezia_engine_poll_notifications(
+    engine: *mut NeziaEngine,
+    out: *mut crate::types::NeziaNotification,
+    cap: i32,
+) -> i32 {
+    crate::panic::guard_value(-1, || {
         let Some(engine) = (unsafe { engine.as_mut() }) else {
-            return NeziaResult::NullPointer;
+            return -1;
         };
-        engine.inner.poll_events();
-        NeziaResult::Ok
+        let collect = !out.is_null() && cap > 0;
+        let pending = &mut engine.pending;
+        engine.inner.poll_notifications(|n| {
+            if collect {
+                pending.push_back(crate::types::NeziaNotification::from_core(n));
+            }
+        });
+        if !collect {
+            pending.clear();
+            return 0;
+        }
+        let count = pending.len().min(cap as usize);
+        for i in 0..count {
+            let Some(n) = pending.pop_front() else { break };
+            // SAFETY: 呼出側契約により out は cap 要素分の有効領域で、i < count <= cap。
+            unsafe { *out.add(i) = n };
+        }
+        count as i32
     })
 }
 
@@ -196,7 +233,7 @@ pub unsafe extern "C" fn nezia_engine_get_dsp_stats(
 /// 現在再生中 (state == Playing) のソース数を取得する。
 ///
 /// audio thread が毎コールバック末尾に atomic store した最新値を返す
-/// (`poll_events()` 不要)。Stopped / Pausing は除外される。Unity の
+/// (`poll_notifications()` 不要)。Stopped / Pausing は除外される。Unity の
 /// Playing Sources カウンタ相当。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nezia_engine_get_active_source_count(

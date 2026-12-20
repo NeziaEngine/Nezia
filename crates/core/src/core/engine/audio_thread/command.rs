@@ -10,13 +10,12 @@ use crate::bus::{BusComponent, BusWorld, SendDestKind};
 use crate::command::{Command, SendDestination, SpawnSpatialInit};
 use crate::effect::{CompressorWorld, EffectKind, EffectWorld, EffectWorlds};
 use crate::entity::EntityId;
-use crate::event::Event;
 use crate::metrics::EngineMetrics;
+use crate::notification::{EndReason, VoiceEndState};
 use crate::source::{SourceComponent, SourceState, SourceWorld};
 use crate::spatial::SpatialWorld;
 
 use super::effect::{apply_effect_param, despawn_effect, spawn_effect};
-use super::emit_event;
 
 /// 1 個のコマンドをサウンドスレッド側のワールドに反映する。
 #[allow(clippy::too_many_arguments)]
@@ -27,7 +26,7 @@ pub(super) fn process_command(
     spatial_world: &mut SpatialWorld,
     effect_world: &mut EffectWorld,
     effect_worlds: &mut EffectWorlds,
-    event_producer: &mut ringbuf::HeapProd<Event>,
+    end_state: &VoiceEndState,
     master_bus_id: EntityId,
     metrics: &EngineMetrics,
 ) {
@@ -38,7 +37,7 @@ pub(super) fn process_command(
         Command::SetVolume(v) => {
             bus_world.set_gain(master_bus_id, v.clamp(0.0, 1.0));
         }
-        Command::StopAll => stop_all(source_world, spatial_world, event_producer, metrics),
+        Command::StopAll => stop_all(source_world, spatial_world, end_state),
         Command::UpdateProcessOrder { order, len } => {
             bus_world.set_process_order(&order[..len as usize]);
         }
@@ -51,68 +50,12 @@ pub(super) fn process_command(
         }
 
         // ── ソース再生 (Play 系) ──────────────────────────────────────────
-        Command::Play {
-            audio_buffer_index,
-            vol,
-            pitch,
-            token,
-            looping,
-            start_dsp_frame,
-        } => {
-            try_spawn_source(
-                source_world,
-                spatial_world,
-                event_producer,
-                metrics,
-                None,
-                build_source_component(
-                    audio_buffer_index,
-                    vol,
-                    pitch,
-                    0,
-                    token,
-                    looping,
-                    start_dsp_frame,
-                    128,
-                ),
-                SpawnSpatialInit::NONE,
-            );
-        }
-        Command::PlayToBus {
-            audio_buffer_index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token,
-            looping,
-            start_dsp_frame,
-        } => {
-            try_spawn_source(
-                source_world,
-                spatial_world,
-                event_producer,
-                metrics,
-                None,
-                build_source_component(
-                    audio_buffer_index,
-                    vol,
-                    pitch,
-                    output_bus_dense,
-                    token,
-                    looping,
-                    start_dsp_frame,
-                    128,
-                ),
-                SpawnSpatialInit::NONE,
-            );
-        }
         Command::SpawnSource {
             id,
             audio_buffer_index,
             vol,
             pitch,
             output_bus_dense,
-            token,
             looping,
             start_dsp_frame,
             priority,
@@ -121,15 +64,14 @@ pub(super) fn process_command(
             try_spawn_source(
                 source_world,
                 spatial_world,
-                event_producer,
+                end_state,
                 metrics,
-                Some(id),
+                id,
                 build_source_component(
                     audio_buffer_index,
                     vol,
                     pitch,
                     output_bus_dense,
-                    token,
                     looping,
                     start_dsp_frame,
                     priority,
@@ -334,7 +276,6 @@ fn build_source_component(
     vol: f32,
     pitch: f32,
     output_bus: u32,
-    token: u32,
     looping: bool,
     start_dsp_frame: u64,
     priority: u8,
@@ -345,16 +286,15 @@ fn build_source_component(
         sample_offset: 0.0,
         audio_buffer_index,
         output_bus,
-        token,
         looping,
         priority,
         start_dsp_frame,
     }
 }
 
-/// Play / PlayToBus / SpawnSource の共通本体。
-/// `id = Some(_)` で `spawn_with_id`、`None` で `spawn` (auto allocate)。
-/// 失敗時は `dropped_play_calls` をインクリメントし、token 付きなら `PlayFailed` を発火する。
+/// `SpawnSource` の本体。ID はメインスレッドが発行済み (`spawn_with_id`)。
+/// 失敗時は `dropped_play_calls` をインクリメントし、そのスロットを終了理由 `Failed` で
+/// 記録する (メインスレッドがスロットを回収し、`VoiceEnded { Failed }` を通知する)。
 ///
 /// 成功時は spatial_world のスロットを push してから `spatial_init` を反映する。
 /// `enabled = false` の場合も struct 全体を順に書き込む (push_defaults 直後の hot 領域への
@@ -362,18 +302,13 @@ fn build_source_component(
 fn try_spawn_source(
     source_world: &mut SourceWorld,
     spatial_world: &mut SpatialWorld,
-    event_producer: &mut ringbuf::HeapProd<Event>,
+    end_state: &VoiceEndState,
     metrics: &EngineMetrics,
-    id: Option<EntityId>,
+    id: EntityId,
     component: SourceComponent,
     spatial_init: SpawnSpatialInit,
 ) {
-    let token = component.token;
-    let spawned = match id {
-        Some(id) => source_world.spawn_with_id(id, component),
-        None => source_world.spawn(component).is_some(),
-    };
-    if spawned {
+    if source_world.spawn_with_id(id, component) {
         spatial_world.push_defaults();
         // push_defaults 直後の末尾エントリに対して spatial_init を適用する。
         // 末尾 dense は SourceWorld と同期しているので `len() - 1` で参照できる。
@@ -390,26 +325,21 @@ fn try_spawn_source(
         spatial_world.set_enabled(dense, spatial_init.enabled);
     } else {
         metrics.dropped_play_calls.fetch_add(1, Ordering::Relaxed);
-        if token != 0 {
-            emit_event(event_producer, metrics, Event::PlayFailed { token });
-        }
+        end_state.mark(id.index, EndReason::Failed);
     }
 }
 
-/// `Command::StopAll` 本体。既存ソースぶんの despawn 通知を発行してから world を作り直す。
+/// `Command::StopAll` 本体。既存ソースすべてを終了理由 `StopAll` で記録してから world を作り直す。
 ///
-/// despawn 通知は全生存ソースぶんが 1 callback で一括発行される worst-case バースト。
-/// イベントリング容量 (`event_ring_capacity` = 2 × max_sources + margin) はこのケースを
-/// 収容する前提で設計されている。
+/// 終了はビットセットに記録するので、全ボイスが一度に終わっても溢れない。
 fn stop_all(
     source_world: &mut SourceWorld,
     spatial_world: &mut SpatialWorld,
-    event_producer: &mut ringbuf::HeapProd<Event>,
-    metrics: &EngineMetrics,
+    end_state: &VoiceEndState,
 ) {
     for dense in 0..source_world.len() {
         if let Some(id) = source_world.entity_at_dense(dense) {
-            emit_event(event_producer, metrics, Event::SourceDespawned { id });
+            end_state.mark(id.index, EndReason::StopAll);
         }
     }
     *source_world = SourceWorld::new();

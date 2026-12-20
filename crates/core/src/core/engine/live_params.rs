@@ -7,7 +7,7 @@
 //! ## レイテンシ
 //! 次のオーディオコールバックで反映される（典型 5〜10 ms）。
 //! triple buffer による「フレーム末尾 publish」は経由しないため、
-//! `poll_events()` 待ちの 1 フレーム遅延は発生しない。
+//! `poll_notifications()` 待ちの 1 フレーム遅延は発生しない。
 //!
 //! ## generation discrimination
 //! 各スロットの値は `(generation: u32) << 32 | bits: u32` でパックする。

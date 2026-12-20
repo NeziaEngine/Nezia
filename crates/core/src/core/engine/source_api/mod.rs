@@ -16,6 +16,91 @@ mod play_scheduled;
 
 use std::ffi::c_void;
 
+use crate::command::{Command, SpawnSpatialInit};
+use crate::entity::EntityId;
+
+use super::SoundEngine;
+use super::callback_registry::CallbackKind;
+
+/// 1 ボイスを発音するためのパラメータ (バッファ・バスは解決済み)。
+pub(in crate::core::engine) struct VoiceSpawn {
+    pub audio_buffer_index: u32,
+    pub vol: f32,
+    pub pitch: f32,
+    pub output_bus_dense: u32,
+    pub looping: bool,
+    pub start_dsp_frame: u64,
+    pub priority: u8,
+    pub spatial_init: SpawnSpatialInit,
+}
+
+impl VoiceSpawn {
+    /// 2D・即時・優先度 128 の既定値で作る。
+    pub(in crate::core::engine) fn new(
+        audio_buffer_index: u32,
+        vol: f32,
+        pitch: f32,
+        output_bus_dense: u32,
+        looping: bool,
+    ) -> Self {
+        Self {
+            audio_buffer_index,
+            vol,
+            pitch,
+            output_bus_dense,
+            looping,
+            start_dsp_frame: 0,
+            priority: 128,
+            spatial_init: SpawnSpatialInit::NONE,
+        }
+    }
+}
+
+impl SoundEngine {
+    /// すべての再生 API の共通本体。ボイスのスロットを発行し、ライブパラメータを
+    /// priming し、コールバックをスロットに置いてから `SpawnSource` を送る。
+    ///
+    /// スロット上限 (`max_sources`) なら `dropped_play_calls` を数えて `None`。
+    /// コマンド送信に失敗した場合はスロットとコールバックを巻き戻して `None`。
+    pub(in crate::core::engine) fn spawn_voice(
+        &mut self,
+        v: VoiceSpawn,
+        callback: CallbackKind,
+    ) -> Option<EntityId> {
+        let Some(id) = self.source_slots.alloc() else {
+            self.metrics
+                .dropped_play_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return None;
+        };
+        // ライブパラメータスロットを priming（古い値・古い generation を上書き）。
+        // spawn 時に spatial を有効化する場合は live_params 側のフラグも合わせる
+        // (audio thread の参照経路が live_params 経由のため)。
+        self.live_params.prime(id, v.vol, v.pitch);
+        if v.spatial_init.enabled {
+            self.live_params.store_spatial_enabled(id, true);
+        }
+        self.callbacks.set(id.index, callback);
+        let ok = self.try_send_command(Command::SpawnSource {
+            id,
+            audio_buffer_index: v.audio_buffer_index,
+            vol: v.vol,
+            pitch: v.pitch,
+            output_bus_dense: v.output_bus_dense,
+            looping: v.looping,
+            start_dsp_frame: v.start_dsp_frame,
+            priority: v.priority,
+            spatial_init: v.spatial_init,
+        });
+        if !ok {
+            let _ = self.callbacks.take(id.index);
+            self.source_slots.free(id);
+            return None;
+        }
+        Some(id)
+    }
+}
+
 /// FFI 用の C 関数ポインタコールバック型。
 ///
 /// `play_*_with_callback_native` 系で受け取る型。`extern "C"` のため

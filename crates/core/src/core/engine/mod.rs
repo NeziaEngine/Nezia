@@ -7,9 +7,9 @@ mod capture_api;
 mod container_api;
 mod effect_alloc;
 mod effect_api;
-mod event_dispatch;
 mod live_params;
 mod metrics_api;
+mod notification_dispatch;
 mod profiler;
 mod profiler_api;
 mod query_api;
@@ -40,8 +40,8 @@ use crate::container::ContainerWorld;
 use crate::core::bus_routing::BusRoutingMirror;
 use crate::effect::{EffectWorld, EffectWorlds};
 use crate::entity::{EntityId, SourcePositionUpdate, SourceVelocityUpdate};
-use crate::event::Event;
 use crate::metrics::EngineMetrics;
+use crate::notification::{NOTIFICATION_RING_CAPACITY, Notification, VoiceEndState};
 use crate::snapshot::{Snapshot, SnapshotRegistry};
 use crate::source::SourceWorld;
 use crate::spatial::{AttenuationCurve, CurveRegistry, ListenerState, SpatialWorld};
@@ -60,20 +60,6 @@ pub use buffer_reader::BufferReader;
 
 /// コマンドリングバッファの容量。
 pub(super) const COMMAND_RING_CAPACITY: usize = 128;
-
-/// イベントリングバッファの容量を `max_sources` から算出する。
-///
-/// worst-case バーストは `stop_all` が 1 audio callback 内で全生存ソースの
-/// `SourceDespawned` を一括発行するケース (= max_sources 件)。加えて同一 drain
-/// 間隔内の自然終了は `SourceFinished` + `SourceDespawned` の 2 件/ソースに
-/// なり得るため 2 倍を取り、Streaming/Capture 系の散発イベント用に固定マージンを
-/// 足す。スロット再利用はメインスレッドの `poll_events()` を経由しないと起きない
-/// ため、これを超える未処理イベントは構造上発生しない (= 溢れない設計)。
-///
-/// イベントは 1 件 16 バイト程度なので、max_sources = 1024 でも約 33KB と安価。
-pub(super) fn event_ring_capacity(max_sources: usize) -> usize {
-    (max_sources * 2 + 32).max(64)
-}
 
 /// マスター出力キャプチャリングの容量 (秒)。device_sample_rate * device_channels * この値を
 /// インターリーブサンプル数として確保する。1.0 秒分あれば、Unity Recorder のメインスレッド
@@ -94,16 +80,17 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`capture_api`] — マスター出力キャプチャと出力フォーマット
 /// - [`metrics_api`] — ベンチマーク用メトリクスの読み出し
 /// - [`query_api`] — 生存判定 / 再生位置クエリ
-/// - [`event_dispatch`] — `poll_events()` でのコールバック dispatch
+/// - [`notification_dispatch`] — `poll_notifications()` での通知の取り出しとコールバック dispatch
 pub struct SoundEngine {
     /// コマンドリングバッファのプロデューサ側（メインスレッドが所有）。
     pub(super) command_producer: ringbuf::HeapProd<Command>,
-    /// イベントリングバッファのコンシューマ側（メインスレッドが所有）。
-    pub(super) event_consumer: ringbuf::HeapCons<Event>,
-    /// `poll_events()` が drain した全イベントを横流しする観測用 sink
-    /// (daemon の SubscribeEvents 等)。コールバック機構とは独立で、
-    /// 登録してもイベントの通常 dispatch には影響しない。
-    pub(super) event_sink: Option<Box<dyn FnMut(Event) + Send>>,
+    /// 低頻度通知の小リングのコンシューマ側（メインスレッドが所有）。
+    pub(super) notification_consumer: ringbuf::HeapCons<Notification>,
+    /// ボイス終了の共有状態 (終了ビットセット + 理由)。サウンドスレッドが書く。
+    pub(super) end_state: Arc<VoiceEndState>,
+    /// Source 起点 Send を持つボイスのビットセット (スロット index)。ボイス終了時の
+    /// Send 解放を、持っているボイスだけに絞るために使う。
+    pub(super) source_has_sends: Vec<u64>,
     /// リスナー姿勢の triple buffer 入力側（newest-wins, alloc 無し）。
     pub(super) listener_input: triple_buffer::Input<ListenerState>,
     /// ソース位置更新の triple buffer 入力側（newest-wins, alloc 無し）。
@@ -146,7 +133,7 @@ pub struct SoundEngine {
     /// コールバック登録テーブル。
     pub(super) callbacks: CallbackRegistry,
     /// サウンドスレッドが publish する生存ソースのスナップショット出力側。
-    /// `poll_events()` で update し、`source_state_cache` にコピーされる。
+    /// `poll_notifications()` で update し、`source_state_cache` にコピーされる。
     pub(super) source_snapshots_output: triple_buffer::Output<Vec<SourceSnapshot>>,
     /// M3 可視化: プロファイラの遅延確保状態 (読み口含む) と有効フラグ。
     /// `set_profiling_enabled(&self)` から確保するため Mutex で包む (メインスレッド専用、
@@ -214,8 +201,9 @@ impl SoundEngine {
         let ring = HeapRb::<Command>::new(COMMAND_RING_CAPACITY);
         let (command_producer, command_consumer) = ring.split();
 
-        let event_ring = HeapRb::<Event>::new(event_ring_capacity(config.max_sources));
-        let (event_producer, event_consumer) = event_ring.split();
+        let notification_ring = HeapRb::<Notification>::new(NOTIFICATION_RING_CAPACITY);
+        let (notification_producer, notification_consumer) = notification_ring.split();
+        let end_state = Arc::new(VoiceEndState::new(config.max_sources));
 
         let (listener_input, listener_output) =
             triple_buffer::triple_buffer(&ListenerState::default());
@@ -287,7 +275,8 @@ impl SoundEngine {
 
         let mut audio_thread = AudioThread::new(
             command_consumer,
-            event_producer,
+            notification_producer,
+            Arc::clone(&end_state),
             listener_output,
             position_updates_output,
             velocity_updates_output,
@@ -327,8 +316,9 @@ impl SoundEngine {
 
         Ok(Self {
             command_producer,
-            event_consumer,
-            event_sink: None,
+            notification_consumer,
+            end_state,
+            source_has_sends: vec![0; config.max_sources.div_ceil(64).max(1)],
             listener_input,
             position_updates_input,
             velocity_updates_input,
@@ -429,23 +419,4 @@ fn build_velocity_updates_buffer(max_sources: usize) -> (VelocityUpdatesIn, Velo
     input.publish();
     output.update();
     (input, output)
-}
-
-#[cfg(test)]
-mod capacity_tests {
-    use super::event_ring_capacity;
-
-    /// stop_all の一括 despawn (= max_sources 件) + 自然終了ペア (2 件/ソース) を
-    /// 収容できることが容量式の契約。
-    #[test]
-    fn event_ring_holds_worst_case_burst() {
-        for max_sources in [1, 32, 256, 4096] {
-            assert!(event_ring_capacity(max_sources) >= max_sources * 2);
-        }
-    }
-
-    #[test]
-    fn event_ring_has_floor_for_tiny_configs() {
-        assert!(event_ring_capacity(1) >= 64);
-    }
 }

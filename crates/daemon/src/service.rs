@@ -13,15 +13,14 @@ use crate::engine::{EngineError, EngineHandle, PlayReply};
 use crate::proto::v1::engine_event;
 use crate::proto::v1::preview_daemon_server::PreviewDaemon;
 use crate::proto::v1::{
-    BufferId as ProtoBufferId, BusHandle as ProtoBusHandle,
-    ComputePeaksRequest, ComputePeaksResponse,
-    ContainerHandle as ProtoContainerHandle, CaptureOverflowEvent, CreateContainerRequest,
-    CreateContainerResponse, DestroyContainerRequest, DestroyContainerResponse, EngineEvent,
-    LoadBufferRequest, LoadBufferResponse, LoadMixerRequest, LoadMixerResponse, NamedBus,
-    PingRequest, PingResponse, PlayContainerRequest, PlayFailedEvent, PlayRequest, PlayResponse,
-    SourceHandle as ProtoSourceHandle, SourceStoppedEvent, StopAllRequest, StopAllResponse,
-    StopRequest, StopResponse, StreamingUnderrunEvent, SubscribeEventsRequest,
-    SubscriberLaggedEvent,
+    BufferId as ProtoBufferId, BusHandle as ProtoBusHandle, CaptureOverflowEvent,
+    ComputePeaksRequest, ComputePeaksResponse, ContainerHandle as ProtoContainerHandle,
+    CreateContainerRequest, CreateContainerResponse, DestroyContainerRequest,
+    DestroyContainerResponse, EngineEvent, LoadBufferRequest, LoadBufferResponse, LoadMixerRequest,
+    LoadMixerResponse, NamedBus, PingRequest, PingResponse, PlayContainerRequest, PlayFailedEvent,
+    PlayRequest, PlayResponse, SourceHandle as ProtoSourceHandle, SourceStoppedEvent,
+    StopAllRequest, StopAllResponse, StopRequest, StopResponse, StreamingUnderrunEvent,
+    SubscribeEventsRequest, SubscriberLaggedEvent,
 };
 
 pub struct PreviewService {
@@ -75,29 +74,32 @@ fn from_proto_source(handle: &ProtoSourceHandle) -> nezia_core::EntityId {
     }
 }
 
-/// core のイベントを proto へ変換する。外部ツールに意味のないもの
-/// (`SourceFinished` はコールバック token という内部表現のため) は `None`。
-fn to_proto_event(ev: nezia_core::Event) -> Option<engine_event::Event> {
-    match ev {
-        // token はコールバックレジストリの内部 ID なので露出しない。ソースの
-        // 終了自体は直後に流れる SourceDespawned (→ SourceStopped) で観測できる。
-        nezia_core::Event::SourceFinished { .. } => None,
-        nezia_core::Event::PlayFailed { .. } => {
-            Some(engine_event::Event::PlayFailed(PlayFailedEvent {}))
-        }
-        nezia_core::Event::SourceDespawned { id } => {
+/// core の通知を proto へ変換する。
+///
+/// `VoiceEnded` は理由が `Failed` なら `PlayFailed`、それ以外は `SourceStopped` に写す
+/// (proto の名前は 0.3.x 後半で `SubscribeNotifications` 系に改名予定)。
+fn to_proto_event(n: nezia_core::Notification) -> Option<engine_event::Event> {
+    use nezia_core::{EndReason, Notification};
+    match n {
+        Notification::VoiceEnded {
+            reason: EndReason::Failed,
+            ..
+        } => Some(engine_event::Event::PlayFailed(PlayFailedEvent {})),
+        Notification::VoiceEnded { voice, .. } => {
             Some(engine_event::Event::SourceStopped(SourceStoppedEvent {
-                source: Some(to_proto_source(id)),
+                source: Some(to_proto_source(voice)),
             }))
         }
-        nezia_core::Event::StreamingUnderrun { buffer } => Some(
-            engine_event::Event::StreamingUnderrun(StreamingUnderrunEvent {
+        Notification::StreamingUnderrun { buffer } => Some(engine_event::Event::StreamingUnderrun(
+            StreamingUnderrunEvent {
                 buffer: Some(to_proto_buffer(buffer)),
-            }),
-        ),
-        nezia_core::Event::CaptureOverflow { dropped_samples } => Some(
-            engine_event::Event::CaptureOverflow(CaptureOverflowEvent { dropped_samples }),
-        ),
+            },
+        )),
+        Notification::CaptureOverflow { dropped_samples } => {
+            Some(engine_event::Event::CaptureOverflow(CaptureOverflowEvent {
+                dropped_samples,
+            }))
+        }
     }
 }
 
@@ -161,7 +163,11 @@ impl PreviewDaemon for PreviewService {
             .into_inner()
             .mixer
             .ok_or_else(|| Status::invalid_argument("mixer is required"))?;
-        let buses = self.engine.load_mixer(def).await.map_err(map_engine_error)?;
+        let buses = self
+            .engine
+            .load_mixer(def)
+            .await
+            .map_err(map_engine_error)?;
         Ok(Response::new(LoadMixerResponse {
             buses: buses
                 .into_iter()

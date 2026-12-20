@@ -11,7 +11,7 @@ NEZIA ENGINE をゲームエンジン・オーサリングツールから利用�
 3. [音の再生](playback.md) — `play` / `play_with_callback` / `stop_all` / マスター音量
 4. [バスとルーティング](bus.md) — バスの作成・ゲイン制御・親子付け替え
 5. [3D サウンド](spatial.md) — リスナー設定・距離減衰・位置の一括更新
-6. [イベントとコールバック](callbacks.md) — `poll_events` の役割と注意点
+6. [通知とコールバック](callbacks.md) — `poll_notifications` の役割と注意点
 7. [API リファレンス](api-reference.md) — 公開メソッド一覧
 
 ## 動作するサンプル

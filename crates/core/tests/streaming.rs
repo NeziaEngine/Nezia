@@ -126,10 +126,10 @@ fn streaming_loop_keeps_supplying_after_eof() {
     // 0.5 秒待つ (元 WAV より長い) → loop で続いていれば source は alive 維持。
     let deadline = Instant::now() + Duration::from_millis(500);
     while Instant::now() < deadline {
-        engine.poll_events();
+        engine.poll_notifications(|_| {});
         thread::sleep(Duration::from_millis(20));
     }
-    engine.poll_events();
+    engine.poll_notifications(|_| {});
     assert!(
         engine.is_source_alive(id.unwrap()),
         "looping streaming source should still be alive after wav duration"

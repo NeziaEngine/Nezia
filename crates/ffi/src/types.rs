@@ -66,6 +66,61 @@ impl NeziaEntityId {
     }
 }
 
+/// 通知の種類 (`NeziaNotification::kind`)。
+pub const NEZIA_NOTIFICATION_VOICE_ENDED: u8 = 0;
+pub const NEZIA_NOTIFICATION_STREAMING_UNDERRUN: u8 = 1;
+pub const NEZIA_NOTIFICATION_CAPTURE_OVERFLOW: u8 = 2;
+
+/// ボイスの終了理由 (`NeziaNotification::reason`、`kind == VOICE_ENDED` のとき有効)。
+/// 0 = 自然終了 / 1 = 停止 / 2 = StopAll / 3 = 発音失敗。
+pub type NeziaEndReason = u8;
+
+/// エンジンからの通知 (`core::Notification` の ABI ミラー、16 B)。
+///
+/// | kind | a | b | c |
+/// |---|---|---|---|
+/// | `VOICE_ENDED` | ボイスの index | generation | — |
+/// | `STREAMING_UNDERRUN` | バッファの index | generation | — |
+/// | `CAPTURE_OVERFLOW` | 捨てたサンプル数 | — | — |
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NeziaNotification {
+    pub kind: u8,
+    pub reason: NeziaEndReason,
+    pub _pad: [u8; 2],
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<NeziaNotification>() == 16);
+
+impl NeziaNotification {
+    pub(crate) fn from_core(n: nezia_core::Notification) -> Self {
+        use nezia_core::Notification as N;
+        match n {
+            N::VoiceEnded { voice, reason } => Self {
+                kind: NEZIA_NOTIFICATION_VOICE_ENDED,
+                reason: reason as u8,
+                a: voice.index,
+                b: voice.generation,
+                ..Self::default()
+            },
+            N::StreamingUnderrun { buffer } => Self {
+                kind: NEZIA_NOTIFICATION_STREAMING_UNDERRUN,
+                a: buffer.index,
+                b: buffer.generation,
+                ..Self::default()
+            },
+            N::CaptureOverflow { dropped_samples } => Self {
+                kind: NEZIA_NOTIFICATION_CAPTURE_OVERFLOW,
+                a: dropped_samples,
+                ..Self::default()
+            },
+        }
+    }
+}
+
 /// バッファ ID（`core::BufferId` の ABI ミラー）。
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +313,7 @@ impl NeziaEngineConfig {
 
 /// 個別の `play_*_with_callback` で渡す再生終了コールバック。
 ///
-/// 自然終了時に `nezia_engine_poll_events` 経由で 1 度だけ呼ばれる。`user_data` は
+/// 自然終了時に `nezia_engine_poll_notifications` 経由で 1 度だけ呼ばれる。`user_data` は
 /// 呼出側が任意に使う不透明ポインタ。AOT 環境では `MonoPInvokeCallback` 等で
 /// 固定可能な static 関数のみを渡すこと。
 pub type NeziaFinishCallback = Option<unsafe extern "C" fn(user_data: *mut core::ffi::c_void)>;

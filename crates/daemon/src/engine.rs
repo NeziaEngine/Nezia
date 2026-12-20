@@ -12,7 +12,7 @@ use std::io;
 use std::time::Duration;
 
 use crossbeam_channel::{RecvTimeoutError, Sender, unbounded};
-use nezia_core::{BufferId, ContainerId, EntityId, Event, SoundEngine, SpawnSpatialInit};
+use nezia_core::{BufferId, ContainerId, EntityId, Notification, SoundEngine, SpawnSpatialInit};
 use tokio::sync::{broadcast, oneshot};
 
 use crate::mixer::{self, MixerState};
@@ -21,7 +21,7 @@ use crate::proto::v1::{ClipParams, MixerDef};
 /// preview ボイスの発音優先度。単発試聴なので中庸の固定値で十分。
 const PREVIEW_PRIORITY: u8 = 128;
 
-/// SoundEngine スレッドが要求を取りこぼさず処理しつつ、合間に `poll_events()` を
+/// SoundEngine スレッドが要求を取りこぼさず処理しつつ、合間に `poll_notifications()` を
 /// 回すためのポーリング間隔。
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
@@ -108,12 +108,12 @@ pub enum EngineError {
 #[derive(Clone)]
 pub struct EngineHandle {
     tx: Sender<EngineRequest>,
-    events: broadcast::Sender<Event>,
+    events: broadcast::Sender<Notification>,
 }
 
 impl EngineHandle {
     /// エンジンイベントの購読を開始する。購読開始以降のイベントのみが届く。
-    pub fn subscribe_events(&self) -> broadcast::Receiver<Event> {
+    pub fn subscribe_events(&self) -> broadcast::Receiver<Notification> {
         self.events.subscribe()
     }
 
@@ -168,10 +168,7 @@ impl EngineHandle {
 
     /// ミキサー構成を一括ロードする。成功時は (論理名, ハンドル) の生成順リスト。
     /// 検証エラーは `EngineError::Invalid` で返る。
-    pub async fn load_mixer(
-        &self,
-        def: MixerDef,
-    ) -> Result<Vec<(String, EntityId)>, EngineError> {
+    pub async fn load_mixer(&self, def: MixerDef) -> Result<Vec<(String, EntityId)>, EngineError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(EngineRequest::LoadMixer { def, reply })
@@ -252,7 +249,7 @@ impl EngineHandle {
 /// `io::Error` として呼出側へ伝える。
 pub fn spawn() -> io::Result<EngineHandle> {
     let (tx, rx) = unbounded::<EngineRequest>();
-    let (events_tx, _) = broadcast::channel::<Event>(EVENT_CHANNEL_CAPACITY);
+    let (events_tx, _) = broadcast::channel::<Notification>(EVENT_CHANNEL_CAPACITY);
     // 初期化結果をメインスレッドへ返すための一回限りチャネル。
     let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
@@ -273,13 +270,8 @@ pub fn spawn() -> io::Result<EngineHandle> {
                     return;
                 }
             };
-            // poll_events が drain した全イベントを broadcast へ横流しする。
-            // send は購読者ゼロだと Err を返すが、それは正常 (誰も聴いていないだけ)。
-            engine.set_event_sink(move |ev| {
-                let _ = sink_tx.send(ev);
-            });
             let master = engine.master_bus();
-            run_loop(&mut engine, master, &rx, reaper_rx);
+            run_loop(&mut engine, master, &rx, &sink_tx, reaper_rx);
         })?;
 
     match init_rx.recv() {
@@ -292,14 +284,22 @@ pub fn spawn() -> io::Result<EngineHandle> {
     }
 }
 
-/// エンジンスレッドの本体ループ。要求処理と `poll_events()` を交互に回す。
+/// エンジンスレッドの本体ループ。要求処理と `poll_notifications()` を交互に回す。
 /// ロード済みミキサーの状態 (`MixerState`) はこのループのローカルとして所有する。
 fn run_loop(
     engine: &mut SoundEngine,
     master: EntityId,
     rx: &crossbeam_channel::Receiver<EngineRequest>,
-    mut despawn_rx: broadcast::Receiver<Event>,
+    sink_tx: &broadcast::Sender<Notification>,
+    mut despawn_rx: broadcast::Receiver<Notification>,
 ) {
+    // poll_notifications が取り出した全通知を broadcast へ横流しする。
+    // send は購読者ゼロだと Err を返すが、それは正常 (誰も聴いていないだけ)。
+    let poll = |engine: &mut SoundEngine| {
+        engine.poll_notifications(|n| {
+            let _ = sink_tx.send(n);
+        });
+    };
     let mut mixer_state: Option<MixerState> = None;
     // Play (clip 付き) がソースに生やしたエフェクト。ソース despawn 後に
     // remove_effect で回収する (core は source 対象エフェクトを自動解放しない)。
@@ -326,9 +326,9 @@ fn run_loop(
                     req,
                 );
                 // 終了したソースのスロット回収 / コールバック処理。
-                engine.poll_events();
+                poll(engine);
             }
-            Err(RecvTimeoutError::Timeout) => engine.poll_events(),
+            Err(RecvTimeoutError::Timeout) => poll(engine),
             // 全 Sender が drop された (daemon 終了) → ループを抜けてエンジンを破棄。
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -380,8 +380,16 @@ fn clip_spawn_params(
             let spatial = SpawnSpatialInit {
                 enabled: true,
                 model,
-                min_distance: if s.min_distance > 0.0 { s.min_distance } else { 1.0 },
-                max_distance: if s.max_distance > 0.0 { s.max_distance } else { 500.0 },
+                min_distance: if s.min_distance > 0.0 {
+                    s.min_distance
+                } else {
+                    1.0
+                },
+                max_distance: if s.max_distance > 0.0 {
+                    s.max_distance
+                } else {
+                    500.0
+                },
                 rolloff: if s.rolloff > 0.0 { s.rolloff } else { 1.0 },
                 doppler_level: s.doppler_level.clamp(0.0, 1.0),
                 ..SpawnSpatialInit::NONE
@@ -394,7 +402,7 @@ fn clip_spawn_params(
 
 /// despawn したソースのクリップ資源 (エフェクト / Custom Curve) を回収する。
 ///
-/// event sink → broadcast 経由で `SourceDespawned` を受け取り、該当ソースに
+/// 通知 → broadcast 経由で `VoiceEnded` を受け取り、該当ソースに
 /// 生やしたエフェクトを `remove_effect`、紐付けたカーブを
 /// `destroy_attenuation_curve` する。broadcast が Lagged した場合
 /// (容量 256 超のバースト) は取りこぼす可能性があるが、preview 用途の
@@ -403,11 +411,11 @@ fn reap_clip_resources(
     engine: &mut SoundEngine,
     clip_effects: &mut std::collections::HashMap<EntityId, Vec<nezia_core::EffectId>>,
     clip_curves: &mut std::collections::HashMap<EntityId, nezia_core::AttenuationCurveId>,
-    despawn_rx: &mut broadcast::Receiver<Event>,
+    despawn_rx: &mut broadcast::Receiver<Notification>,
 ) {
     loop {
         match despawn_rx.try_recv() {
-            Ok(Event::SourceDespawned { id }) => {
+            Ok(Notification::VoiceEnded { voice: id, .. }) => {
                 if let Some(ids) = clip_effects.remove(&id) {
                     for effect in ids {
                         let _ = engine.remove_effect(effect);

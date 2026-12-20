@@ -1,23 +1,24 @@
 //! FFI 用 alloc-free Native コールバック版 play API。
 //!
-//! 内部の `CallbackRegistry` に `Box<dyn FnOnce>` を生成せず、関数ポインタと
-//! `user_data` を固定スロットに直接書き込む。FFI 越しに頻繁に発音される
-//! シーン（ヒット音多用 等）でヒープアロケーションが発生しない。
+//! コールバックは `Box<dyn FnOnce>` を作らず、関数ポインタと `user_data` を
+//! ボイスのスロットに直接書き込む。FFI 越しに頻繁に発音されるシーン（ヒット音多用 等）で
+//! ヒープアロケーションが発生しない。
 
 use std::ffi::c_void;
 
 use crate::buffer_pool::BufferId;
-use crate::command::{Command, SpawnSpatialInit};
+use crate::command::SpawnSpatialInit;
 use crate::entity::EntityId;
 
 use super::super::SoundEngine;
-use super::NativeFinishFn;
+use super::super::callback_registry::CallbackKind;
+use super::{NativeFinishFn, VoiceSpawn};
 
 impl SoundEngine {
     /// マスターバスに C 関数コールバック付きで再生する（FFI 用、**alloc なし**）。
     ///
     /// # Safety
-    /// `f` / `user_data` は `poll_events()` で発火するまで有効である必要がある。
+    /// `f` / `user_data` は `poll_notifications()` で発火 (または破棄) されるまで有効である必要がある。
     #[must_use]
     pub unsafe fn play_with_callback_native(
         &mut self,
@@ -31,27 +32,17 @@ impl SoundEngine {
         let Some(index) = self.buffer_pool.resolve(buffer) else {
             return false;
         };
-        let Some(token) = self.callbacks.register_native(f, user_data) else {
-            return false;
-        };
-        let ok = self.try_send_command(Command::Play {
-            audio_buffer_index: index,
-            vol,
-            pitch,
-            token,
-            looping,
-            start_dsp_frame: 0,
-        });
-        if !ok {
-            self.callbacks.cancel(token);
-        }
-        ok
+        self.spawn_voice(
+            VoiceSpawn::new(index, vol, pitch, 0, looping),
+            CallbackKind::native(f, user_data),
+        )
+        .is_some()
     }
 
     /// 指定バスに C 関数コールバック付きで再生する（FFI 用、**alloc なし**）。
     ///
     /// # Safety
-    /// `f` / `user_data` は `poll_events()` で発火するまで有効である必要がある。
+    /// `f` / `user_data` は `poll_notifications()` で発火 (または破棄) されるまで有効である必要がある。
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn play_to_bus_with_callback_native(
@@ -70,22 +61,11 @@ impl SoundEngine {
         let Some(output_bus_dense) = self.bus_routing.resolve_dense(bus) else {
             return false;
         };
-        let Some(token) = self.callbacks.register_native(f, user_data) else {
-            return false;
-        };
-        let ok = self.try_send_command(Command::PlayToBus {
-            audio_buffer_index: index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token,
-            looping,
-            start_dsp_frame: 0,
-        });
-        if !ok {
-            self.callbacks.cancel(token);
-        }
-        ok
+        self.spawn_voice(
+            VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping),
+            CallbackKind::native(f, user_data),
+        )
+        .is_some()
     }
 
     /// 制御ハンドル付き + C 関数コールバック付きで再生する（FFI 用、**alloc なし**）。
@@ -94,7 +74,7 @@ impl SoundEngine {
     /// (詳細は `SoundEngine::play_with_handle` の doc 参照)。
     ///
     /// # Safety
-    /// `f` / `user_data` は `poll_events()` で発火するまで有効である必要がある。
+    /// `f` / `user_data` は `poll_notifications()` で発火 (または破棄) されるまで有効である必要がある。
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn play_with_handle_and_callback_native(
@@ -111,34 +91,13 @@ impl SoundEngine {
     ) -> Option<EntityId> {
         let index = self.buffer_pool.resolve(buffer)?;
         let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
-
-        let id = self.source_slots.alloc()?;
-        self.live_params.prime(id, vol, pitch);
-        if spatial_init.enabled {
-            self.live_params.store_spatial_enabled(id, true);
-        }
-
-        let Some(token) = self.callbacks.register_native(f, user_data) else {
-            self.source_slots.free(id);
-            return None;
-        };
-        let ok = self.try_send_command(Command::SpawnSource {
-            id,
-            audio_buffer_index: index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token,
-            looping,
-            start_dsp_frame: 0,
-            priority,
-            spatial_init,
-        });
-        if !ok {
-            self.callbacks.cancel(token);
-            self.source_slots.free(id);
-            return None;
-        }
-        Some(id)
+        self.spawn_voice(
+            VoiceSpawn {
+                priority,
+                spatial_init,
+                ..VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping)
+            },
+            CallbackKind::native(f, user_data),
+        )
     }
 }

@@ -173,7 +173,7 @@ pub unsafe extern "C" fn nezia_source_play_to_bus_with_callback(
 /// 個別 push) を置き換える。`spatial_init.enabled = 0` の 2D ソースで spatial 系
 /// プロパティはダミー値で構わない。
 ///
-/// `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_events()` 経由で
+/// `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
 /// 1 度だけ呼ばれる（`looping != 0` の場合は呼ばれない）。`user_data` のライフタイムは
 /// コールバック発火まで呼出側が保証する。
 ///

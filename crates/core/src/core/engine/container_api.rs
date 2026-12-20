@@ -7,12 +7,12 @@
 use std::ffi::c_void;
 
 use crate::buffer_pool::BufferId;
-use crate::command::{Command, SpawnSpatialInit};
 use crate::container::{ContainerId, RandomPick};
 use crate::entity::EntityId;
 
 use super::SoundEngine;
-use super::source_api::NativeFinishFn;
+use super::callback_registry::CallbackKind;
+use super::source_api::{NativeFinishFn, VoiceSpawn};
 
 impl SoundEngine {
     /// Random Container を生成する。
@@ -56,15 +56,11 @@ impl SoundEngine {
         let Some(output_bus_dense) = self.bus_routing.resolve_dense(bus) else {
             return false;
         };
-        self.try_send_command(Command::PlayToBus {
-            audio_buffer_index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token: 0,
-            looping,
-            start_dsp_frame: 0,
-        })
+        self.spawn_voice(
+            VoiceSpawn::new(audio_buffer_index, vol, pitch, output_bus_dense, looping),
+            CallbackKind::Empty,
+        )
+        .is_some()
     }
 
     /// Container から子を 1 つ選んでハンドル付きで再生する。
@@ -86,25 +82,10 @@ impl SoundEngine {
         let audio_buffer_index = self.buffer_pool.resolve(buffer)?;
         let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
 
-        let id = self.source_slots.alloc()?;
-        self.live_params.prime(id, vol, pitch);
-
-        if !self.try_send_command(Command::SpawnSource {
-            id,
-            audio_buffer_index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token: 0,
-            looping,
-            start_dsp_frame: 0,
-            priority: 128,
-            spatial_init: SpawnSpatialInit::NONE,
-        }) {
-            self.source_slots.free(id);
-            return None;
-        }
-        Some(id)
+        self.spawn_voice(
+            VoiceSpawn::new(audio_buffer_index, vol, pitch, output_bus_dense, looping),
+            CallbackKind::Empty,
+        )
     }
 
     /// Container から子を 1 つ選んでハンドル付きで再生し、自然終了時に C 関数
@@ -117,7 +98,7 @@ impl SoundEngine {
     /// コールバックは呼ばれずにキャンセルされる。
     ///
     /// # Safety
-    /// `f` / `user_data` は `poll_events()` で発火するまで有効である必要がある。
+    /// `f` / `user_data` は `poll_notifications()` で発火するまで有効である必要がある。
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn play_container_with_handle_and_callback_native(
@@ -135,30 +116,9 @@ impl SoundEngine {
         let audio_buffer_index = self.buffer_pool.resolve(buffer)?;
         let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
 
-        let id = self.source_slots.alloc()?;
-        self.live_params.prime(id, vol, pitch);
-
-        let Some(token) = self.callbacks.register_native(f, user_data) else {
-            self.source_slots.free(id);
-            return None;
-        };
-        let ok = self.try_send_command(Command::SpawnSource {
-            id,
-            audio_buffer_index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token,
-            looping,
-            start_dsp_frame: 0,
-            priority: 128,
-            spatial_init: SpawnSpatialInit::NONE,
-        });
-        if !ok {
-            self.callbacks.cancel(token);
-            self.source_slots.free(id);
-            return None;
-        }
-        Some(id)
+        self.spawn_voice(
+            VoiceSpawn::new(audio_buffer_index, vol, pitch, output_bus_dense, looping),
+            CallbackKind::native(f, user_data),
+        )
     }
 }

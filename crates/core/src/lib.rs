@@ -8,10 +8,10 @@ mod container;
 mod core;
 mod effect;
 mod entity;
-mod event;
 mod limiter;
 mod memory;
 mod metrics;
+mod notification;
 mod snapshot;
 mod source;
 mod spatial;
@@ -55,9 +55,9 @@ pub use container::ContainerId;
 /// バス・ソースを識別するランタイムハンドル。
 pub use entity::EntityId;
 
-/// audio thread から `poll_events()` 経由で届くエンジンイベント。
-/// `SoundEngine::set_event_sink` で全イベントを観測できる (daemon の転送用)。
-pub use event::Event;
+/// エンジンからの通知。`SoundEngine::poll_notifications()` で受け取る
+/// (設計は `docs/design/core/notification.md`)。
+pub use notification::{EndReason, Notification};
 
 /// ベンチマーク / プロファイリング用の DSP CPU 計測値とドロップアウトカウンタ。
 pub use metrics::{DropoutStats, DspStats};

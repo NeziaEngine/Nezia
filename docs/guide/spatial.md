@@ -24,7 +24,7 @@ engine.set_source_spatial_params(
 loop {
     engine.set_listener(player_pos, player_forward, player_up);
     engine.batch_set_source_positions(&[(src, enemy_pos)]);
-    engine.poll_events();
+    engine.poll_notifications(|_| {});
 }
 ```
 

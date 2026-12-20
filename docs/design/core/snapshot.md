@@ -246,7 +246,7 @@ EntityId / EffectId キャッシュ + 毎 callback re-resolve を導入する。
 
 回避策:
 - 本番運用では bus / effect の destroy は scene 切替などの非リアルタイム境界で行う
-- fade の終了を `engine.poll_events()` 経由で確認してから destroy する
+- fade の終了を `engine.poll_notifications()` 経由で確認してから destroy する
 
 ---
 

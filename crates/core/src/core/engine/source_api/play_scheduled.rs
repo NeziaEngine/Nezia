@@ -10,10 +10,11 @@
 //! - 予約中の `stop_source` でキャンセル可、`pause_source` は no-op (予定通り fire)
 
 use crate::buffer_pool::BufferId;
-use crate::command::{Command, SpawnSpatialInit};
 use crate::entity::EntityId;
 
 use super::super::SoundEngine;
+use super::super::callback_registry::CallbackKind;
+use super::VoiceSpawn;
 
 impl SoundEngine {
     /// `delay_seconds` を絶対 DSP frame に変換する (内部用)。
@@ -58,14 +59,14 @@ impl SoundEngine {
         let Some(index) = self.buffer_pool.resolve(buffer) else {
             return false;
         };
-        self.try_send_command(Command::Play {
-            audio_buffer_index: index,
-            vol,
-            pitch,
-            token: 0,
-            looping,
-            start_dsp_frame,
-        })
+        self.spawn_voice(
+            VoiceSpawn {
+                start_dsp_frame,
+                ..VoiceSpawn::new(index, vol, pitch, 0, looping)
+            },
+            CallbackKind::Empty,
+        )
+        .is_some()
     }
 
     /// 現在から `delay_seconds` 後に指定バスで再生する (sample 精度)。
@@ -100,15 +101,14 @@ impl SoundEngine {
         let Some(output_bus_dense) = self.bus_routing.resolve_dense(bus) else {
             return false;
         };
-        self.try_send_command(Command::PlayToBus {
-            audio_buffer_index: index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token: 0,
-            looping,
-            start_dsp_frame,
-        })
+        self.spawn_voice(
+            VoiceSpawn {
+                start_dsp_frame,
+                ..VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping)
+            },
+            CallbackKind::Empty,
+        )
+        .is_some()
     }
 
     /// 現在から `delay_seconds` 後にハンドル付きで再生する (`stop_source` でキャンセル可)。
@@ -140,24 +140,13 @@ impl SoundEngine {
     ) -> Option<EntityId> {
         let index = self.buffer_pool.resolve(buffer)?;
         let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
-        let id = self.source_slots.alloc()?;
-        self.live_params.prime(id, vol, pitch);
-        if !self.try_send_command(Command::SpawnSource {
-            id,
-            audio_buffer_index: index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token: 0,
-            looping,
-            start_dsp_frame,
-            priority: 128,
-            spatial_init: SpawnSpatialInit::NONE,
-        }) {
-            self.source_slots.free(id);
-            return None;
-        }
-        Some(id)
+        self.spawn_voice(
+            VoiceSpawn {
+                start_dsp_frame,
+                ..VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping)
+            },
+            CallbackKind::Empty,
+        )
     }
 
     /// `_in` 形式 + 終了コールバック付きハンドル予約再生。`looping = true` だとコールバックは
@@ -201,29 +190,12 @@ impl SoundEngine {
     ) -> Option<EntityId> {
         let index = self.buffer_pool.resolve(buffer)?;
         let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
-        let id = self.source_slots.alloc()?;
-        self.live_params.prime(id, vol, pitch);
-        let Some(token) = self.callbacks.register_rust(Box::new(callback)) else {
-            self.source_slots.free(id);
-            return None;
-        };
-        let ok = self.try_send_command(Command::SpawnSource {
-            id,
-            audio_buffer_index: index,
-            vol,
-            pitch,
-            output_bus_dense,
-            token,
-            looping,
-            start_dsp_frame,
-            priority: 128,
-            spatial_init: SpawnSpatialInit::NONE,
-        });
-        if !ok {
-            self.callbacks.cancel(token);
-            self.source_slots.free(id);
-            return None;
-        }
-        Some(id)
+        self.spawn_voice(
+            VoiceSpawn {
+                start_dsp_frame,
+                ..VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping)
+            },
+            CallbackKind::Rust(Box::new(callback)),
+        )
     }
 }
