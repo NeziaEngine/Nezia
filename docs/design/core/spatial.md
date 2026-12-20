@@ -404,7 +404,40 @@ MVP では俯角（エレベーション）は無視する。水平面のアジ�
 
 ---
 
-## 処理フロー
+## 2 段階の空間計算 (0.3.x)
+
+> **0.3.x 目標設計** (2026-12-20 決定)。位置・速度・向きはボイスではなく
+> **エミッター** ([emitter.md](emitter.md)) が持つ。以下の「処理フロー」以降の節は
+> 0.2.x (ボイスが位置を持つ) の設計で、0.3.x では本節の 2 段階に置き換わる。
+
+幾何計算を **ボイス数ではなく、鳴っているエミッター数だけ** 行う。
+
+```
+pass 1  EmitterSpatialSystem (鳴っているエミッター、密配列、4 本ずつ SIMD)
+  共有 atomic SoA → f32 密配列へ写す (コールバックごとに 1 回)
+  d      = 距離 (仮想リスナー位置 = フォーカス補正込み)
+  (x, z) = リスナー空間での方向成分 (パン用、vpos_pan 基準)
+  v_src  = 音源の接近速度 (ドップラー用)
+  cosθ   = dot(forward, (listener - pos) / d)   (コーン用。d ≈ 0 は内側扱い)
+  → result[emitter_slot] に書く (スロット番号で引ける)
+
+pass 2  SpatialSystem (ボイス)
+  r = result[voice.emitter_slot]
+  if !spatial: 2D として幾何計算を使わない
+  dist_gain  = attenuation(r.d, model, min, max, rolloff, curve)    (ボイスの設定)
+  (l, r)     = equal_power_pan(r.x, r.z)
+  cone_gain  = コーン (下記、FilteredVoiceWorld に入っているボイスだけ)
+  doppler    = (c + dl·v_listener) / (c − dl·r.v_src)              (dl はボイスの強さ)
+  left/right = voice.vol × emitter.gain × dist_gain × cone_gain × (l, r)
+  pitch      = voice.pitch × emitter.pitch × doppler
+```
+
+- pass 1 は 0.2.x の `compute_gains` の SIMD 距離・方向計算をそのまま移したもの。
+- pass 2 は減衰モデル・カーブ・パン・ドップラーの適用で、ボイスごとに違う設定を扱える。
+- メモリ: pass 1 の結果 20 B × max_emitters (1024) = 20 KB。ボイスの SoA からは位置・速度
+  (24 B × max_sources) が消える。
+
+## 処理フロー (0.2.x)
 
 ### サウンドコールバック内での処理順序
 
@@ -832,9 +865,11 @@ let advance = pitch * doppler_pitches[i] * rate_ratio;
 
 ## サウンドコーン（SP-11）
 
-> **ステータス: 将来対応**
+> **0.3.x 目標設計** (2026-12-20 決定)。
 
-ソースに向き（`direction: [f32; 3]`）と内角・外角（`inner_angle`, `outer_angle`）を持たせ、リスナーがコーン外にいる場合は音量を減衰させる。
+音源の向きによって聞こえ方を変える。正面では普通に聞こえ、背面に回るほど小さく、
+こもって聞こえる (拡声器・キャラクターの声の向きなど)。Wwise / FMOD のコーンと同じ考え方
+(Unity の AudioSource には無い)。
 
 ```
                   inner_angle
@@ -846,9 +881,60 @@ let advance = pitch * doppler_pitches[i] * rate_ratio;
                ╲─────────╱
 ```
 
-- コーン内（`< inner_angle / 2`）: 減衰なし
-- コーン外（`> outer_angle / 2`）: `outer_gain` まで減衰
-- 中間: 線形補間
+### パラメータ (Clip の定義に持つ)
+
+| 項目 | 保持形式 |
+|---|---|
+| 内側の角度 (この中では減衰しない) | **半角の cos** を i16 に量子化 |
+| 外側の角度 (この外で最大まで減衰) | 同上 |
+| 外側での音量 | u8 |
+| 外側での LPF の強さ (こもり) | u8 |
+
+- 角度は **登録時に半角の cos に変換** して保存する。実行中に acos は使わず比較だけで済む。
+- 合計 6 B で `ClipDef` の 64 B に収める ([sound-object.md](sound-object.md))。
+  量子化した値はコールバックごとに展開する (CPU を使ってメモリを減らす例)。
+
+### 計算
+
+- pass 1: `cosθ = dot(forward, リスナー方向)`。向き (forward) はエミッターの共有 SoA から。
+- pass 2: 分岐なしで補間する (SIMD 化できる)。
+
+```
+t          = clamp((cosθ − cos_outer) / (cos_inner − cos_outer), 0, 1)
+cone_gain  = lerp(outer_gain, 1, t)
+cone_lpf   = lerp(outer_lpf, 0, t)      → ボイス内蔵 LPF の量に加算
+```
+
+## ボイス内蔵 LPF (0.3.x)
+
+> **0.3.x 目標設計** (2026-12-20 決定)。
+
+「こもり」を表現する経路を **ボイスに内蔵した 1 次 LPF 1 本** に一本化する。
+
+- 状態は f32 1 個 + 係数 1 個。計算はサンプルごとに乗算と加算 1 回ずつ。
+- こもりの量は複数の要因を **足し合わせて** この LPF にかける。0.3.x ではコーンのみ。
+  将来の距離による LPF・遮蔽 (SP-12 Occlusion) も同じ経路に乗せる (Wwise のボイス内蔵フィルタと同じ構造)。
+- 量が 0 のボイスは、ボイスごとに 1 回の判定で処理を飛ばす。
+- ソースのエフェクトチェーン (LPF エフェクト) を使わないのは、コーンを使うボイスごとに
+  エフェクトを割り当てることになり重すぎるため。
+
+### 任意コンポーネント `FilteredVoiceWorld`
+
+コーン / LPF を使うボイスは一部だけなので、全ボイスの SoA には足さず、
+**使うボイスだけの密配列** にする ([ecs.md](ecs.md#データ構造の使い分け-03x))。
+
+| 項目 | 1 件 |
+|---|---|
+| ボイスへの参照 (dense index) | 4 B |
+| コーンのパラメータ (量子化) | 8 B |
+| LPF の状態 + 係数 | 8 B |
+| **合計** | **20 B** |
+
+- 上限は `EngineConfig::max_filtered_voices` (既定 512) → **約 10 KB**。
+  全ボイスの SoA に足す案 (+16 B × 4096 = 64 KB) の約 1/6。
+- 上限を超えた場合、そのボイスにはコーン / LPF をかけない (音は鳴る)。件数を計数し、
+  Notification `FilteredVoiceOverflow` で知らせる。
+- ボイスの swap_remove に合わせて、参照 (dense index) を更新する。
 
 ---
 
@@ -865,7 +951,10 @@ Phase 1 (MVP)
 
 Phase 2
   └─ SP-10 ドップラー効果
-  └─ SP-11 サウンドコーン
+
+0.3.x
+  └─ エミッター化 + 2 段階の空間計算
+  └─ SP-11 サウンドコーン + ボイス内蔵 LPF
 
 Phase 3
   └─ SP-12 オクルージョン
