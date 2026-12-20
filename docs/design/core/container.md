@@ -184,7 +184,7 @@ fn pick(&mut self) -> ContainerChild:
 
 ## 設計上のガードレール
 
-[ロードマップのガードレール](../../roadmap/roadmap.md#設計上のガードレール) を遵守:
+[ロードマップのガードレール](../../roadmap/guardrails.md) を遵守:
 
 1. **既存 ECS / SoA / コマンドパターンを壊さない** — Container はメインスレッド側のみで完結し、audio thread には影響しない。
 2. **サウンドスレッドのリアルタイム制約** — そもそも audio thread に Container コードが入らないので無関係。
