@@ -10,7 +10,7 @@
 use nezia::{AttenuationModel, SoundEngine, SpawnSpatialInit};
 
 fn make_buffer(engine: &mut SoundEngine) -> nezia::BufferId {
-    engine.load_from_pcm(vec![0.5_f32; 100], 1, 48_000)
+    engine.load_from_pcm(&[0.5_f32; 100], 1, 48_000)
 }
 
 #[test]

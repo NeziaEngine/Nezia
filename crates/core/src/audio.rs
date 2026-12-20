@@ -18,7 +18,11 @@ use crate::streaming::StreamingState;
 /// `is_streaming`)。内部表現は `AudioBufferInner` で分離する。
 ///
 /// ## 静的バッファ
-/// 全 PCM をインターリーブ形式で保持する。効果音などフルロードするユースケース向け。
+/// 全 PCM を **i16** のインターリーブ形式で保持する (f32 の半分のメモリ)。効果音など
+/// フルロードするユースケース向け。ミックス時に f32 へ戻す係数 [`I16_TO_F32`] は
+/// ゲイン側に畳み込むため、サンプルごとに増える処理は整数→浮動小数の変換 1 命令のみ。
+/// 16bit より高精度な素材は読み込み時に TPDF ディザをかけて量子化する
+/// (ロードマップ「横断テーマ — メモリ優位」)。
 ///
 /// ## ストリーミングバッファ
 /// 部分デコードされた PCM をミラーリングバッファ経由で供給する。
@@ -34,7 +38,7 @@ pub struct AudioBuffer {
 
 enum AudioBufferInner {
     /// インターリーブされた PCM サンプル (f32) を全保持。
-    Static(Vec<f32>),
+    Static(Vec<i16>),
     /// ストリーミング: ワーカが供給するミラーバッファへのハンドル。
     Streaming(Arc<StreamingState>),
 }
@@ -68,18 +72,19 @@ impl AudioBuffer {
     #[must_use]
     pub(crate) fn payload_bytes(&self) -> usize {
         match &self.inner {
-            AudioBufferInner::Static(s) => s.capacity() * std::mem::size_of::<f32>(),
+            AudioBufferInner::Static(s) => s.capacity() * std::mem::size_of::<i16>(),
             AudioBufferInner::Streaming(state) => state.ring.byte_size(),
         }
     }
 
-    /// デコード済み PCM (interleaved f32) への読み取り専用アクセス。
+    /// デコード済み PCM (interleaved **i16**) への読み取り専用アクセス。
     /// streaming バッファの場合は None (PCM を全量保持しないため)。
+    /// f32 の値が必要なら各サンプルに [`I16_TO_F32`] を掛ける。
     ///
     /// エンジン外のツール層 (daemon の波形ピーク計算等) が、デコード結果を
     /// そのまま読むための窓口。エンジン内部は `static_samples` を使う。
     #[must_use]
-    pub fn samples(&self) -> Option<&[f32]> {
+    pub fn samples(&self) -> Option<&[i16]> {
         self.static_samples()
     }
 
@@ -88,7 +93,7 @@ impl AudioBuffer {
     /// ミキシングシステムが random access (looping wrap) を行うために使う。
     /// streaming は `streaming_state()` 経由でリングから読む。
     #[must_use]
-    pub(crate) fn static_samples(&self) -> Option<&[f32]> {
+    pub(crate) fn static_samples(&self) -> Option<&[i16]> {
         match &self.inner {
             AudioBufferInner::Static(s) => Some(s),
             AudioBufferInner::Streaming(_) => None,
@@ -111,7 +116,19 @@ impl AudioBuffer {
     ///
     /// `samples` はインターリーブ形式 (ステレオなら `[L0, R0, L1, R1, ...]`)。
     /// `channels` は 1 以上、`sample_rate` も 1 以上を想定する。
-    pub fn from_pcm(samples: Vec<f32>, channels: u16, sample_rate: u32) -> Self {
+    ///
+    /// 内部では i16 に量子化して保持する。入力がすべて 16bit の格子上にある
+    /// (= 元が 16bit 素材) なら誤差なしで変換し、そうでなければ TPDF ディザをかける。
+    pub fn from_pcm(samples: &[f32], channels: u16, sample_rate: u32) -> Self {
+        let dither = !is_on_i16_grid(samples);
+        let mut out = Vec::with_capacity(samples.len());
+        let mut q = Quantizer::new(dither);
+        q.extend(&mut out, samples);
+        Self::from_pcm_i16(out, channels, sample_rate)
+    }
+
+    /// i16 のインターリーブ PCM から `AudioBuffer` を構築する (量子化済みデータ用)。
+    pub fn from_pcm_i16(samples: Vec<i16>, channels: u16, sample_rate: u32) -> Self {
         Self {
             channels,
             sample_rate,
@@ -247,10 +264,23 @@ fn decode(
     }
     let n_frames_hint = track.codec_params.n_frames.map(|n| n as usize);
 
+    // 16bit 以下の PCM 素材は 16bit 格子上にあるので誤差なしで量子化できる。
+    // それ以外 (24/32bit PCM、Vorbis / MP3 などの浮動小数を出す非可逆コーデック) は
+    // TPDF ディザをかける。
+    let dither = !matches!(track.codec_params.bits_per_sample, Some(b) if b <= 16);
+
     let mut decoder =
         symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())?;
 
-    let mut all_samples = Vec::new();
+    // f32 はパケット単位の作業バッファだけにし、全体は最初から i16 で溜める。
+    // 全量を f32 で溜めてから変換する場合に比べ、読み込み時のピークメモリは半分以下になる。
+    let mut all_samples: Vec<i16> = Vec::with_capacity(
+        n_frames_hint
+            .map(|n| n.saturating_mul(channels.max(1) as usize))
+            .unwrap_or(0),
+    );
+    let mut quantizer = Quantizer::new(dither);
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
     loop {
         let packet = match format.next_packet() {
@@ -269,11 +299,14 @@ fn decode(
 
         let decoded = decoder.decode(&packet)?;
         let spec = *decoded.spec();
-        let duration = decoded.capacity();
+        let duration = decoded.capacity() as u64;
 
-        let mut sample_buf = SampleBuffer::<f32>::new(duration as u64, spec);
-        sample_buf.copy_interleaved_ref(decoded);
-        all_samples.extend_from_slice(sample_buf.samples());
+        let buf = match &mut sample_buf {
+            Some(b) if b.capacity() as u64 >= duration * spec.channels.count() as u64 => b,
+            _ => sample_buf.insert(SampleBuffer::<f32>::new(duration, spec)),
+        };
+        buf.copy_interleaved_ref(decoded);
+        quantizer.extend(&mut all_samples, buf.samples());
     }
 
     let trimmed = trim_priming_padding(
@@ -283,7 +316,7 @@ fn decode(
         padding_frames,
         n_frames_hint,
     );
-    Ok(AudioBuffer::from_pcm(trimmed, channels, sample_rate))
+    Ok(AudioBuffer::from_pcm_i16(trimmed, channels, sample_rate))
 }
 
 /// iTunSMPB タグ (Apple iTunes/Music が MP3 に書き込む gapless 再生用メタデータ) から
@@ -367,6 +400,66 @@ fn parse_itunsmpb(s: &str) -> Option<(u32, u32)> {
     Some((priming, padding))
 }
 
+/// i16 → f32 の変換係数。ミックス時はこれをゲインに畳み込む。
+pub const I16_TO_F32: f32 = 1.0 / 32768.0;
+
+/// すべてのサンプルが 16bit の格子上 (`x * 32768` が整数) にあるか。
+///
+/// 元が 16bit 素材の f32 (Unity の `AudioClip.GetData()` など) を誤差なしで
+/// 戻すための判定。範囲外 (|x| > 1) は量子化時にクランプされる。
+fn is_on_i16_grid(samples: &[f32]) -> bool {
+    samples.iter().all(|&x| {
+        let v = x * 32768.0;
+        v == v.trunc()
+    })
+}
+
+/// f32 → i16 の量子化器。`dither` が true なら TPDF ディザ (±1 LSB の三角分布ノイズ)
+/// を加えてから丸める。読み込み時に 1 回だけ使うので、実行時のコストはない。
+///
+/// 乱数は xorshift32 (固定シード) で、同じ入力からは常に同じ出力が得られる。
+struct Quantizer {
+    dither: bool,
+    rng: u32,
+}
+
+impl Quantizer {
+    fn new(dither: bool) -> Self {
+        Self {
+            dither,
+            rng: 0x9E37_79B9,
+        }
+    }
+
+    #[inline]
+    fn next_unit(&mut self) -> f32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        // 上位 24bit を [0, 1) に写す。
+        (x >> 8) as f32 * (1.0 / 16_777_216.0)
+    }
+
+    fn extend(&mut self, out: &mut Vec<i16>, samples: &[f32]) {
+        out.reserve(samples.len());
+        if self.dither {
+            for &x in samples {
+                let noise = self.next_unit() - self.next_unit();
+                out.push(quantize(x * 32768.0 + noise));
+            }
+        } else {
+            out.extend(samples.iter().map(|&x| quantize(x * 32768.0)));
+        }
+    }
+}
+
+#[inline]
+fn quantize(v: f32) -> i16 {
+    v.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
+}
+
 /// コーデックがデコード結果に挿入する priming (先頭) / padding (末尾) サンプルを取り除く。
 ///
 /// MDCT overlap-add やフレーム長境界揃えのための無音であり、`CodecParameters::{delay, padding}`
@@ -381,13 +474,13 @@ fn parse_itunsmpb(s: &str) -> Option<(u32, u32)> {
 /// 1. **タグベース trim** — `delay`/`padding` が指定されていれば仕様通り削る (LAME-tagged MP3 等)。
 /// 2. **n_frames ベース truncation** — タグが無くても symphonia が「再生すべき総フレーム数」を
 ///    `n_frames` に格納していれば、それを超える末尾余剰 (encoder padding) を切り詰める。
-fn trim_priming_padding(
-    mut samples: Vec<f32>,
+fn trim_priming_padding<T>(
+    mut samples: Vec<T>,
     channels: u16,
     delay_frames: usize,
     padding_frames: usize,
     n_frames_hint: Option<usize>,
-) -> Vec<f32> {
+) -> Vec<T> {
     let ch = channels.max(1) as usize;
 
     // Step 1: タグから読み取れた値を優先して trim。
@@ -409,4 +502,67 @@ fn trim_priming_padding(
     }
 
     samples
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_values_round_trip_exactly() {
+        // 16bit 格子上の値 (元が 16bit 素材) は誤差なしで往復する。
+        let src: Vec<f32> = [-32768i32, -12345, -1, 0, 1, 16384, 32767]
+            .iter()
+            .map(|&v| v as f32 / 32768.0)
+            .collect();
+        let buf = AudioBuffer::from_pcm(&src, 1, 48_000);
+        let out: Vec<f32> = buf
+            .samples()
+            .expect("static")
+            .iter()
+            .map(|&s| s as f32 * I16_TO_F32)
+            .collect();
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn off_grid_values_are_dithered_within_two_lsb() {
+        let src: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.37).sin() * 0.9).collect();
+        assert!(!is_on_i16_grid(&src));
+        let buf = AudioBuffer::from_pcm(&src, 1, 48_000);
+        let samples = buf.samples().expect("static");
+        let mut sum_err = 0.0f64;
+        for (&q, &x) in samples.iter().zip(&src) {
+            let err = q as f32 * I16_TO_F32 - x;
+            assert!(err.abs() <= 2.0 / 32768.0, "err {err}");
+            sum_err += err as f64;
+        }
+        // TPDF ディザは平均 0 (直流成分を持ち込まない)。
+        let mean = sum_err / src.len() as f64;
+        assert!(mean.abs() < 0.1 / 32768.0, "mean {mean}");
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let buf = AudioBuffer::from_pcm(&[1.0, -1.0, 2.0, -2.0], 1, 48_000);
+        assert_eq!(
+            buf.samples().expect("static"),
+            &[32767, -32768, 32767, -32768]
+        );
+    }
+
+    #[test]
+    fn static_payload_is_half_of_f32() {
+        let buf = AudioBuffer::from_pcm(&[0.0f32; 1000], 2, 48_000);
+        assert_eq!(buf.frame_count(), 500);
+        assert_eq!(buf.payload_bytes(), 1000 * std::mem::size_of::<i16>());
+    }
+
+    #[test]
+    fn quantizer_is_deterministic() {
+        let src: Vec<f32> = (0..256).map(|i| i as f32 * 1e-4).collect();
+        let a = AudioBuffer::from_pcm(&src, 1, 48_000);
+        let b = AudioBuffer::from_pcm(&src, 1, 48_000);
+        assert_eq!(a.samples(), b.samples());
+    }
 }

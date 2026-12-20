@@ -93,7 +93,7 @@ pub unsafe extern "C" fn nezia_buffer_load_from_pcm(
         }
         if samples_len == 0 {
             return NeziaBufferId::from_core(engine.inner.load_from_pcm(
-                Vec::new(),
+                &[],
                 channels,
                 sample_rate,
             ));
@@ -102,7 +102,8 @@ pub unsafe extern "C" fn nezia_buffer_load_from_pcm(
             return NeziaBufferId::INVALID;
         }
         // SAFETY: 呼出側契約により samples_ptr は samples_len 要素分の有効領域。
-        let samples = unsafe { slice::from_raw_parts(samples_ptr, samples_len) }.to_vec();
+        // 呼出側の配列を直接読んで i16 に量子化する (f32 の中間コピーを作らない)。
+        let samples = unsafe { slice::from_raw_parts(samples_ptr, samples_len) };
         NeziaBufferId::from_core(engine.inner.load_from_pcm(samples, channels, sample_rate))
     })
 }

@@ -93,7 +93,7 @@ StreamingTable
 
 ### 4. 静的経路の hot path に何も足さない
 
-`AudioBuffer::Static` は既存実装と同一データ構造（`samples: Vec<f32>`）を保持し、`samples` への直接インデクシングが従来通り可能。`Streaming` バリアントが追加されてもコンパイラは:
+`AudioBuffer::Static` は全 PCM を保持する（0.3.x から `Vec<i16>`。ミックス時に f32 へ戻す係数はゲインに畳み込む）、`samples` への直接インデクシングが従来通り可能。`Streaming` バリアントが追加されてもコンパイラは:
 
 - ソースが `Static` のみで構成されるシーンでは（典型的な SFX 主体ゲーム）、enum tag のチェックが branch predictor で完全予測され実質 0 cost
 - `Streaming` が混ざっても per-source 1 回の match でしかなく、inner loop には届かない

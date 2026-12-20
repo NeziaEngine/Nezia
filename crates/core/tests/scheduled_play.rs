@@ -12,7 +12,7 @@ use nezia::SoundEngine;
 
 fn make_buffer(engine: &mut SoundEngine) -> nezia::BufferId {
     // 1ch / 100 frames の単純な PCM。
-    engine.load_from_pcm(vec![0.5_f32; 100], 1, 48_000)
+    engine.load_from_pcm(&[0.5_f32; 100], 1, 48_000)
 }
 
 #[test]

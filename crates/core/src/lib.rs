@@ -29,7 +29,7 @@ pub use core::engine::{ProfilerBus, ProfilerFrame, ProfilerSource};
 pub use config::EngineConfig;
 
 /// メモリ上のバイト列からオーディオメタデータを取得する。
-pub use audio::{AudioBuffer, AudioMetadata, load_from_memory, peek_metadata};
+pub use audio::{AudioBuffer, AudioMetadata, I16_TO_F32, load_from_memory, peek_metadata};
 
 /// バッファリーダー（任意スレッドから PCM を読める読み取りハンドル）。
 pub use core::engine::BufferReader;
