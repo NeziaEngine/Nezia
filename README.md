@@ -92,7 +92,7 @@ AI エージェントが扱いやすい形式で設計しているため、
 - **[利用者ガイド](docs/guide/)** — `core` を使うための入門・概念・API 解説
 - **[ロードマップ](docs/roadmap/roadmap.md)** — 実装の優先順位と判断基準
 - **[設計ドキュメント](docs/design/)** — 内部設計の詳細
-  - [`docs/design/core/`](docs/design/core/) — ECS / スレッドモデル / バス / 3D サウンド / コールバック
+  - [`docs/design/core/`](docs/design/core/) — ECS / スレッドモデル / バス / 3D サウンド / 通知 (Notification)
   - [`docs/design/ffi/`](docs/design/ffi/) — C ABI 設計、パニック越境遮断、ABI 安定性
   - [`docs/design/daemon/`](docs/design/daemon/) — gRPC サービス設計
   - [`docs/design/cli/`](docs/design/cli/) — nezia-cli のコンセプト

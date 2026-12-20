@@ -161,7 +161,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
    (`NeziaAudioSource` をエミッターとして露出)。
 10. **Notification の拡充** — Event インスタンス (開始 / アクション実行 / 終了 / 失敗)、
    ボイス (発音開始 / 理由付き停止 / 仮想化・復帰 / ループ境界)、Snapshot 遷移、
-   ボイス上限による発音失敗など ([callbacks.md](../design/core/callbacks.md) の計画中
+   ボイス上限による発音失敗など ([notification.md](../design/core/notification.md) の計画中
    イベントを含む)。高頻度のものは購読制。
 11. **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
 12. **Switch / Sequence Container** (M3)

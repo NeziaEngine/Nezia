@@ -44,31 +44,36 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 #### ID 間のマッピング
 
 ```
-論理ID (Hash ID)  ──→  HashMap  ──→  物理ID (Entity ID)
+論理ID (Hash ID)  ──→  ソート済み配列 (二分探索)  ──→  物理ID / アセット
      0x3F8B2A1C                        (index: 5, generation: 2)
 ```
 
-- `HashMap<HashId, EntityId>` でルックアップ。ランタイム初期化時に構築される。
-- 通常のフレーム処理では物理IDのみを使い、HashMap 経由の検索は初期化・イベント発火時に限定する。
+- Sound Dictionary (ハッシュ値でソートした配列 + 二分探索) でルックアップする。アセットの読み込み単位で一括登録する。
+- 通常のフレーム処理では物理IDのみを使い、論理 ID の検索は登録時・`PostEvent` 時に限定する。
+- ハッシュは FNV-1a 32bit (ASCII を小文字化してから計算)。Rust / C# / Go で同じ値になること。
 
 ## 設計ドキュメント
 
 詳細な設計は `docs/design/{core,daemon,ffi,integration,cli}/` に分離している。実装時に該当領域のドキュメントを読むこと。
 
-- [ECS アーキテクチャ](docs/design/core/ecs.md) — Entity/Component/System の役割定義、命名規則、update() パターン
-- [スレッドモデル](docs/design/core/threading.md) — サウンドスレッド/メインスレッドの責務分担、リアルタイム制約、スレッド間通信
+- [ECS アーキテクチャ](docs/design/core/ecs.md) — Entity/Component/System の役割定義、命名規則、update() パターン、データ構造の使い分け (ECS / 登録簿 / 任意コンポーネント) とメモリのガードレール
+- [スレッドモデル](docs/design/core/threading.md) — ゲーム / 制御 / サウンドの 3 層 (0.3.x)、リアルタイム制約、経路の振り分けと順序柵
 - [Source ワールド](docs/design/core/source.md) — コンポーネント定義、ピッチ内部表現の設計判断
 - [バスルーティング](docs/design/core/bus.md) — バスの木構造ルーティング、ミキシングフロー、処理順序
-- [3D サウンド](docs/design/core/spatial.md) — 距離減衰・パンニング・リスナー管理・ドップラー効果の設計
+- [3D サウンド](docs/design/core/spatial.md) — 距離減衰・パンニング・リスナー管理・ドップラー効果、2 段階の空間計算・サウンドコーン・ボイス内蔵 LPF (0.3.x)
+- [エミッター](docs/design/core/emitter.md) — 音を出す主体 (0.3.x)。共有 atomic SoA の位置、鳴っているものだけのスパースセット、ライフサイクル
+- [サウンドオブジェクト](docs/design/core/sound-object.md) — Clip / Container の定義を core に (0.3.x)。64 B の ClipDef、定義をサウンドスレッドと共有し再生コマンドは 1 件
 - [DSP パイプライン](docs/design/core/dsp.md) — バス単位エフェクトチェーンの土台、種別別 World 構造、パラメータ更新経路
 - [意図マクロ (Intent Macro)](docs/design/core/intent-macro.md) — アルゴリズム非依存エフェクト選択 (柱2)。amount 1 軸が curve 経由で複数 param を協調、メインスレッドで既存エフェクト層に展開
 - [ストリーミング再生](docs/design/core/streaming.md) — 長尺 BGM のストリーミング再生、ミラーバッファ方式 SPSC リング、DoD 維持戦略
 - [Mixer Snapshot](docs/design/core/snapshot.md) — ミキサーパラメータの宣言的 Snapshot とクロスフェード補間 (Phase 3-2)
 - [Send / Sidechain Ducking](docs/design/core/send.md) — バス間副ルート (DAG 化) と Sidechain 駆動 Compressor (Phase 3-3)
 - [PlayScheduled](docs/design/core/scheduling.md) — サンプル精度の予約再生 (Phase 3-4、`SourceState::Scheduled` + サブ callback offset)
-- [Container (Random / Switch / Sequence)](docs/design/core/container.md) — メインスレッド完結型の再生指示解決 (Phase 4-2、現状 Random のみ)
+- [Container (Random / Switch / Sequence)](docs/design/core/container.md) — Random (実装済み)、Switch Group (Switch と State を統合) / Sequence (Step・Continuous) は 0.3.x
+- [Event 層](docs/design/core/event.md) — Event (アクションのリスト) / Playing / 時刻付きアクション (0.3.x)。遅延は DSP フレームでサウンドスレッドが実行
+- [Sound Dictionary](docs/design/core/dictionary.md) — 論理 ID (FNV-1a 32bit、小文字化) → Event / サウンドオブジェクト。ソート済み配列 + 二分探索 (0.3.x)
 - [マスター出力キャプチャ](docs/design/core/capture.md) — Unity Recorder 等向けの master post-fader PCM タップ (lock-free SPSC + DSP クロック)
-- [コールバック](docs/design/core/callbacks.md) — イベントリングバッファ経由のコールバック設計、イベント種別と優先度、実装方針
+- [Notification](docs/design/core/notification.md) — エンジンからの通知。状態共有 (ビットセット) + 小リング、FFI は一括コピー、コールバックの振り分けはラッパー (0.3.x)
 - [統合戦略](docs/design/integration/CONCEPT.md) — エンジン標準サウンド API（Unity AudioSource / UE AudioComponent 等）とのドロップイン互換方針
 - [nezia-cli コンセプト](docs/design/cli/CONCEPT.md) — daemon の front door となる Go 製 CLI。AIエージェント特化 + エディタ拡張フレンドリー（Process 起動 + stdout 1 行 JSON、gRPC は cli↔daemon に閉じる）
 

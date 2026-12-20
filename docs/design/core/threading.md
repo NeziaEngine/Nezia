@@ -1,6 +1,19 @@
 # スレッドモデル
 
-NEZIA ENGINE は **メインスレッド** と **サウンドスレッド** の2スレッド構成をとる。
+> **0.3.x 目標設計** (2026-12-20 決定)。0.2.x の実装は「メインスレッド + サウンドスレッド」の
+> 2 層で、本書の制御スレッド・直接経路・順序柵は 0.3.x で導入する。
+> 0.2.x からの変更点は末尾の [0.2.x からの変更点](#02x-からの変更点) にまとめる。
+
+NEZIA ENGINE は **ゲームスレッド / 制御スレッド / サウンドスレッド** の 3 層で動く。
+
+| スレッド | 誰が持つか | 責務 | 制約 |
+|---|---|---|---|
+| **ゲームスレッド** | ゲームエンジン (Unity なら メインスレッド) | API の窓口。ID 発行、コマンドの蓄積、解決不要な操作の直接書き込み、通知の受け取り | ゲームのフレーム予算を食わないよう**一括処理・定数時間**に留める |
+| **制御スレッド** | NEZIA (非同期モード) / ゲームスレッドが兼ねる (同期モード) | 解決が要る処理: Event の展開、サウンドオブジェクト (Container) の解決、Dictionary の検索、Playing の追跡、Switch の値 | リアルタイム制約なし (ロック・確保可)。ただし毎フレーム一括処理するものは ECS (World + System) にする |
+| **サウンドスレッド** | オーディオドライバ (cpal) | ミキシング、空間計算、DSP、時刻付きアクションの実行 | **リアルタイム制約** (下記) |
+
+「メインスレッド」という語は 0.2.x までの 2 層モデルの名残であり、0.3.x 以降の設計書では
+**ゲームスレッド** と **制御スレッド** を使い分ける。
 
 ## サウンドスレッド
 
@@ -9,8 +22,6 @@ OS のオーディオドライバから一定間隔（例: 5ms ごとに 256 サ
 
 ### 厳格な制約
 
-サウンドスレッドでは以下の操作を **禁止** する。
-
 | 禁止操作 | 理由 |
 |---|---|
 | ロック（Mutex, RwLock 等） | ロック競合時にスレッドがブロックされ、バッファアンダーランが発生する |
@@ -18,240 +29,156 @@ OS のオーディオドライバから一定間隔（例: 5ms ごとに 256 サ
 | I/O（ファイル読み書き、ログ出力） | カーネルのスケジューリングにより遅延が発生する |
 | システムコール全般 | カーネルモードへの遷移は遅延を保証できない |
 
-これらに違反するとオーディオグリッチ（プチノイズ・途切れ）の原因となる。
+許可される操作: 事前確保済みバッファへの読み書き / アトミック操作 / lock-free リング経由の送受信 /
+固定長配列・スタック上の演算。
 
-### 許可される操作
+## 制御スレッドと実行モード
 
-- 事前確保済みバッファへの読み書き
-- アトミック操作（`AtomicU32`, `AtomicBool` 等）
-- lock-free なリングバッファ経由のメッセージ送受信
-- 固定長配列・スタック上での演算
+制御スレッドの処理 (`SoundEngine::update()`) は **どのスレッドで回しても同じコード** にする。
+どこで回すかを `EngineConfig` で選ぶ。
 
-## メインスレッド
+| モード | `update()` を回すスレッド | 既定 |
+|---|---|---|
+| **同期** | ゲームスレッドが自分で呼ぶ | daemon (エンジン専用スレッドを既に持つ) |
+| **非同期** | NEZIA が起動する制御スレッド | **Unity 統合** (ゲームのメインスレッドの負担を最小化) |
 
-ゲームエンジンのメインループから呼び出されるスレッド。
-リソース管理、コマンド発行、状態の同期を担当する。
+非同期モードの制御スレッドは:
 
-### 責務
+- `submit()` (ゲームスレッドがフレームのコマンドを渡したとき) で unpark される
+- それとは別に一定間隔 (例: 5ms) でも起き、通知の差分取得・Playing の更新を行う
+- リアルタイムスレッドではないので park / condvar を使ってよい
+- スタックサイズは小さめ (例: 256 KB) に指定し予約メモリを抑える
 
-- サウンドオブジェクトの生成・破棄（スパースセットへの挿入・削除）
-- アセットのロード・アンロード（デコード済みバッファの確保）
-- パラメータ変更コマンドの発行
-- サウンドスレッドからのイベント受信（再生完了通知等）
+FMOD Studio の同期 / 非同期更新、Wwise の「PostEvent はキューに積むだけ」と同じ構図。
 
-メインスレッドには リアルタイム制約はない。ロックやメモリ確保を自由に行える。
-
-## スレッド間通信
-
-2スレッド間の通信は **データの寿命と意味論** によって 3 種類の経路に振り分ける。
+## スレッド間の経路
 
 ```
-メインスレッド                              サウンドスレッド
-     │                                           │
-     │── コマンドリングバッファ ────────────────→│  (生成/破棄/トポロジ変更)
-     │                                           │
-     │←── イベントリングバッファ ────────────────│  (再生完了、despawn、エラー)
-     │                                           │
-     │══ triple buffer (newest-wins) ═══════════→│  (リスナー姿勢、ソース位置)
-     │                                           │
-     │~~ AtomicU64 per-slot 共有メモリ ~~~~~~~~~→│  (volume/pitch/spatial_enabled)
-     │                                           │
+ゲームスレッド                     制御スレッド                       サウンドスレッド
+     │                                 │                                   │
+     │── フレーム単位コマンドバッファ ──▶│── コマンドリング (SPSC) ─────────▶│ 解決済みの再生・トポロジ変更
+     │   (Vec ごと受け渡し・再利用)       │                                   │
+     │                                 │                                   │
+     │══ 直接経路 (共有 atomic SoA / ビットセット) ═══════════════════════════▶│ 位置・gain・Stop・Pause
+     │                                 │                                   │
+     │◀─ 終了ビットセット / 小リング ───│◀─ 終了ビットセット / 小リング ─────│ Notification
+     │                                 │                                   │
+     │══ triple buffer (リスナー) ════════════════════════════════════════════▶│
 ```
 
-### コマンド経路（lock-free SPSC リングバッファ）
+### 経路の振り分け原則
 
-メインスレッド → サウンドスレッド。**順序保証が必要で、すべての発行を取りこぼさず処理したい**指示に使う。
+1. **解決が要る操作だけ制御スレッドを通す**。Event の展開・Container の子選択・Clip 定義の参照・
+   Dictionary 検索が要る `PostEvent` / 暗黙の Play / `SetSwitch` がこれに当たる。
+2. **解決が要らない操作はゲームスレッドからサウンドスレッドへ直接届ける**。エミッターの位置・
+   速度・向き・gain・pitch、Stop / Pause / Resume (エミッター単位・Playing 単位)、Snapshot の直接適用。
+   制御スレッドを経由しないので、非同期モードでも遅延は 2 層モデルと同じ (次のコールバックで反映)。
+3. **出来事を流すより、状態を共有して差分を取る**。リングは「低頻度で、内容 (ペイロード) を
+   運ぶ必要があるもの」に限る。状態の共有は容量が上限で決まり、溢れることがなく、
+   一時的に何度変化しても自然に 1 回にまとまる。
 
-- 生成・破棄: `Play`, `SpawnSource`, `SpawnBus`, `DespawnBus`, `StopAll`
-- パラメータ変更（個別・低頻度・スカラー以外）: `SetVolume`, `SetBusGain`, `SetBusMuted`, `SetBusOutput`, `SetSourceSpatialParams`
-- 状態遷移: `SeekSource`, `PauseSource`, `ResumeSource`, `StopSource`, `SetSourceLoop`
-- トポロジ更新: `UpdateProcessOrder`
+### フレーム単位コマンドバッファ (ゲーム → 制御)
 
-### 共有メモリ経路（triple buffer, newest-wins）
+- ゲームスレッドは 1 フレームのあいだコマンドを手元の `Vec` に積み、`submit()` で `Vec` ごと
+  制御スレッドに渡す。使い終わった `Vec` は返却され次フレームで再利用する。
+- 定常状態で確保は起きず、メモリは実際のコマンド量に比例する。満杯で落ちることはない。
+- 受け渡しはフレームに 1 回。急ぎの `PostEvent` だけ即 `submit()` するオプションを持てる。
 
-メインスレッド → サウンドスレッド。**毎フレーム流す状態で、最新値だけ届けばよく、複数フィールドの一貫スナップショットが必要**なデータに使う。
+### 直接経路 (ゲーム → サウンド)
 
-- リスナー姿勢（`ListenerState`）
-- ソース位置の一括更新（`Vec<SourcePositionUpdate>`）
+すべて **共有の atomic SoA / ビットセット** で、リングを使わない。
 
-### Atomic per-slot 経路（共有 SoA, AtomicU64）
+| データ | 形 | 備考 |
+|---|---|---|
+| エミッターの位置・速度・向き・gain・pitch | `Atomic*` の SoA (1 面) | 詳細は emitter.md |
+| 停止要求 (エミッター単位 / Playing 単位) | ビットセット + 停止番号 (`AtomicU32`) + フェード時間 | サウンドスレッドが `swap(0)` で取り出す |
+| 一時停止状態 | ビットセット | 出来事ではなく状態として差分を取る |
+| DSP 時刻 | `AtomicU64` | 相対遅延の基準 (event.md) |
 
-メインスレッド → サウンドスレッド。**個別 API でセットされる高頻度スカラー**に使う。
-スロット index = `EntityId.index`、各スロット 64bit に `(generation, value_bits)` をパックして slot 再利用時の旧値混入を防ぐ。
+relaxed の atomic load / store は x86 / ARM64 で通常の load / store 命令と同じ機械語になる。
+SIMD で処理したい値は、サウンドスレッドがコールバックごとに 1 回だけ密配列へ写してから計算する。
 
-- `set_source_volume`
-- `set_source_pitch`
-- `set_source_spatial_enabled`
+**一貫性**: 複数の値を別々の atomic で持つため、1 回のコールバックの中で一部だけ新しい値を読む
+(tearing) ことがある。位置なら誤差は 1 フレームで動く距離の一部が数 ms 混ざる程度で、
+音響的に検知できない。0.2.x ではソース位置を一貫性のために triple buffer で渡していたが、
+メモリ (3 面 → 1 面) を優先してこの判断を改める。ベンチで triple buffer に劣ることが
+分かった場合は戻す (emitter.md)。
 
-メインスレッド側の API は個別呼び出し（`set_source_volume(id, v)`）の感覚を保ったまま、SPSC コマンドキューを介さず該当スロットへ直接 atomic store する。サウンドスレッドはオーディオコールバック冒頭で全アクティブソースぶんを 1 ループで atomic load → dense 配列に反映する（DoD 的な連続スキャン）。
+### 順序柵 (2 経路間の順序逆転を防ぐ)
 
-詳細は [経路の選び方](#経路の選び方) と [なぜ Atomic per-slot を加えたか](#なぜ-atomic-per-slot-を加えたか) 参照。
+再生 (制御スレッド経由) と停止 (直接) は経路が違うため、届く順番が逆転しうる
+(Play → Stop と呼んだのに Stop が先に届き、後から届いた Play が鳴る)。
 
-### イベント経路（lock-free SPSC リングバッファ）
+- ゲームスレッドは API 呼び出しごとに増える **通し番号** (u32、wrapping 比較) を持つ。
+- 停止要求は、その時点の番号を対象 (エミッター / Playing) の **停止番号** に書く。
+- 制御スレッド経由の再生コマンドには、`PostEvent` を呼んだときの番号を付ける。
+- サウンドスレッドは、再生の直前に **再生番号 ≤ 対象の停止番号** ならそのコマンドを捨てる。
 
-サウンドスレッド → メインスレッド。再生完了・despawn・エラーの通知を返す。
+| 呼び出し順 | 結果 |
+|---|---|
+| Play (10) → Stop (11) | 10 ≤ 11 → Play を捨てる (正しい) |
+| Stop (10) → Play (11) | 11 > 10 → Play は有効 (止めてから鳴らし直す、が正しく動く) |
 
-- `SourceFinished`: 自然終了したソースの callback token を通知
-- `PlayFailed`: スロット枯渇等で spawn 失敗
-- `SourceDespawned`: ソース despawn を通知し、メイン側スロットアロケータが index を再利用キューに戻すために使う（自然終了 / `StopSource` / `StopAll` のいずれの経路でも emit される）
+コストは対象ごとに 4 B の SoA と、再生 1 回につき比較 1 回。
 
-すべて lock-free な SPSC（Single Producer, Single Consumer）構造とし、サウンドスレッド側でロックが発生しないことを保証する。
+### ID の発行
 
-## 経路の選び方
+- **エミッター ID と Playing ID はゲームスレッドで即座に発行**する (世代付きスロット +
+  フリーリスト)。`PostEvent` は制御スレッドを待たずに Playing ID を返す。
+- 解放されたスロットは、終了ビットセットの差分取得で回収する。
+- **ボイスのスロットは制御スレッドが持つ**。ゲームスレッドはボイスを直接扱わない。
 
-3 経路の振り分け判断基準。
+### triple buffer (残す用途)
 
-| 観点 | コマンド (ring buffer) | 共有メモリ (triple buffer) | Atomic per-slot |
-|---|---|---|---|
-| 順序保証 | あり (FIFO) | なし (newest-wins) | なし (newest-wins) |
-| 中間値の扱い | 全部届く | 古いものは捨てられる | 古いものは捨てられる |
-| 容量 | N 要素 (満杯時に詰まる) | T 1 個 × 3 スロット（詰まらない） | スロット数固定（詰まらない） |
-| tearing | 起きない | **起きない**（atomic ポインタ swap で全体一貫公開） | スロット内（≤8byte）は不能、複数スロット間は起きうる |
-| 適している用途 | 生成・破棄・トポロジ・状態遷移・離散イベント | 一貫スナップショットが必要な複合値（姿勢・座標一括） | 個別 API で更新される高頻度スカラー |
-| メイン側コスト | atomic 1〜2 回（ringbuf push） | atomic 1 回（publish）+ 全要素書き換え | atomic 1 回（store） |
-| サウンド側コスト | pop + match + resolve（ランダムアクセス） | スロット切替後にシーケンシャル走査 | dense ループ内で atomic load |
+newest-wins で、複数フィールドの一貫スナップショットが要るもの:
 
-判断フロー:
+- **リスナー姿勢** (1 個なので 3 面でも小さい)
+- **プロファイラのフレーム** (遅延確保、v0.2.1)
 
-1. **古い値が捨てられて困るか？** 困るならコマンド経路（順序保証 + 取りこぼしなし）。
-2. **複数フィールドの一貫スナップショットが必須か？** Yes なら triple buffer（tearing 完全防止）。
-3. **個別 API で頻繁に呼ばれるスカラー値か？** Yes なら Atomic per-slot（個別呼び出し1回 = atomic 1命令、SPSC キュー圧迫なし）。
-4. **ハンドル発行や生成・破棄を伴うか？** 必ずコマンド経路（順序が必要）。
+triple buffer は初期値を 3 回 clone して 3 面を作るが、`Vec::clone()` は capacity を引き継がない。
+`Vec` を載せるときは **capacity を保つ `Clone` を実装するか、初期値を最大長で作る**こと
+(v0.2.1 で実際に起きた不具合)。事前確保が効いていることはテストで担保する。
 
-## なぜ triple buffer なのか
+## Notification (サウンド → 制御 → ゲーム)
 
-毎フレーム流れる「最新値だけ要る」状態をリングバッファに乗せると以下の問題が起きる:
+詳細は [notification.md](notification.md)。経路だけ要約する:
 
-- **enum 最大バリアントの呪縛**: ringbuf に乗る `Command` enum は最大バリアント基準でスロット幅が決まるため、`SetListener (12 bytes)` を送るためのスロットが `BatchSetSourcePositions (~640 bytes)` の幅で確保されてしまう。リング容量 128 で **80 KB** 級の常駐になる。
-- **満杯リスク**: 状態更新が頻繁だと FIFO が詰まる。詰まったら最新値が落ちる（最も損したいケースで損する）。
-- **直列ループ化**: N 体の位置を `BatchSetSourcePositions` などにまとめても、サウンドスレッド側は「分割された複数コマンドを 1 個ずつ pop して match → 個別 entity に書き込み」と直列処理になる。ECS の SoA 一括処理が活きない。
-
-triple buffer は newest-wins なので、
-
-- 容量は常に T 1 個分 × 3 スロット（ソース位置 256 体で約 9 KB）
-- 詰まらない（書き手も読み手もブロックしない）
-- 1 度の `update()` で N 体ぶんの最新スナップショットをまとめて受け取れる
-- alloc ゼロ（初期化時に全スロット確保、以降は in-place 上書き）
-
-の 3 点が同時に成立する。
-
-### パフォーマンス比較（実測値, MAX_SOURCES = 256）
-
-毎フレーム「リスナー更新 + 全ソース位置更新」を測定:
-
-| 経路 | time/frame | 静的メモリ | per-frame alloc |
-|---|---|---|---|
-| Command ring buffer | 1100 ns | ~21 KB（ring cap=32 時、cap=128 では ~82 KB） | 0 |
-| ArcSwap<Vec> (alloc あり) | 520 ns | 3 KB | 3 allocs / ~3 KB |
-| **triple buffer**（採用） | **280 ns** | **9 KB** | **0** |
-
-ring buffer 比 **約 4 倍高速 + 常駐メモリ削減 + alloc ゼロ**。詳細は `crates/core/examples/bench_commands.rs`。
-
-## なぜ Atomic per-slot を加えたか
-
-`set_source_volume(id, v)` のような **個別 API かつ高頻度** なスカラー値更新を、SPSC コマンドや triple buffer に乗せるとそれぞれ別の問題が出る。
-
-### SPSC コマンドに乗せたときの問題
-
-旧実装は `Command::SetSourceVolume { id, vol }` をリングバッファに積んでいた。256 ソースぶんの volume を毎フレーム更新すると:
-
-- メイン側: ringbuf push を 256 回（atomic 2 回/push）
-- サウンド側: pop して `match` 分岐、`resolve(id)` で sparse → dense 変換、`vol[i]` に書き込み × 256
-- `vol[3]` 書いた直後に他コマンドで `pitch[7]` を書く、と **dense 配列をまたいで飛ぶ書き込みパターン** が発生し L1 prefetcher が効かない
-- キュー満杯（`QueueFull`）が起きると **silent に落ちる**（`set_source_volume` が false 返すが Unity 側で気付きにくい）
-
-### Triple buffer に乗せたときの問題
-
-メイン側で `pending_volumes[i] = v` を蓄積し、フレーム末尾に `publish()` する設計を検討したが:
-
-- 個別 API の挙動が「次フレーム末まで反映されない」= **1 フレーム遅延が出る**（ゲームの当たり判定で音量変えても 1 frame 遅れる）
-- メイン側に「pending 蓄積 → 詰めて publish」の専用バッファロジックが要る
-- 結局 `pending` を毎フレーム enumerate する必要があり、書き込みが少ないフレームでも全体走査
-
-### Atomic per-slot で解決
-
-- メイン側: スロットへ atomic store 1 命令。レイテンシ追加ゼロ（次オーディオコールバックで反映 = SPSC と同じ）
-- サウンド側: コールバック冒頭で **dense 配列を端から舐めながら** 各スロットを atomic load して書き写す。書き込み先は連続メモリ、L1 prefetcher が効く
-- atomic load は x86/ARM64 では Relaxed ordering なら通常の load 命令と同一機械語コスト
-- スロット数は `MAX_SOURCES` で固定 → メモリ予測可能（vol/pitch/spatial_enabled で 6 KB 程度）
-- キュー満杯失敗が原理的に発生しない
-
-### 二層 ID と slot allocator
-
-Atomic per-slot は **`EntityId.index` を `[0, MAX_SOURCES)` に bounded** に保つ前提で成立する（固定配列の index にするため）。
-
-このため `play_with_handle*` はメインスレッド側の `SourceSlotAllocator` から index を発行し、despawn 時はサウンドスレッドが `Event::SourceDespawned` を返してスロット index を再利用キューに戻す。スロット再利用時の旧値混入を防ぐため、各スロットの `AtomicU64` は上位 32 bit に generation をパックし、`EntityId.generation` と一致しない load は破棄する。
-
-### 個別フィールド一貫性は保証しない
-
-スロット 1 個（≤ 8 byte）の内部は単一 atomic op なので tearing しないが、**複数スロット間（例: 同一 EntityId の volume と pitch を別々に store する場合）は順序保証なし**。ただし NEZIA の用途では:
-
-- volume と pitch が時間的に1コールバックぶんズレても音響的に検知不能
-- 複合値で一貫性が必要なもの（リスナー姿勢、座標一括更新）は triple buffer 経由とする
-
-この棲み分けにより「単一フィールドは Atomic per-slot、複合値は triple buffer」という明快な分離になっている。
-
-## ソース position の経路選択
-
-ソース position（`[f32; 3]`）は **triple buffer の `batch_set_source_positions` 経由のみ** とし、Atomic per-slot 化はしない。判断根拠:
-
-1. **`[f32; 3]` は 12 byte で `AtomicU64` 1 個に収まらない**。3 個に分けると同一フレームの x/y/z の間に tearing が入る余地がある。
-2. ゲームオーディオ用途では位置 tearing は音響的に検知不能だが、それでも triple buffer で一貫公開できるなら downgrade する理由がない。
-3. **個別 API（`set_source_position`）感覚は Integration 層（Unity ラッパ等）で吸収できる**。各ソースの desired position を C# 側に持ち、フレーム末尾に配列化して `nezia_source_batch_set_positions` を 1 回呼ぶ形にすれば、ユーザコードからは `src.position = v` の素朴な書き味になる。
-4. core 側に経路を増やすほど両 API 混在時の挙動仕様（後勝ち順序など）が増える。Integration 層に押し出すことで core API は最小に保てる。
-5. 既存実装は alloc 0（FFI 層で zero-copy slice cast 化済み）/ tearing 0 / レイテンシ最短で、欠点が見つからない。
-
-これは **「個別 API 感覚は Integration 層、core は責務最小」** という棲み分けの一例で、他の同種の判断（高レベル API ラッパも core 非搭載）と整合する。
+- ボイスの終了: **終了ビットセット + ボイスごとの理由 (`AtomicU8`)**。サウンドスレッドは
+  `fetch_or` でビットを立てるだけ。スロットは回収されるまで再利用されないので取りこぼしが原理的に起きない。
+- 仮想化状態など: **状態のビットセット**。読む側が前回と比べて差分を通知にする。
+- 低頻度でペイロードを運ぶもの: **小さい SPSC リング** (溢れたら計数)。
+- 制御スレッド発の通知 (Event の終了など) は、制御 → ゲームの終了ビットセットと小リングで渡す。
 
 ## 実装上の落とし穴
 
 ### 順序: コマンド処理 → 共有メモリ反映
 
-サウンドコールバック内では **必ずコマンドを先にドレインしてから triple buffer を反映**する。
+サウンドコールバック内では **必ずコマンドを先にドレインしてから共有メモリを反映**する。
+逆順にすると、生成直後のエンティティに対する位置更新が「未生成」として捨てられ、
+既定位置 (原点 = リスナー位置) で最大音量で鳴る事故になる。
 
-```rust
-// audio callback
-while let Some(cmd) = command_consumer.try_pop() {
-    apply(cmd); // SpawnSource などで source_world に entity を追加
-}
-if listener_output.update() {
-    spatial_world.listener = *listener_output.output_buffer_mut();
-}
-if position_updates_output.update() {
-    for (id, pos) in position_updates_output.output_buffer_mut().iter() {
-        if let Some(dense) = source_world.resolve(*id) {
-            spatial_world.set_position(dense, *pos);
-        }
-    }
-}
-```
+コールバック内の順番 (0.3.x):
 
-逆順にすると、メインスレッドが「`play_with_handle` → 直後に `batch_set_source_positions`」と発行した場合に、
-
-1. triple buffer 反映: source 未生成 → `resolve(id)` が None → 位置更新が捨てられる
-2. コマンド処理: source 生成（デフォルト位置 [0,0,0]）
-3. ミキシング: 原点で再生 = リスナーと同位置 = **最大音量で鳴る**
-
-という事故になる（newest-wins なので次フレームで main が再 publish するまで位置が反映されない）。
-
-### Vec を triple buffer に載せるときの容量
-
-`triple_buffer::triple_buffer(&initial)` は `initial` を 3 回 clone する。`Vec::clone()` は `len` ぶんの容量しか確保しないため、空 Vec を渡すと 3 スロットすべて capacity=0 になり、メインスレッド側で `extend_from_slice` するたびに realloc が発生する。
-
-対策: 初期値を `vec![dummy; MAX_SOURCES]` で渡し、すべてのスロットに最大容量を持たせる。以後はメインスレッドで `clear()` + `extend_from_slice()` するだけで再確保が起きない。
-
-```rust
-let positions_initial: Vec<(EntityId, [f32; 3])> = vec![(default_id, [0.0; 3]); MAX_SOURCES];
-let (mut input, output) = triple_buffer::triple_buffer(&positions_initial);
-// 初期ダミーデータが apply されないよう、空 Vec で 1 度 publish して flush。
-input.input_buffer_mut().clear();
-input.publish();
-```
+1. コマンドの取り込み (順序柵・世代チェック込み)
+2. 直接経路の読み取り (停止・一時停止のビットセット、エミッターの共有 SoA を密配列へ写す)
+3. 時刻付きアクションの実行 (event.md)
+4. 空間計算 pass 1 (エミッター) → pass 2 (ボイス) (emitter.md / spatial.md)
+5. 仮想化 → ミックス → バス処理
+6. 状態の公開 (終了ビットセット・状態ビットセット)
 
 ## Rust での安全性担保
 
-サウンドスレッドの制約を型システムで可能な限り強制する。
-
 - サウンドスレッドに渡す型には `Send` を要求する。
-- サウンドスレッド内で使うデータ構造は事前確保済みの固定容量型（例: `ArrayVec`, 固定長リングバッファ）を使い、実行時にヒープ確保が発生しない設計とする。
-- `#[cfg(debug_assertions)]` で実行時にアロケータフックを仕込み、サウンドスレッドでの確保を検出してパニックさせるデバッグ機構を設ける。
+- サウンドスレッド内のデータ構造は事前確保済みの固定容量とし、実行時にヒープ確保しない。
+- `#[cfg(debug_assertions)]` でアロケータフックを仕込み、サウンドスレッドでの確保を検出する。
+
+## 0.2.x からの変更点
+
+| 0.2.x | 0.3.x | 理由 |
+|---|---|---|
+| メインスレッド 1 本が制御も担う | ゲーム / 制御 / サウンドの 3 層 (同期・非同期を選択) | ゲームのメインスレッドの負担を「積むだけ」にする |
+| ソース位置を **ボイス単位**の triple buffer (3 面 × max_sources) で送る | **エミッター単位**の共有 atomic SoA (1 面 × max_emitters) | 位置はエミッターが持つ。メモリ約 480 KB → 約 36 KB |
+| イベントリング (容量 `2×max_sources+32`) | 終了ビットセット + 理由 + 小リング | 取りこぼしが原理的に起きない。メモリ約 1/10 |
+| 再生 1 回 = 複数コマンド (再生・エフェクト付与・Send 付与・カーブ設定) | 再生 1 回 = コマンド 1 件 | Clip 定義をサウンドスレッドと共有 (sound-object.md) |
+| `source_state_cache` を毎フレーム triple buffer から詰め替え | 状態を共有して必要時に直接読む | 毎フレームの全コピーと 3 面ぶんのメモリをなくす |
+| Atomic per-slot (`live_params`: ボイスの volume / pitch) | エミッターの gain / pitch に統合 | ゲームが触る単位はエミッター |
