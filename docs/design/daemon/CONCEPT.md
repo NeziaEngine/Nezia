@@ -53,6 +53,10 @@ daemon は **Editor / オーサリングツール / プロファイラ** とい�
   (Unity Editor / 専用 authoring tool) が担当する。
 - **アセットフォーマット策定**: 受け取るのは既存 core のフォーマット (WAV / Ogg / MP3 etc.)
   と将来の `.nez`。daemon 固有のフォーマットは持たない。
+- **意味のある処理**: Clip の解釈・Event の実行・Container の選択などは core が持つ。
+  daemon は proto ↔ core API の変換だけを行う ([core CONCEPT.md「ラッパーは薄く保つ」](../core/CONCEPT.md#ラッパーは薄く保つ)、
+  2026-12-20 決定)。0.2.x で daemon にある Clip の組み立て (`clip_spawn_params` /
+  `reap_clip_resources` / カーブ管理) は 0.3.x で core の `register_clip` に置き換えて削除する。
 
 ---
 

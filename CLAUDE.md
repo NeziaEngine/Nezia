@@ -44,19 +44,20 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 #### ID 間のマッピング
 
 ```
-論理ID (Hash ID)  ──→  HashMap  ──→  物理ID (Entity ID)
+論理ID (Hash ID)  ──→  ソート済み配列 (二分探索)  ──→  物理ID / アセット
      0x3F8B2A1C                        (index: 5, generation: 2)
 ```
 
-- `HashMap<HashId, EntityId>` でルックアップ。ランタイム初期化時に構築される。
-- 通常のフレーム処理では物理IDのみを使い、HashMap 経由の検索は初期化・イベント発火時に限定する。
+- Sound Dictionary (ハッシュ値でソートした配列 + 二分探索) でルックアップする。アセットの読み込み単位で一括登録する。
+- 通常のフレーム処理では物理IDのみを使い、論理 ID の検索は登録時・`PostEvent` 時に限定する。
+- ハッシュは FNV-1a 32bit (ASCII を小文字化してから計算)。Rust / C# / Go で同じ値になること。
 
 ## 設計ドキュメント
 
 詳細な設計は `docs/design/{core,daemon,ffi,integration,cli}/` に分離している。実装時に該当領域のドキュメントを読むこと。
 
-- [ECS アーキテクチャ](docs/design/core/ecs.md) — Entity/Component/System の役割定義、命名規則、update() パターン
-- [スレッドモデル](docs/design/core/threading.md) — サウンドスレッド/メインスレッドの責務分担、リアルタイム制約、スレッド間通信
+- [ECS アーキテクチャ](docs/design/core/ecs.md) — Entity/Component/System の役割定義、命名規則、update() パターン、データ構造の使い分け (ECS / 登録簿 / 任意コンポーネント) とメモリのガードレール
+- [スレッドモデル](docs/design/core/threading.md) — ゲーム / 制御 / サウンドの 3 層 (0.3.x)、リアルタイム制約、経路の振り分けと順序柵
 - [Source ワールド](docs/design/core/source.md) — コンポーネント定義、ピッチ内部表現の設計判断
 - [バスルーティング](docs/design/core/bus.md) — バスの木構造ルーティング、ミキシングフロー、処理順序
 - [3D サウンド](docs/design/core/spatial.md) — 距離減衰・パンニング・リスナー管理・ドップラー効果の設計
@@ -68,7 +69,7 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [PlayScheduled](docs/design/core/scheduling.md) — サンプル精度の予約再生 (Phase 3-4、`SourceState::Scheduled` + サブ callback offset)
 - [Container (Random / Switch / Sequence)](docs/design/core/container.md) — メインスレッド完結型の再生指示解決 (Phase 4-2、現状 Random のみ)
 - [マスター出力キャプチャ](docs/design/core/capture.md) — Unity Recorder 等向けの master post-fader PCM タップ (lock-free SPSC + DSP クロック)
-- [コールバック](docs/design/core/callbacks.md) — イベントリングバッファ経由のコールバック設計、イベント種別と優先度、実装方針
+- [Notification](docs/design/core/notification.md) — エンジンからの通知。状態共有 (ビットセット) + 小リング、FFI は一括コピー、コールバックの振り分けはラッパー (0.3.x)
 - [統合戦略](docs/design/integration/CONCEPT.md) — エンジン標準サウンド API（Unity AudioSource / UE AudioComponent 等）とのドロップイン互換方針
 - [nezia-cli コンセプト](docs/design/cli/CONCEPT.md) — daemon の front door となる Go 製 CLI。AIエージェント特化 + エディタ拡張フレンドリー（Process 起動 + stdout 1 行 JSON、gRPC は cli↔daemon に閉じる）
 

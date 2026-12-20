@@ -43,4 +43,4 @@ engine.play_with_callback(buf, 1.0, 1.0, on_finish);
 | バスやバッファ無効で `play_*` が `false` | ❌（そもそも登録されない） |
 
 つまり「終わったら必ず呼ぶ」ではなく「自然終了したら呼ぶ」コールバック。
-内部の仕組みは [コールバック設計](../design/core/callbacks.md) を参照。
+内部の仕組みは [Notification 設計](../design/core/notification.md) を参照 (0.3.x で `poll_notifications` に移行予定)。
