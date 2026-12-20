@@ -163,6 +163,7 @@ impl SoundEngine {
             + self.snapshot_registry.memory_bytes() as u64
             + self.curve_registry.memory_bytes() as u64
             + self.container_world.memory_bytes() as u64
+            + self.sound_objects.memory_bytes() as u64
             + self.callbacks.memory_bytes() as u64
             + command_ring_bytes
             + notification_bytes

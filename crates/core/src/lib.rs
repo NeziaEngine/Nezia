@@ -14,6 +14,7 @@ mod memory;
 mod metrics;
 mod notification;
 mod snapshot;
+mod sound_object;
 mod source;
 mod spatial;
 mod streaming;
@@ -67,6 +68,9 @@ pub use metrics::{DropoutStats, DspStats};
 /// `TrackingAllocator` を `#[global_allocator]` として登録した cdylib (`nezia-ffi`) で
 /// グローバル統計が有効になる。breakdown は常時取得可能。
 pub use memory::{NeziaMemoryStats, TrackingAllocator};
+
+/// サウンドオブジェクト (Clip / Random Container) のハンドルと登録用の定義。
+pub use sound_object::{ClipParams, ClipSpatial, SoundId};
 
 /// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。
 pub use emitter::{DEFAULT_MAX_EMITTERS, EmitterId, EmitterTransform};

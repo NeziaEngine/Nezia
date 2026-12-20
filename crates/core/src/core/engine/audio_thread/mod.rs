@@ -76,6 +76,8 @@ pub(in crate::core::engine) struct AudioThread {
     /// Phase 3-1: Custom Attenuation Curve のレジストリ snapshot。
     /// `compute_gains` が `AttenuationModel::Custom` 指定ソースで参照する。
     shared_curves: Arc<ArcSwap<Vec<Option<Arc<AttenuationCurve>>>>>,
+    /// サウンドオブジェクト (Clip) の定義表 (メインが書き、ここは読むだけ)。
+    clips: crate::sound_object::ClipTableReader,
     /// Phase 3-2: Mixer Snapshot のレジストリ snapshot。
     /// `Command::ApplySnapshot` 受信時に 1 度 load して `ActiveSnapshot` に展開する。
     shared_snapshots: Arc<ArcSwap<Vec<Option<Arc<crate::snapshot::Snapshot>>>>>,
@@ -125,6 +127,7 @@ impl AudioThread {
         effect_worlds: EffectWorlds,
         shared_buffers: Arc<ArcSwap<Vec<Option<Arc<AudioBuffer>>>>>,
         shared_curves: Arc<ArcSwap<Vec<Option<Arc<AttenuationCurve>>>>>,
+        clips: crate::sound_object::ClipTableReader,
         shared_snapshots: Arc<ArcSwap<Vec<Option<Arc<crate::snapshot::Snapshot>>>>>,
         live_params: Arc<SourceLiveParams>,
         master_bus_id: EntityId,
@@ -158,6 +161,7 @@ impl AudioThread {
             start_offset_scratch: vec![0; max_sources],
             shared_buffers,
             shared_curves,
+            clips,
             shared_snapshots,
             active_snapshot: crate::snapshot::ActiveSnapshot::new(),
             live_params,
@@ -214,6 +218,7 @@ impl AudioThread {
                 &mut self.emitter_world,
                 &self.emitter_shared,
                 &self.emitter_release,
+                &self.clips,
                 &self.end_state,
                 self.master_bus_id,
                 &self.metrics,

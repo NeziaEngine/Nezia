@@ -3,6 +3,17 @@
 > **0.3.x 目標設計** (2026-12-20 決定)。0.2.x の core には Clip の概念がなく、
 > Clip の「鳴り方」は Unity (`NeziaSoundAsset`) と daemon (`clip_spawn_params` 等) が
 > それぞれ再生のたびに組み立てている。0.3.x でこれを core に移す。
+>
+> **実装状況** (作業キュー 9c を 4 分割):
+> - **9c-1 済**: `SoundObjectWorld` (Clip / Random、世代付きスロット、子は先に登録)、
+>   `ClipDef` (64 B) の 256 件チャンク共有表 + 退避リスト、再生コマンド `PlaySound` 1 件、
+>   `register_clip(s)` / `register_random` / `unregister_sound` / `play_sound`、FFI (`nezia_sound_*`)
+> - 9c-2: エフェクト / Send の雛形とサウンドスレッドのプール
+> - 9c-3: Source Override をエミッター設定に
+> - 9c-4: Unity / daemon の移行と旧 API (`ContainerWorld`・ボイス単位の再生) の削除
+>
+> 9c-1 時点の注記: ボイスの音量・ピッチ・3D 有無は、ライブパラメータ (atomic) を発音時に
+> priming する必要があるため、メインスレッドの登録簿にも持っている。
 
 **サウンドオブジェクト** は再生できる音の単位で、**Clip** と **Container** (Random /
 Switch / Sequence) がある。鳴り方 (音量・ピッチ・バス・3D・エフェクト・Send) は

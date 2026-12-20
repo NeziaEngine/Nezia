@@ -18,6 +18,7 @@ mod send_alloc;
 mod send_api;
 mod slot_allocator;
 mod snapshot_api;
+mod sound_object_api;
 mod source_api;
 mod source_state_cache;
 mod spatial_api;
@@ -127,6 +128,8 @@ pub struct SoundEngine {
     pub(super) source_sends: Vec<Option<(crate::bus::SendId, crate::entity::EntityId)>>,
     /// Phase 4-2: Random Container のメインスレッド側ワールド (audio thread には流れない)。
     pub(super) container_world: ContainerWorld,
+    /// サウンドオブジェクト (Clip / Random) の登録簿。Clip 定義はサウンドスレッドと共有。
+    pub(super) sound_objects: crate::sound_object::SoundObjectWorld,
     /// Phase 3-3 PR2: Compressor EffectId → 所属バス EntityId のマッピング。
     /// `add_send_to_compressor` で sidechain Send を貼る際、メインスレッドが
     /// 所属バスを resolve して DAG topological sort のエッジに反映するために使う。
@@ -226,6 +229,9 @@ impl SoundEngine {
             Arc::new(ArcSwap::from_pointee(Vec::new()));
         let shared_curves_clone = Arc::clone(&shared_curves);
 
+        // サウンドオブジェクト (Clip) の定義表。メインが書き、サウンドスレッドが読む。
+        let (clip_table, clip_reader) = crate::sound_object::ClipTable::new();
+
         // Phase 3-2: Mixer Snapshot のレジストリ snapshot を作成。
         let shared_snapshots: Arc<ArcSwap<Vec<Option<Arc<Snapshot>>>>> =
             Arc::new(ArcSwap::from_pointee(Vec::new()));
@@ -295,6 +301,7 @@ impl SoundEngine {
             effect_worlds,
             shared_buffers_clone,
             shared_curves_clone,
+            clip_reader,
             shared_snapshots_clone,
             live_params_audio,
             master_bus_id,
@@ -339,6 +346,7 @@ impl SoundEngine {
             send_slots: SendIdAllocator::new(),
             source_sends: vec![None; crate::bus::MAX_SENDS],
             container_world: ContainerWorld::new(),
+            sound_objects: crate::sound_object::SoundObjectWorld::new(clip_table),
             compressor_owners: HashMap::new(),
             live_params,
             callbacks: CallbackRegistry::with_capacity(config.max_sources),

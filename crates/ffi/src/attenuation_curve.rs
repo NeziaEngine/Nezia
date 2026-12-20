@@ -33,14 +33,14 @@ impl NeziaAttenuationCurveId {
     }
 
     #[inline]
-    fn to_core(self) -> AttenuationCurveId {
+    pub(crate) fn to_core(self) -> AttenuationCurveId {
         AttenuationCurveId {
             index: self.index,
             generation: self.generation,
         }
     }
 
-    fn is_invalid(self) -> bool {
+    pub(crate) fn is_invalid(self) -> bool {
         self.index == u32::MAX
     }
 }

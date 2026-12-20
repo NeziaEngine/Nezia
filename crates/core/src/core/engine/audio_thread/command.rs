@@ -13,6 +13,7 @@ use crate::emitter::{EmitterReleaseState, EmitterShared, EmitterWorld};
 use crate::entity::EntityId;
 use crate::metrics::EngineMetrics;
 use crate::notification::{EndReason, VoiceEndState};
+use crate::sound_object::{CLIP_KIND_CLIP, ClipTableReader};
 use crate::source::{SourceComponent, SourceState, SourceWorld};
 use crate::spatial::SpatialWorld;
 
@@ -30,6 +31,7 @@ pub(super) fn process_command(
     emitter_world: &mut EmitterWorld,
     emitter_shared: &EmitterShared,
     emitter_release: &EmitterReleaseState,
+    clips: &ClipTableReader,
     end_state: &VoiceEndState,
     master_bus_id: EntityId,
     metrics: &EngineMetrics,
@@ -99,6 +101,58 @@ pub(super) fn process_command(
                     looping,
                     start_dsp_frame,
                     priority,
+                ),
+                spatial_init,
+            );
+        }
+
+        Command::PlaySound {
+            id,
+            emitter_slot,
+            clip_slot,
+            clip_generation,
+            curve_index,
+            volume_scale,
+            pitch_scale,
+            start_dsp_frame,
+        } => {
+            // 共有の Clip 定義表から鳴り方を読む。解除済み・再利用済みなら世代が合わない。
+            let def = clips
+                .get(clip_slot)
+                .filter(|d| d.kind == CLIP_KIND_CLIP && d.generation == clip_generation);
+            let Some(def) = def else {
+                metrics.dropped_play_calls.fetch_add(1, Ordering::Relaxed);
+                end_state.mark(id.index, EndReason::Failed);
+                return;
+            };
+            // バスが消えていればマスターへ流す。
+            let output_bus = bus_world.resolve(def.output_bus).unwrap_or(0) as u32;
+            let spatial_init = SpawnSpatialInit {
+                enabled: def.spatial(),
+                model: def.attenuation_model(),
+                min_distance: def.min_distance,
+                max_distance: def.max_distance,
+                rolloff: def.rolloff,
+                doppler_level: def.doppler_level,
+                curve_index,
+            };
+            try_spawn_source(
+                source_world,
+                spatial_world,
+                emitter_world,
+                emitter_shared,
+                emitter_slot,
+                end_state,
+                metrics,
+                id,
+                build_source_component(
+                    def.buffer_index,
+                    def.volume * volume_scale,
+                    def.pitch * pitch_scale,
+                    output_bus,
+                    def.looping(),
+                    start_dsp_frame,
+                    def.priority,
                 ),
                 spatial_init,
             );
