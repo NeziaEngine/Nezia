@@ -23,7 +23,10 @@ use crate::bus::{BusSystem, BusWorld};
 use crate::capture::CaptureShared;
 use crate::command::Command;
 use crate::effect::{EffectWorld, EffectWorlds};
-use crate::entity::{EntityId, SourcePositionUpdate, SourceVelocityUpdate};
+use crate::emitter::{
+    EmitterReleaseState, EmitterResults, EmitterShared, EmitterSpatialSystem, EmitterWorld,
+};
+use crate::entity::EntityId;
 use crate::limiter::apply_soft_clip;
 use crate::metrics::{EngineMetrics, update_peak};
 use crate::notification::{Notification, VoiceEndState};
@@ -43,8 +46,14 @@ pub(in crate::core::engine) struct AudioThread {
     /// ボイス終了の共有状態 (終了ビットセット + 理由)。メインスレッドと共有。
     end_state: Arc<VoiceEndState>,
     listener_output: triple_buffer::Output<ListenerState>,
-    position_updates_output: triple_buffer::Output<Vec<SourcePositionUpdate>>,
-    velocity_updates_output: triple_buffer::Output<Vec<SourceVelocityUpdate>>,
+    /// 鳴っているエミッターのスパースセット (pass 1 の対象)。
+    emitter_world: EmitterWorld,
+    /// pass 1 の結果 (スロット添字)。
+    emitter_results: EmitterResults,
+    /// メインスレッドが書くエミッターの姿勢 (atomic SoA)。
+    emitter_shared: Arc<EmitterShared>,
+    /// destroy されたエミッターのボイスが尽きたことの通知。
+    emitter_release: Arc<EmitterReleaseState>,
     source_snapshots_input: triple_buffer::Input<Vec<SourceSnapshot>>,
     /// M3 可視化: プロファイラフレームの publish 先 (初回 enable 時にメインから届く)。
     /// `profiler_enabled` で丸ごとゲート。
@@ -102,8 +111,10 @@ impl AudioThread {
         notification_producer: ringbuf::HeapProd<Notification>,
         end_state: Arc<VoiceEndState>,
         listener_output: triple_buffer::Output<ListenerState>,
-        position_updates_output: triple_buffer::Output<Vec<SourcePositionUpdate>>,
-        velocity_updates_output: triple_buffer::Output<Vec<SourceVelocityUpdate>>,
+        emitter_world: EmitterWorld,
+        emitter_results: EmitterResults,
+        emitter_shared: Arc<EmitterShared>,
+        emitter_release: Arc<EmitterReleaseState>,
         source_snapshots_input: triple_buffer::Input<Vec<SourceSnapshot>>,
         profiler_sink: crate::core::engine::profiler::ProfilerSink,
         profiler_enabled: crate::core::engine::profiler::ProfilerEnabled,
@@ -131,8 +142,10 @@ impl AudioThread {
             notification_producer,
             end_state,
             listener_output,
-            position_updates_output,
-            velocity_updates_output,
+            emitter_world,
+            emitter_results,
+            emitter_shared,
+            emitter_release,
             source_snapshots_input,
             profiler_sink,
             profiler_enabled,
@@ -198,6 +211,9 @@ impl AudioThread {
                 &mut self.spatial_world,
                 &mut self.effect_world,
                 &mut self.effect_worlds,
+                &mut self.emitter_world,
+                &self.emitter_shared,
+                &self.emitter_release,
                 &self.end_state,
                 self.master_bus_id,
                 &self.metrics,
@@ -223,9 +239,8 @@ impl AudioThread {
         self.effect_worlds
             .clear_compressor_sidechain_buffers(sample_count);
 
-        // triple buffer から最新の listener / source positions を取り込む。
-        // commands の後にやることで、spawn と同フレームで publish された
-        // 位置も resolve に成功する（順序は spawn → 位置適用）。
+        // triple buffer から最新の listener を取り込む。エミッターの位置は共有 atomic SoA を
+        // pass 1 が直接読む (commands の後なので、同フレームで生まれたボイスのエミッターも対象)。
         if self.listener_output.update() {
             // SP-06: フォーカス系フィールドは Command で管理しているため
             // pose（位置・向き）のみを反映する。直接代入すると triple buffer
@@ -237,23 +252,6 @@ impl AudioThread {
                 .update(pose.position, pose.forward, pose.up);
             self.spatial_world.listener.velocity = pose.velocity;
         }
-        if self.position_updates_output.update() {
-            let updates = self.position_updates_output.output_buffer_mut();
-            for update in updates.iter() {
-                if let Some(dense) = self.source_world.resolve(update.source) {
-                    self.spatial_world.set_position(dense, update.position);
-                }
-            }
-        }
-        if self.velocity_updates_output.update() {
-            let updates = self.velocity_updates_output.output_buffer_mut();
-            for update in updates.iter() {
-                if let Some(dense) = self.source_world.resolve(update.source) {
-                    self.spatial_world.set_velocity(dense, update.velocity);
-                }
-            }
-        }
-
         // ライブパラメータ（volume / pitch / spatial_enabled）を atomic から dense へ反映。
         // generation 一致しないスロット（古い設定 or 未初期化）は無視する。
         // dense 配列をシーケンシャルに走査するため L1 キャッシュ親和的。
@@ -277,6 +275,14 @@ impl AudioThread {
         let clock_at_callback_start = self.dsp_time_frames.load(Ordering::Relaxed);
         let frames_in_callback = (sample_count / self.device_channels.max(1)) as u64;
 
+        // 空間計算 pass 1: 鳴っているエミッターの幾何計算をエミッター単位で 1 回だけ行う。
+        EmitterSpatialSystem::update(
+            &mut self.emitter_world,
+            &self.emitter_shared,
+            &self.spatial_world.listener,
+            &mut self.emitter_results,
+        );
+
         // Source ミキシング → BusWorld の mix_buffer に加算。
         {
             let mix_buf = self.bus_world.mix_buffer_mut();
@@ -296,6 +302,7 @@ impl AudioThread {
                 frames_in_callback,
                 &buffers,
                 &curves,
+                &self.emitter_results,
                 self.max_physical_voices,
                 &mut self.virtualizer,
             );
@@ -305,6 +312,8 @@ impl AudioThread {
         SourceLifecycleSystem::update(
             &mut self.source_world,
             &mut self.spatial_world,
+            &mut self.emitter_world,
+            &self.emitter_release,
             &buffers,
             &self.end_state,
         );
@@ -398,6 +407,7 @@ impl AudioThread {
                 &self.bus_world,
                 &self.source_world,
                 &self.spatial_world,
+                &self.emitter_shared,
                 &self.active_snapshot,
             );
         }

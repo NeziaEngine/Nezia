@@ -8,6 +8,7 @@ use std::ffi::c_void;
 
 use crate::buffer_pool::BufferId;
 use crate::container::{ContainerId, RandomPick};
+use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 
 use super::SoundEngine;
@@ -132,6 +133,7 @@ impl SoundEngine {
     pub unsafe fn play_container_with_handle_at_frame_native(
         &mut self,
         container: ContainerId,
+        emitter: EmitterId,
         start_dsp_frame: u64,
         vol: f32,
         pitch: f32,
@@ -140,6 +142,9 @@ impl SoundEngine {
         f: Option<NativeFinishFn>,
         user_data: *mut c_void,
     ) -> Option<EntityId> {
+        if !self.emitters.is_live(emitter) {
+            return None;
+        }
         let pick = self.container_world.pick(container)?;
         let RandomPick::Source(buffer) = pick;
         let audio_buffer_index = self.buffer_pool.resolve(buffer)?;
@@ -151,6 +156,7 @@ impl SoundEngine {
         self.spawn_voice(
             VoiceSpawn {
                 start_dsp_frame,
+                emitter_slot: emitter.index,
                 ..VoiceSpawn::new(audio_buffer_index, vol, pitch, output_bus_dense, looping)
             },
             callback,

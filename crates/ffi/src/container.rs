@@ -10,7 +10,9 @@ use nezia_core::{BufferId, ContainerId};
 
 use crate::engine::NeziaEngine;
 use crate::panic::{guard_entity, guard_result, guard_value};
-use crate::types::{NeziaBufferId, NeziaEntityId, NeziaFinishCallback, NeziaResult};
+use crate::types::{
+    NeziaBufferId, NeziaEmitterId, NeziaEntityId, NeziaFinishCallback, NeziaResult,
+};
 
 // `NeziaBufferId` と `core::BufferId` のレイアウト一致を保証する
 // (`nezia_container_create_random` でゼロコピー slice cast するため)。
@@ -135,6 +137,7 @@ pub unsafe extern "C" fn nezia_container_play(
 /// Container から子を 1 つ選んでハンドル付きで再生する。
 /// 戻り値は **選ばれた 1 つの Source の `EntityId`** (Container ハンドルとは別)。
 ///
+/// `emitter` は再生するエミッター (位置を持たない音はグローバルエミッター)。
 /// `start_dsp_frame` は発音開始の絶対 DSP frame。`0` または過去の時刻なら即時再生。
 ///
 /// `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
@@ -145,6 +148,7 @@ pub unsafe extern "C" fn nezia_container_play(
 pub unsafe extern "C" fn nezia_container_play_with_handle(
     engine: *mut NeziaEngine,
     container: NeziaContainerId,
+    emitter: NeziaEmitterId,
     vol: f32,
     pitch: f32,
     bus: NeziaEntityId,
@@ -161,6 +165,7 @@ pub unsafe extern "C" fn nezia_container_play_with_handle(
         unsafe {
             engine.inner.play_container_with_handle_at_frame_native(
                 container.to_core(),
+                emitter.to_core(),
                 start_dsp_frame,
                 vol,
                 pitch,

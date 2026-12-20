@@ -149,6 +149,7 @@ fn native_at_frame_waits_until_start_frame_then_finishes_with_callback() {
     let id = unsafe {
         engine.play_with_handle_at_frame_native(
             buf,
+            engine.global_emitter(),
             start,
             1.0,
             1.0,

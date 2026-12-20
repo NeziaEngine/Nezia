@@ -60,7 +60,10 @@
 | `set_listener(pos, fwd, up)` | `()` | リスナーの位置・向きを更新（毎フレーム）|
 | `set_source_spatial_params(id, model, min, max, rolloff)` | `bool` | 距離減衰の特性を設定 |
 | `set_source_spatial_enabled(id, enabled)` | `bool` | 空間演算を有効/無効化 |
-| `batch_set_source_positions(&[(id, pos)])` | `()` | 複数ソースの位置を一括更新（毎フレーム）|
+| `create_emitter()` / `destroy_emitter(id, stop)` | `Option<EmitterId>` / `bool` | 音を出す主体 (位置を持つ) の生成・破棄 |
+| `play_on_emitter(buf, emitter, vol, pitch, bus, looping, priority, spatial)` | `Option<EntityId>` | エミッター上で再生 |
+| `batch_set_emitter_transforms(&[EmitterTransform])` | `()` | エミッターの位置・速度・向きを一括更新（毎フレーム）|
+| `set_emitter_position / velocity / forward / gain / pitch` | `bool` | エミッター単位の更新 |
 
 ## 戻り値の意味
 

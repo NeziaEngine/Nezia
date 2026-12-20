@@ -34,6 +34,10 @@ impl SoundEngine {
             f(Notification::VoiceEnded { voice, reason });
         });
 
+        // 1.5 解放されたエミッター (destroy 済みでボイスが尽きたもの) のスロットを回収する。
+        let release = std::sync::Arc::clone(&self.emitter_release);
+        release.drain(|slot| self.emitters.free_slot(slot));
+
         // 2. 低頻度通知 (小リング)。
         while let Some(n) = self.notification_consumer.try_pop() {
             f(n);

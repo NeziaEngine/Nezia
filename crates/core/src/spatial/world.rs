@@ -1,4 +1,3 @@
-
 /// 距離減衰モデル。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -137,10 +136,10 @@ pub(super) fn vec3_normalize(v: [f32; 3]) -> [f32; 3] {
 /// `SpatialSystem::compute_gains()` が事前計算した `left_gains` / `right_gains` を
 /// `SourceMixingSystem` が参照してミキシングする。
 pub struct SpatialWorld {
-    // ── 密配列: 空間コンポーネント（SIMD 対応のため x/y/z を分離） ──
-    pub(super) positions_x: Vec<f32>,
-    pub(super) positions_y: Vec<f32>,
-    pub(super) positions_z: Vec<f32>,
+    // ── 密配列: 空間コンポーネント ──
+    /// ボイスが属するエミッターのスロット。位置・速度・向きはエミッターが持ち
+    /// (`emitter.md`)、pass 1 の結果を `results[emitter_slot]` で引く。
+    pub(super) emitter_slots: Vec<u32>,
     pub(super) attenuation_models: Vec<AttenuationModel>,
     pub(super) min_distances: Vec<f32>,
     pub(super) max_distances: Vec<f32>,
@@ -151,10 +150,6 @@ pub struct SpatialWorld {
     pub(super) curve_indices: Vec<u32>,
     pub(super) spatial_enabled: Vec<bool>,
 
-    // ── SP-10 Doppler: 速度 SoA (m/s)。既定値は [0,0,0]（効果なし） ──
-    pub(super) velocities_x: Vec<f32>,
-    pub(super) velocities_y: Vec<f32>,
-    pub(super) velocities_z: Vec<f32>,
     /// SP-10: ソースごとの Doppler 効果係数 `[0.0, 1.0]`（Unity `AudioSource.dopplerLevel` 互換）。
     /// 0.0 で Doppler 無効、1.0 で完全適用。中間値は速度成分を線形スケール。
     pub(super) doppler_levels: Vec<f32>,
@@ -163,9 +158,9 @@ pub struct SpatialWorld {
     pub left_gains: Vec<f32>,
     /// 事前計算済み R チャンネルゲイン（`SpatialSystem::compute_gains()` が書き込む）。
     pub right_gains: Vec<f32>,
-    /// SP-10: 事前計算済み Doppler ピッチ倍率（`SpatialSystem::compute_gains()` が書き込む）。
+    /// 事前計算済みピッチ倍率 = Doppler × エミッターの pitch（`SpatialSystem::compute_gains()` が書き込む）。
     /// `SourceMixingSystem` 側で `pitch * doppler_pitches[i]` を再生レートに反映する。
-    /// `spatial_enabled = false` または `doppler_level = 0.0` の場合は常に `1.0`。
+    /// `spatial_enabled = false` または `doppler_level = 0.0` の場合は Doppler 分が `1.0`。
     pub doppler_pitches: Vec<f32>,
 
     /// リスナー（シングルトン）。
@@ -191,18 +186,13 @@ impl SpatialWorld {
 
     pub fn with_capacity(max_sources: usize) -> Self {
         Self {
-            positions_x: Vec::with_capacity(max_sources),
-            positions_y: Vec::with_capacity(max_sources),
-            positions_z: Vec::with_capacity(max_sources),
+            emitter_slots: Vec::with_capacity(max_sources),
             attenuation_models: Vec::with_capacity(max_sources),
             min_distances: Vec::with_capacity(max_sources),
             max_distances: Vec::with_capacity(max_sources),
             rolloff_factors: Vec::with_capacity(max_sources),
             curve_indices: Vec::with_capacity(max_sources),
             spatial_enabled: Vec::with_capacity(max_sources),
-            velocities_x: Vec::with_capacity(max_sources),
-            velocities_y: Vec::with_capacity(max_sources),
-            velocities_z: Vec::with_capacity(max_sources),
             doppler_levels: Vec::with_capacity(max_sources),
             left_gains: Vec::with_capacity(max_sources),
             right_gains: Vec::with_capacity(max_sources),
@@ -215,18 +205,13 @@ impl SpatialWorld {
     /// SoA 全フィールドが確保しているヒープ実バイト数 (`memory_stats` walker 用)。
     pub(crate) fn memory_bytes(&self) -> usize {
         use crate::memory::vec_cap_bytes;
-        vec_cap_bytes(&self.positions_x)
-            + vec_cap_bytes(&self.positions_y)
-            + vec_cap_bytes(&self.positions_z)
+        vec_cap_bytes(&self.emitter_slots)
             + vec_cap_bytes(&self.attenuation_models)
             + vec_cap_bytes(&self.min_distances)
             + vec_cap_bytes(&self.max_distances)
             + vec_cap_bytes(&self.rolloff_factors)
             + vec_cap_bytes(&self.curve_indices)
             + vec_cap_bytes(&self.spatial_enabled)
-            + vec_cap_bytes(&self.velocities_x)
-            + vec_cap_bytes(&self.velocities_y)
-            + vec_cap_bytes(&self.velocities_z)
             + vec_cap_bytes(&self.doppler_levels)
             + vec_cap_bytes(&self.left_gains)
             + vec_cap_bytes(&self.right_gains)
@@ -236,23 +221,21 @@ impl SpatialWorld {
     /// 現在保持している spatial エントリ数 (= `SourceWorld::len()` と一致)。
     #[must_use]
     pub fn len(&self) -> usize {
-        self.positions_x.len()
+        self.emitter_slots.len()
     }
 
     /// `len() == 0` を返す (clippy::len_without_is_empty 対策)。
     #[must_use]
     #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
-        self.positions_x.is_empty()
+        self.emitter_slots.is_empty()
     }
 
     /// `SourceWorld` がソースをスポーンしたタイミングで呼び出す。
     /// デフォルト値でエントリを末尾に追加する。`spatial_enabled = false` がデフォルトなので
-    /// 既存の 2D ソースには影響しない。
+    /// 既存の 2D ソースには影響しない。エミッターはグローバル (スロット 0) になる。
     pub fn push_defaults(&mut self) {
-        self.positions_x.push(0.0);
-        self.positions_y.push(0.0);
-        self.positions_z.push(0.0);
+        self.emitter_slots.push(crate::emitter::GLOBAL_EMITTER_SLOT);
         self.attenuation_models
             .push(AttenuationModel::InverseDistance);
         self.min_distances.push(1.0);
@@ -260,9 +243,6 @@ impl SpatialWorld {
         self.rolloff_factors.push(1.0);
         self.curve_indices.push(super::CURVE_INDEX_NONE);
         self.spatial_enabled.push(false);
-        self.velocities_x.push(0.0);
-        self.velocities_y.push(0.0);
-        self.velocities_z.push(0.0);
         self.doppler_levels.push(1.0);
         self.left_gains.push(0.0);
         self.right_gains.push(0.0);
@@ -271,21 +251,16 @@ impl SpatialWorld {
 
     /// `SourceWorld` がデスポーンしたタイミングで呼び出す（swap-remove）。
     pub fn swap_remove(&mut self, dense_index: usize) {
-        if dense_index >= self.positions_x.len() {
+        if dense_index >= self.emitter_slots.len() {
             return;
         }
-        self.positions_x.swap_remove(dense_index);
-        self.positions_y.swap_remove(dense_index);
-        self.positions_z.swap_remove(dense_index);
+        self.emitter_slots.swap_remove(dense_index);
         self.attenuation_models.swap_remove(dense_index);
         self.min_distances.swap_remove(dense_index);
         self.max_distances.swap_remove(dense_index);
         self.rolloff_factors.swap_remove(dense_index);
         self.curve_indices.swap_remove(dense_index);
         self.spatial_enabled.swap_remove(dense_index);
-        self.velocities_x.swap_remove(dense_index);
-        self.velocities_y.swap_remove(dense_index);
-        self.velocities_z.swap_remove(dense_index);
         self.doppler_levels.swap_remove(dense_index);
         self.left_gains.swap_remove(dense_index);
         self.right_gains.swap_remove(dense_index);
@@ -322,11 +297,16 @@ impl SpatialWorld {
         self.spatial_enabled[dense_index] = enabled;
     }
 
-    /// dense 配列の位置スライス (x, y, z) (プロファイラ publish で使用)。
+    /// ボイスが属するエミッターのスロットを設定する。
+    pub(crate) fn set_emitter_slot(&mut self, dense_index: usize, slot: u32) {
+        self.emitter_slots[dense_index] = slot;
+    }
+
+    /// dense 配列のエミッタースロット (ライフサイクル・プロファイラで使用)。
     #[inline]
     #[must_use]
-    pub fn position_slices(&self) -> (&[f32], &[f32], &[f32]) {
-        (&self.positions_x, &self.positions_y, &self.positions_z)
+    pub(crate) fn emitter_slots(&self) -> &[u32] {
+        &self.emitter_slots
     }
 
     /// dense 配列の 3D 有効フラグスライス (プロファイラ publish で使用)。
@@ -334,20 +314,6 @@ impl SpatialWorld {
     #[must_use]
     pub fn spatial_enableds(&self) -> &[bool] {
         &self.spatial_enabled
-    }
-
-    /// ソースのワールド座標を設定する（密配列インデックスで指定）。
-    pub fn set_position(&mut self, dense_index: usize, position: [f32; 3]) {
-        self.positions_x[dense_index] = position[0];
-        self.positions_y[dense_index] = position[1];
-        self.positions_z[dense_index] = position[2];
-    }
-
-    /// SP-10: ソースの速度ベクトル (m/s) を設定する（密配列インデックスで指定）。
-    pub fn set_velocity(&mut self, dense_index: usize, velocity: [f32; 3]) {
-        self.velocities_x[dense_index] = velocity[0];
-        self.velocities_y[dense_index] = velocity[1];
-        self.velocities_z[dense_index] = velocity[2];
     }
 
     /// SP-10: ソースの Doppler レベル `[0.0, 1.0]` を設定する。

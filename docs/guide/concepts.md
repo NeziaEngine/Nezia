@@ -67,9 +67,12 @@ let _ = engine.play(buf, 1.0, 1.0);
 プレイヤーや敵の足音など、空間内を動く音や動的に制御したい音に使う。
 
 ```rust
-let src = engine.play_with_handle(buf, 1.0, 1.0, bus, false).unwrap();
+let enemy = engine.create_emitter().unwrap();          // 音を出す主体 (位置を持つ)
+let src = engine
+    .play_on_emitter(buf, enemy, 1.0, 1.0, bus, false, 128, SpawnSpatialInit::NONE)
+    .unwrap();
 engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 50.0, 1.0);
-engine.batch_set_source_positions(&[(src, [10.0, 0.0, 5.0])]);
+engine.set_emitter_position(enemy, [10.0, 0.0, 5.0]);
 ```
 
 Source は 1 回の発音インスタンスを表す。バッファ末尾到達 (`looping = false`) または

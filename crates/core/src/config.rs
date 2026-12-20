@@ -21,6 +21,10 @@ pub struct EngineConfig {
     /// 物理ボイス数上限 (実 DSP / ミキシングを行うボイス数)。
     /// `max_sources` を超えてはならない。
     pub max_physical_voices: usize,
+    /// エミッター数上限 (グローバルエミッター 1 個を含む)。既定 1024。
+    /// エミッターは「音を出す主体」(Unity では GameObject)。統合層は最初の再生で
+    /// 取得し無効化で返すので、同時に存在するのは実際に鳴っている主体の数に近い。
+    pub max_emitters: usize,
 }
 
 impl EngineConfig {
@@ -35,6 +39,9 @@ impl EngineConfig {
         if self.max_physical_voices > self.max_sources {
             return Err("max_physical_voices must be <= max_sources");
         }
+        if self.max_emitters < 2 {
+            return Err("max_emitters must be >= 2 (global emitter + 1)");
+        }
         Ok(())
     }
 }
@@ -44,6 +51,7 @@ impl Default for EngineConfig {
         Self {
             max_sources: crate::source::DEFAULT_MAX_SOURCES,
             max_physical_voices: crate::source::DEFAULT_MAX_PHYSICAL_VOICES,
+            max_emitters: crate::emitter::DEFAULT_MAX_EMITTERS,
         }
     }
 }
@@ -62,6 +70,7 @@ mod tests {
         let cfg = EngineConfig {
             max_sources: 0,
             max_physical_voices: 1,
+            ..EngineConfig::default()
         };
         assert!(cfg.validate().is_err());
     }
@@ -71,6 +80,7 @@ mod tests {
         let cfg = EngineConfig {
             max_sources: 8,
             max_physical_voices: 16,
+            ..EngineConfig::default()
         };
         assert!(cfg.validate().is_err());
     }

@@ -5,10 +5,10 @@
 //! ヘッドフォン推奨。
 //!
 //! カバー範囲:
-//!   - play_with_handle / set_source_spatial_enabled
+//!   - create_emitter / play_on_emitter / set_source_spatial_enabled
 //!   - set_source_spatial_params: 全4減衰モデル
 //!   - set_listener: 位置・向き
-//!   - batch_set_source_positions: フレームごとの移動
+//!   - set_emitter_position / set_emitter_velocity: フレームごとの移動 (位置はエミッターが持つ)
 //!   - シナリオ1: 音源がリスナーの左→右を横断 (パンニング確認)
 //!   - シナリオ2: 音源がリスナーに接近 (距離減衰確認)
 //!   - シナリオ3: 4 減衰モデルの比較
@@ -20,10 +20,7 @@
 use std::thread;
 use std::time::Duration;
 
-use nezia::{
-    AttenuationModel, EntityId, SoundEngine, SourcePositionUpdate, SourceVelocityUpdate,
-    SpawnSpatialInit,
-};
+use nezia::{AttenuationModel, EmitterTransform, SoundEngine, SpawnSpatialInit};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("╔══════════════════════════════════════╗");
@@ -37,6 +34,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ok("SoundEngine 起動 / バッファロード (880 Hz, 12s)");
 
     let master = engine.master_bus();
+    // 位置はボイスではなくエミッター (音を出す主体) が持つ。このデモは 1 つのエミッターを動かす。
+    let em = engine.create_emitter().expect("create_emitter");
 
     // リスナーを原点、+Z 方向に向ける (左手系 Y-up: 右 = +X, 前 = +Z)
     engine.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
@@ -47,18 +46,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ 音源: x=-12m → x=+12m  (正面 z=+5m, 20ステップ × 400ms)");
 
     let src = engine
-        .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+        .play_on_emitter(
+            buf,
+            em,
+            1.0,
+            1.0,
+            master,
+            false,
+            128,
+            SpawnSpatialInit::NONE,
+        )
+        .expect("play_on_emitter");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);
 
     for step in 0..=20 {
         let x = step as f32 * 1.2 - 12.0;
-        engine.batch_set_source_positions(&[SourcePositionUpdate {
-            source: src,
-            position: [x, 0.0, 5.0],
-        }]);
+        engine.set_emitter_position(em, [x, 0.0, 5.0]);
         print!(
             "\r  x={x:+5.1}m  [{}{}]",
             "█".repeat(step),
@@ -78,8 +83,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ 音源: z=+40m → z=-5m  (18ステップ × 500ms)");
 
     let src = engine
-        .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+        .play_on_emitter(
+            buf,
+            em,
+            1.0,
+            1.0,
+            master,
+            false,
+            128,
+            SpawnSpatialInit::NONE,
+        )
+        .expect("play_on_emitter");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 40.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);
@@ -87,10 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for step in 0..=18 {
         let z = 40.0 - step as f32 * 2.5;
         let dist = z.abs();
-        engine.batch_set_source_positions(&[SourcePositionUpdate {
-            source: src,
-            position: [0.0, 0.0, z],
-        }]);
+        engine.set_emitter_position(em, [0.0, 0.0, z]);
         print!("\r  z={z:+5.1}m  距離={dist:.1}m");
         use std::io::Write as _;
         std::io::stdout().flush().ok();
@@ -138,14 +149,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (label, model, min, max, rolloff) in models {
         let src = engine
-            .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-            .expect("play_with_handle");
+            .play_on_emitter(
+                buf,
+                em,
+                1.0,
+                1.0,
+                master,
+                false,
+                128,
+                SpawnSpatialInit::NONE,
+            )
+            .expect("play_on_emitter");
         let _ = engine.set_source_spatial_params(src, model, min, max, rolloff);
         let _ = engine.set_source_spatial_enabled(src, true);
-        engine.batch_set_source_positions(&[SourcePositionUpdate {
-            source: src,
-            position: [0.0, 0.0, 10.0],
-        }]);
+        engine.set_emitter_position(em, [0.0, 0.0, 10.0]);
         println!("\n  ▶ {label}");
         thread::sleep(Duration::from_millis(2400));
         let _ = engine.stop_all();
@@ -158,15 +175,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ 13ステップ × 400ms でリスナーが 90° 回転");
 
     let src = engine
-        .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+        .play_on_emitter(
+            buf,
+            em,
+            1.0,
+            1.0,
+            master,
+            false,
+            128,
+            SpawnSpatialInit::NONE,
+        )
+        .expect("play_on_emitter");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);
-    engine.batch_set_source_positions(&[SourcePositionUpdate {
-        source: src,
-        position: [8.0, 0.0, 0.0],
-    }]);
+    engine.set_emitter_position(em, [8.0, 0.0, 0.0]);
 
     // リスナーが +Z → +X へ 90° 回転
     for step in 0..=12 {
@@ -211,8 +234,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (label, level) in [("1/2 Doppler OFF", 0.0_f32), ("2/2 Doppler ON ", 1.0_f32)] {
         println!("  ▶ {label}");
         let src = engine
-            .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-            .expect("play_with_handle");
+            .play_on_emitter(
+                buf,
+                em,
+                1.0,
+                1.0,
+                master,
+                false,
+                128,
+                SpawnSpatialInit::NONE,
+            )
+            .expect("play_on_emitter");
         let _ = engine.set_source_spatial_params(
             src,
             AttenuationModel::InverseDistance,
@@ -226,14 +258,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for step in 0..=pass_steps {
             let t = step as f32 * pass_dt;
             let z = z_start + pass_speed * t;
-            engine.batch_set_source_positions(&[SourcePositionUpdate {
-                source: src,
-                position: [pass_x, 0.0, z],
-            }]);
-            engine.batch_set_source_velocities(&[SourceVelocityUpdate {
-                source: src,
-                velocity: [0.0, 0.0, pass_speed],
-            }]);
+            engine.set_emitter_position(em, [pass_x, 0.0, z]);
+            engine.set_emitter_velocity(em, [0.0, 0.0, pass_speed]);
 
             // 計算上のピッチ倍率（v_s_toward = -dot(v_s, listener→source)）
             let dist = (pass_x * pass_x + z * z).sqrt();
@@ -282,8 +308,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         println!("  ▶ {label}");
         let src = engine
-            .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-            .expect("play_with_handle");
+            .play_on_emitter(
+                buf,
+                em,
+                1.0,
+                1.0,
+                master,
+                false,
+                128,
+                SpawnSpatialInit::NONE,
+            )
+            .expect("play_on_emitter");
         let _ = engine.set_source_spatial_params(
             src,
             AttenuationModel::InverseDistance,
@@ -297,14 +332,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for step in 0..=pass_steps {
             let t = step as f32 * pass_dt;
             let z = z_start + pass_speed * t;
-            engine.batch_set_source_positions(&[SourcePositionUpdate {
-                source: src,
-                position: [pass_x, 0.0, z],
-            }]);
-            engine.batch_set_source_velocities(&[SourceVelocityUpdate {
-                source: src,
-                velocity: [0.0, 0.0, pass_speed],
-            }]);
+            engine.set_emitter_position(em, [pass_x, 0.0, z]);
+            engine.set_emitter_velocity(em, [0.0, 0.0, pass_speed]);
             thread::sleep(Duration::from_secs_f32(pass_dt));
         }
         let _ = engine.stop_all();
@@ -319,20 +348,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!();
 
     let src = engine
-        .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+        .play_on_emitter(
+            buf,
+            em,
+            1.0,
+            1.0,
+            master,
+            false,
+            128,
+            SpawnSpatialInit::NONE,
+        )
+        .expect("play_on_emitter");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 2.0, 80.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);
     let _ = engine.set_source_doppler_level(src, 1.0);
-    engine.batch_set_source_positions(&[SourcePositionUpdate {
-        source: src,
-        position: [8.0, 0.0, 15.0],
-    }]);
-    engine.batch_set_source_velocities(&[SourceVelocityUpdate {
-        source: src,
-        velocity: [0.0, 0.0, 0.0],
-    }]);
+    engine.set_emitter_position(em, [8.0, 0.0, 15.0]);
+    engine.set_emitter_velocity(em, [0.0, 0.0, 0.0]);
 
     let listener_speed = 25.0_f32;
     let listener_total_secs = 3.0_f32;
@@ -360,23 +392,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     engine.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
     thread::sleep(Duration::from_millis(800));
 
-    // ─── シナリオ8: 大量バッチ ──────────────────
-    section("シナリオ8: batch_set_source_positions 33件 (triple buffer 経由)");
-    println!("  ▶ triple buffer に snapshot 公開 (音には影響なし)");
+    // ─── シナリオ8: エミッター姿勢の一括更新 ──────────────────
+    section("シナリオ8: batch_set_emitter_transforms 33件 (共有 atomic SoA へ直接書く)");
+    println!("  ▶ 位置・速度・向きをまとめて書く (音には影響なし)");
 
-    let big: Vec<SourcePositionUpdate> = (0..33)
-        .map(|i| SourcePositionUpdate {
-            source: EntityId {
-                index: i,
-                generation: 0,
-            },
+    let ems: Vec<_> = (0..33).filter_map(|_| engine.create_emitter()).collect();
+    let big: Vec<EmitterTransform> = ems
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| EmitterTransform {
+            emitter: e,
             position: [i as f32 * 0.3, 0.0, 5.0],
+            velocity: [0.0; 3],
+            forward: [0.0, 0.0, 1.0],
         })
         .collect();
-    engine.batch_set_source_positions(&big);
-    ok("batch 33件 → triple buffer publish");
-    engine.batch_set_source_positions(&[]);
-    ok("batch 空配列 → triple buffer publish");
+    engine.batch_set_emitter_transforms(&big);
+    ok("batch 33件 → 共有 SoA へ書き込み");
+    for e in ems {
+        let _ = engine.destroy_emitter(e, true);
+    }
 
     // ─── 完了 ────────────────────────────────────────────────
     let _ = engine.stop_all();

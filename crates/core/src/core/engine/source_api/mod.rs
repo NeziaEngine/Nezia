@@ -32,6 +32,8 @@ pub(in crate::core::engine) struct VoiceSpawn {
     pub start_dsp_frame: u64,
     pub priority: u8,
     pub spatial_init: SpawnSpatialInit,
+    /// ボイスが属するエミッターのスロット (既定はグローバル)。呼び出し側で生存確認済みのこと。
+    pub emitter_slot: u32,
 }
 
 impl VoiceSpawn {
@@ -52,6 +54,7 @@ impl VoiceSpawn {
             start_dsp_frame: 0,
             priority: 128,
             spatial_init: SpawnSpatialInit::NONE,
+            emitter_slot: crate::emitter::GLOBAL_EMITTER_SLOT,
         }
     }
 }
@@ -91,6 +94,7 @@ impl SoundEngine {
             start_dsp_frame: v.start_dsp_frame,
             priority: v.priority,
             spatial_init: v.spatial_init,
+            emitter_slot: v.emitter_slot,
         });
         if !ok {
             let _ = self.callbacks.take(id.index);

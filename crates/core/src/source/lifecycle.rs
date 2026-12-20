@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::audio::AudioBuffer;
+use crate::emitter::{EmitterReleaseState, EmitterWorld};
 use crate::notification::{EndReason, VoiceEndState};
 use crate::spatial::SpatialWorld;
 
@@ -22,6 +23,8 @@ impl SourceLifecycleSystem {
     pub(crate) fn update(
         world: &mut SourceWorld,
         spatial: &mut SpatialWorld,
+        emitters: &mut EmitterWorld,
+        emitter_release: &EmitterReleaseState,
         buffers: &[Option<Arc<AudioBuffer>>],
         end_state: &VoiceEndState,
     ) {
@@ -73,6 +76,7 @@ impl SourceLifecycleSystem {
                     };
                     end_state.mark(id.index, reason);
                 }
+                emitters.remove_voice(spatial.emitter_slots()[source_i], emitter_release);
                 world.despawn_by_dense_index(source_i);
                 spatial.swap_remove(source_i);
             }
