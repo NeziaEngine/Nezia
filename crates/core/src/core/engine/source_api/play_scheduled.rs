@@ -9,12 +9,15 @@
 //! - サブ callback 精度: 1 sample 単位で発音開始位置を制御
 //! - 予約中の `stop_source` でキャンセル可、`pause_source` は no-op (予定通り fire)
 
+use std::ffi::c_void;
+
 use crate::buffer_pool::BufferId;
+use crate::command::SpawnSpatialInit;
 use crate::entity::EntityId;
 
 use super::super::SoundEngine;
 use super::super::callback_registry::CallbackKind;
-use super::VoiceSpawn;
+use super::{NativeFinishFn, VoiceSpawn};
 
 impl SoundEngine {
     /// `delay_seconds` を絶対 DSP frame に変換する (内部用)。
@@ -196,6 +199,43 @@ impl SoundEngine {
                 ..VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping)
             },
             CallbackKind::Rust(Box::new(callback)),
+        )
+    }
+
+    /// 絶対 DSP frame 指定の予約再生 (FFI 用、**alloc なし**)。priority / spatial を同梱し、
+    /// `f` が `Some` なら自然終了時に C 関数コールバックを呼ぶ。`start_dsp_frame = 0` で即時再生。
+    ///
+    /// # Safety
+    /// `f` / `user_data` は `poll_notifications()` で発火 (または破棄) されるまで有効である必要がある。
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn play_with_handle_at_frame_native(
+        &mut self,
+        buffer: BufferId,
+        start_dsp_frame: u64,
+        vol: f32,
+        pitch: f32,
+        bus: EntityId,
+        looping: bool,
+        priority: u8,
+        spatial_init: SpawnSpatialInit,
+        f: Option<NativeFinishFn>,
+        user_data: *mut c_void,
+    ) -> Option<EntityId> {
+        let index = self.buffer_pool.resolve(buffer)?;
+        let output_bus_dense = self.bus_routing.resolve_dense(bus)?;
+        let callback = match f {
+            Some(f) => CallbackKind::native(f, user_data),
+            None => CallbackKind::Empty,
+        };
+        self.spawn_voice(
+            VoiceSpawn {
+                start_dsp_frame,
+                priority,
+                spatial_init,
+                ..VoiceSpawn::new(index, vol, pitch, output_bus_dense, looping)
+            },
+            callback,
         )
     }
 }

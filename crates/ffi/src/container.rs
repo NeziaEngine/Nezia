@@ -135,10 +135,13 @@ pub unsafe extern "C" fn nezia_container_play(
 /// Container から子を 1 つ選んでハンドル付きで再生する。
 /// 戻り値は **選ばれた 1 つの Source の `EntityId`** (Container ハンドルとは別)。
 ///
+/// `start_dsp_frame` は発音開始の絶対 DSP frame。`0` または過去の時刻なら即時再生。
+///
 /// `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
 /// 1 度だけ呼ばれる (`looping != 0` の場合は呼ばれない)。`user_data` のライフタイムは
 /// コールバック発火まで呼出側が保証する。
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn nezia_container_play_with_handle(
     engine: *mut NeziaEngine,
     container: NeziaContainerId,
@@ -146,6 +149,7 @@ pub unsafe extern "C" fn nezia_container_play_with_handle(
     pitch: f32,
     bus: NeziaEntityId,
     looping: u8,
+    start_dsp_frame: u64,
     callback: NeziaFinishCallback,
     user_data: *mut c_void,
 ) -> NeziaEntityId {
@@ -153,29 +157,20 @@ pub unsafe extern "C" fn nezia_container_play_with_handle(
         let Some(engine) = (unsafe { engine.as_mut() }) else {
             return NeziaEntityId::INVALID;
         };
-        let result = match callback {
-            Some(f) => unsafe {
-                // SAFETY: 呼出側契約により f / user_data は発火時まで有効。
-                engine.inner.play_container_with_handle_and_callback_native(
-                    container.to_core(),
-                    vol,
-                    pitch,
-                    bus.to_core(),
-                    looping != 0,
-                    f,
-                    user_data,
-                )
-            },
-            None => engine.inner.play_container_with_handle(
+        // SAFETY: 呼出側契約により callback / user_data は発火時まで有効。
+        unsafe {
+            engine.inner.play_container_with_handle_at_frame_native(
                 container.to_core(),
+                start_dsp_frame,
                 vol,
                 pitch,
                 bus.to_core(),
                 looping != 0,
-            ),
-        };
-        result
-            .map(NeziaEntityId::from_core)
-            .unwrap_or(NeziaEntityId::INVALID)
+                callback,
+                user_data,
+            )
+        }
+        .map(NeziaEntityId::from_core)
+        .unwrap_or(NeziaEntityId::INVALID)
     })
 }
