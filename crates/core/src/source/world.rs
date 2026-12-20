@@ -500,6 +500,24 @@ impl SourceWorld {
         )
     }
 
+    /// Clip の雛形から作る Send を追加する。ID を持たない (ゲーム側から操作しない) ので
+    /// 逆引きには載らず、ボイスの終了時に行ごと消える。満杯なら `false`。
+    pub(crate) fn add_template_send(
+        &mut self,
+        source_dense: usize,
+        dest_dense: u32,
+        gain: f32,
+        position: SendPosition,
+    ) -> bool {
+        self.sends.add_anonymous(
+            source_dense,
+            dest_dense,
+            SendDestKind::Bus as u8,
+            gain,
+            position as u8,
+        )
+    }
+
     /// SendId で send を削除する。stale (generation 不一致) または未存在で `false`。
     pub fn remove_send(&mut self, id: SendId) -> bool {
         self.sends.remove_by_id(id)

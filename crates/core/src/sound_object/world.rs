@@ -4,8 +4,8 @@ use crate::buffer_pool::BufferId;
 use crate::entity::EntityId;
 use crate::spatial::AttenuationCurveId;
 
-use super::table::ClipTable;
-use super::{ClipDef, ClipParams, SoundId};
+use super::table::{ChainTable, ClipTable};
+use super::{CHAIN_NONE, ChainDef, ClipDef, ClipParams, SoundId};
 
 /// Container を辿る深さの上限 (登録順の制約で循環は起きないが、念のため打ち切る)。
 const MAX_DEPTH: usize = 16;
@@ -21,6 +21,8 @@ enum Kind {
         volume: f32,
         pitch: f32,
         spatial: bool,
+        /// エフェクト / Send の雛形の位置。無ければ `CHAIN_NONE`。
+        chain: u32,
     },
     Random {
         start: u32,
@@ -56,11 +58,15 @@ pub(crate) struct SoundObjectWorld {
     /// Container の子を全件並べた平らな配列 (各 Container は範囲だけを持つ)。
     children: Vec<SoundId>,
     table: ClipTable,
+    /// エフェクト / Send の雛形の表と、その空き件。
+    chains: ChainTable,
+    chain_free: Vec<u32>,
+    chain_len: u32,
     seed: u64,
 }
 
 impl SoundObjectWorld {
-    pub(crate) fn new(table: ClipTable) -> Self {
+    pub(crate) fn new(table: ClipTable, chains: ChainTable) -> Self {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -70,6 +76,9 @@ impl SoundObjectWorld {
             free_list: Vec::new(),
             children: Vec::new(),
             table,
+            chains,
+            chain_free: Vec::new(),
+            chain_len: 0,
             seed,
         }
     }
@@ -79,12 +88,22 @@ impl SoundObjectWorld {
         vec_cap_bytes(&self.slots)
             + vec_cap_bytes(&self.free_list)
             + vec_cap_bytes(&self.children)
+            + vec_cap_bytes(&self.chain_free)
             + self.table.memory_bytes()
+            + self.chains.memory_bytes()
     }
 
     /// 猶予を過ぎた古い定義表を解放する (メインスレッドの poll で呼ぶ)。
     pub(crate) fn collect_garbage(&mut self) {
         self.table.collect_garbage();
+        self.chains.collect_garbage();
+    }
+
+    fn alloc_chain(&mut self) -> u32 {
+        self.chain_free.pop().unwrap_or_else(|| {
+            self.chain_len += 1;
+            self.chain_len - 1
+        })
     }
 
     fn alloc(&mut self) -> u32 {
@@ -113,18 +132,39 @@ impl SoundObjectWorld {
     ) -> Vec<SoundId> {
         let mut ids = Vec::with_capacity(params.len());
         let mut defs = Vec::with_capacity(params.len());
+        let mut chains = Vec::new();
         for p in params {
             let index = self.alloc();
             let generation = self.slots[index as usize].generation;
+            let id = SoundId { index, generation };
+            let chain = if p.has_chain() {
+                let c = self.alloc_chain();
+                chains.push((
+                    c,
+                    ChainDef {
+                        owner: id,
+                        effects: p.effects,
+                        sends: p.sends,
+                    },
+                ));
+                c
+            } else {
+                CHAIN_NONE
+            };
             self.slots[index as usize].kind = Kind::Clip {
                 buffer: p.buffer,
                 curve: p.spatial.and_then(|s| s.curve),
                 volume: p.volume,
                 pitch: p.pitch,
                 spatial: p.spatial.is_some(),
+                chain,
             };
-            defs.push((index, ClipDef::from_params(p, generation, master)));
-            ids.push(SoundId { index, generation });
+            defs.push((index, ClipDef::from_params(p, generation, master, chain)));
+            ids.push(id);
+        }
+        // 雛形を先に公開する (Clip の定義が見えた時点で雛形も読めるように)。
+        if !chains.is_empty() {
+            self.chains.set_many(chains);
         }
         self.table.set_many(defs);
         ids
@@ -160,6 +200,12 @@ impl SoundObjectWorld {
         }
         let i = id.index as usize;
         let was_clip = matches!(self.slots[i].kind, Kind::Clip { .. });
+        if let Kind::Clip { chain, .. } = self.slots[i].kind
+            && chain != CHAIN_NONE
+        {
+            // 表の件は消さずに再利用へ回す (持ち主の照合で古い読み出しを弾く)。
+            self.chain_free.push(chain);
+        }
         self.slots[i].generation = self.slots[i].generation.wrapping_add(1);
         self.slots[i].kind = Kind::Free;
         self.free_list.push(id.index);
@@ -192,6 +238,7 @@ impl SoundObjectWorld {
                     volume,
                     pitch,
                     spatial,
+                    ..
                 } => {
                     return Some(ResolvedClip {
                         slot: cur.index,
@@ -244,9 +291,37 @@ fn pick_avoid_last(len: u32, last: u32, mut rng: u64) -> (u32, u64) {
 mod tests {
     use super::*;
 
-    fn world() -> (SoundObjectWorld, super::super::ClipTableReader) {
+    fn world() -> (SoundObjectWorld, super::super::ChunkTableReader<ClipDef>) {
         let (table, reader) = ClipTable::new();
-        (SoundObjectWorld::new(table), reader)
+        let (chains, _) = ChainTable::new();
+        (SoundObjectWorld::new(table, chains), reader)
+    }
+
+    #[test]
+    fn chain_slot_is_used_only_with_templates_and_recycled() {
+        let (table, clips) = ClipTable::new();
+        let (chains, chain_reader) = ChainTable::new();
+        let mut w = SoundObjectWorld::new(table, chains);
+        let plain = w.register_clips(&[ClipParams::new(buf(1))], MASTER)[0];
+        assert_eq!(clips.get(plain.index).unwrap().chain, CHAIN_NONE);
+
+        let mut p = ClipParams::new(buf(2));
+        assert!(p.add_effect(super::super::ClipEffect::Lpf {
+            cutoff_hz: 800.0,
+            q: 0.7
+        }));
+        let a = w.register_clips(&[p], MASTER)[0];
+        let c = clips.get(a.index).unwrap().chain;
+        assert_eq!(c, 0);
+        let def = chain_reader.get(c).unwrap();
+        assert_eq!(def.owner, a);
+        assert!(def.effects[0].is_some() && def.effects[1].is_none());
+
+        // 解除すると雛形の件は再利用され、新しい持ち主が書かれる。
+        assert!(w.unregister(a));
+        let b = w.register_clips(&[p], MASTER)[0];
+        assert_eq!(clips.get(b.index).unwrap().chain, c);
+        assert_eq!(chain_reader.get(c).unwrap().owner, b);
     }
 
     fn buf(i: u32) -> BufferId {

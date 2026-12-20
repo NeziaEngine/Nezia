@@ -11,7 +11,10 @@ use crate::types::{
     NeziaAttenuationModel, NeziaBufferId, NeziaEmitterId, NeziaEntityId, NeziaFinishCallback,
     NeziaResult,
 };
-use nezia_core::{ClipParams, ClipSpatial, SoundId};
+use nezia_core::{
+    ClipEffect, ClipParams, ClipSend, ClipSpatial, MAX_CLIP_EFFECTS, MAX_CLIP_SENDS, SendPosition,
+    SoundId,
+};
 
 /// サウンドオブジェクトのハンドル (`core::SoundId` の ABI ミラー)。
 #[repr(C)]
@@ -42,6 +45,69 @@ impl NeziaSoundId {
     }
 }
 
+/// `NeziaClipEffect::kind` の値。
+pub const NEZIA_CLIP_EFFECT_LPF: u8 = 0;
+pub const NEZIA_CLIP_EFFECT_HPF: u8 = 1;
+pub const NEZIA_CLIP_EFFECT_PEAKING_EQ: u8 = 2;
+
+/// Clip のエフェクトの雛形 (`core::ClipEffect` の ABI 版)。ボイスの Pre-Spatial チェーンに入る。
+///
+/// | kind | p0 | p1 | p2 |
+/// |---|---|---|---|
+/// | `NEZIA_CLIP_EFFECT_LPF` / `_HPF` | cutoff Hz | Q | (未使用) |
+/// | `NEZIA_CLIP_EFFECT_PEAKING_EQ` | center Hz | Q | gain dB |
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NeziaClipEffect {
+    pub kind: u8,
+    pub _pad: [u8; 3],
+    pub p0: f32,
+    pub p1: f32,
+    pub p2: f32,
+}
+
+impl NeziaClipEffect {
+    fn to_core(self) -> Option<ClipEffect> {
+        Some(match self.kind {
+            NEZIA_CLIP_EFFECT_LPF => ClipEffect::Lpf {
+                cutoff_hz: self.p0,
+                q: self.p1,
+            },
+            NEZIA_CLIP_EFFECT_HPF => ClipEffect::Hpf {
+                cutoff_hz: self.p0,
+                q: self.p1,
+            },
+            NEZIA_CLIP_EFFECT_PEAKING_EQ => ClipEffect::PeakingEq {
+                center_hz: self.p0,
+                q: self.p1,
+                gain_db: self.p2,
+            },
+            _ => return None,
+        })
+    }
+}
+
+/// Clip の Send の雛形 (`core::ClipSend` の ABI 版)。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct NeziaClipSend {
+    pub bus: NeziaEntityId,
+    pub gain: f32,
+    /// 0 = Pre-Fader / 1 = Post-Fader。
+    pub position: u8,
+    pub _pad: [u8; 3],
+}
+
+impl NeziaClipSend {
+    fn to_core(self) -> Option<ClipSend> {
+        Some(ClipSend {
+            bus: self.bus.to_core(),
+            gain: self.gain,
+            position: SendPosition::from_u8(self.position)?,
+        })
+    }
+}
+
 /// Clip の定義 (`core::ClipParams` の ABI 版)。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -65,11 +131,31 @@ pub struct NeziaClipParams {
     pub doppler_level: f32,
     /// `model = Custom` のときのカーブ。未指定は `index = u32::MAX`。
     pub curve: NeziaAttenuationCurveId,
+    /// `effects` の有効件数 (0..=4)。
+    pub effect_count: u8,
+    /// `sends` の有効件数 (0..=4)。
+    pub send_count: u8,
+    pub _pad: [u8; 2],
+    pub effects: [NeziaClipEffect; MAX_CLIP_EFFECTS],
+    pub sends: [NeziaClipSend; MAX_CLIP_SENDS],
 }
 
 impl NeziaClipParams {
-    fn to_core(self) -> ClipParams {
-        ClipParams {
+    /// 件数・種類・タップ位置が不正なら `None` (その Clip は登録しない)。
+    fn to_core(self) -> Option<ClipParams> {
+        let (ne, ns) = (self.effect_count as usize, self.send_count as usize);
+        if ne > MAX_CLIP_EFFECTS || ns > MAX_CLIP_SENDS {
+            return None;
+        }
+        let mut effects = [None; MAX_CLIP_EFFECTS];
+        for (d, s) in effects.iter_mut().zip(&self.effects[..ne]) {
+            *d = Some(s.to_core()?);
+        }
+        let mut sends = [None; MAX_CLIP_SENDS];
+        for (d, s) in sends.iter_mut().zip(&self.sends[..ns]) {
+            *d = Some(s.to_core()?);
+        }
+        Some(ClipParams {
             buffer: self.buffer.to_core(),
             volume: self.volume,
             pitch: self.pitch,
@@ -84,7 +170,9 @@ impl NeziaClipParams {
                 doppler_level: self.doppler_level,
                 curve: (!self.curve.is_invalid()).then(|| self.curve.to_core()),
             }),
-        }
+            effects,
+            sends,
+        })
     }
 }
 
@@ -113,10 +201,16 @@ pub unsafe extern "C" fn nezia_sound_register_clips(
         // SAFETY: 呼出側契約により params / out_ids は count 要素分の有効領域。
         let input = unsafe { slice::from_raw_parts(params, count) };
         let out = unsafe { slice::from_raw_parts_mut(out_ids, count) };
-        let core_params: Vec<ClipParams> = input.iter().map(|p| p.to_core()).collect();
-        let ids = engine.inner.register_clips(&core_params);
+        let converted: Vec<Option<ClipParams>> = input.iter().map(|p| p.to_core()).collect();
+        let core_params: Vec<ClipParams> = converted.iter().flatten().copied().collect();
+        let mut ids = engine.inner.register_clips(&core_params).into_iter();
         let mut ok = 0;
-        for (o, id) in out.iter_mut().zip(ids) {
+        for (o, c) in out.iter_mut().zip(&converted) {
+            let id = if c.is_some() {
+                ids.next().flatten()
+            } else {
+                None
+            };
             *o = match id {
                 Some(id) => {
                     ok += 1;
@@ -213,4 +307,94 @@ pub unsafe extern "C" fn nezia_sound_play(
         .map(NeziaEntityId::from_core)
         .unwrap_or(NeziaEntityId::INVALID)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params() -> NeziaClipParams {
+        let send = NeziaClipSend {
+            bus: NeziaEntityId {
+                index: 1,
+                generation: 0,
+            },
+            gain: 0.5,
+            position: 1,
+            _pad: [0; 3],
+        };
+        NeziaClipParams {
+            buffer: NeziaBufferId {
+                index: 0,
+                generation: 0,
+            },
+            volume: 1.0,
+            pitch: 1.0,
+            looping: 0,
+            priority: 128,
+            has_output_bus: 0,
+            spatial: 0,
+            output_bus: NeziaEntityId {
+                index: 0,
+                generation: 0,
+            },
+            model: NeziaAttenuationModel::None,
+            min_distance: 1.0,
+            max_distance: 500.0,
+            rolloff: 1.0,
+            doppler_level: 1.0,
+            curve: NeziaAttenuationCurveId {
+                index: u32::MAX,
+                generation: 0,
+            },
+            effect_count: 0,
+            send_count: 0,
+            _pad: [0; 2],
+            effects: [NeziaClipEffect::default(); MAX_CLIP_EFFECTS],
+            sends: [send; MAX_CLIP_SENDS],
+        }
+    }
+
+    #[test]
+    fn chain_converts_only_counted_entries() {
+        let mut p = params();
+        p.effect_count = 1;
+        p.effects[0] = NeziaClipEffect {
+            kind: NEZIA_CLIP_EFFECT_PEAKING_EQ,
+            _pad: [0; 3],
+            p0: 1000.0,
+            p1: 2.0,
+            p2: -6.0,
+        };
+        p.send_count = 1;
+        let c = p.to_core().expect("valid");
+        assert_eq!(
+            c.effects[0],
+            Some(ClipEffect::PeakingEq {
+                center_hz: 1000.0,
+                q: 2.0,
+                gain_db: -6.0
+            })
+        );
+        assert!(c.effects[1].is_none());
+        assert_eq!(c.sends[0].unwrap().position, SendPosition::Post);
+        assert!(c.sends[1].is_none());
+    }
+
+    #[test]
+    fn invalid_chain_is_rejected() {
+        let mut p = params();
+        p.effect_count = 1;
+        p.effects[0].kind = 9;
+        assert!(p.to_core().is_none(), "未知の種類");
+
+        let mut p = params();
+        p.send_count = 1;
+        p.sends[0].position = 7;
+        assert!(p.to_core().is_none(), "不正なタップ位置");
+
+        let mut p = params();
+        p.effect_count = MAX_CLIP_EFFECTS as u8 + 1;
+        assert!(p.to_core().is_none(), "件数超過");
+    }
 }

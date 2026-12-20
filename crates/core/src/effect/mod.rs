@@ -6,6 +6,7 @@ mod lpf;
 mod peq;
 mod reverb;
 mod system;
+mod voice_pool;
 mod world;
 mod worlds;
 
@@ -16,6 +17,7 @@ pub use lpf::LpfWorld;
 pub use peq::PeakingEqWorld;
 pub use reverb::ReverbWorld;
 pub use system::EffectSystem;
+pub(crate) use voice_pool::VoiceEffectPool;
 pub use world::{EffectKind, EffectPosition, EffectTarget, EffectWorld, Owner};
 pub use worlds::EffectWorlds;
 
@@ -23,6 +25,11 @@ use crate::entity::EntityId;
 
 /// メタ層エフェクトプール上限 (種別合算)。後から定数調整可能。
 pub const MAX_EFFECTS: usize = 256;
+
+/// Clip の雛形からサウンドスレッドが作るボイスのエフェクトの上限 (同時に存在する数)。
+/// メインスレッドが追加する `MAX_EFFECTS` とは別枠。尽きた場合、そのボイスは
+/// エフェクトなしで鳴る (`DropoutStats::dropped_clip_effects` で数える)。
+pub const MAX_VOICE_EFFECTS: usize = 256;
 
 /// バス内チェーン上限 (Pre + Post 合算ではなく **各 chain あたり**の上限)。
 /// 設計ドキュメント (docs/design/core/dsp.md) を参照。

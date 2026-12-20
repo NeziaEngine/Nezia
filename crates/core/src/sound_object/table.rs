@@ -1,4 +1,5 @@
-//! Clip の定義表 (サウンドスレッドと共有)。256 件ずつのチャンクを `ArcSwap` で公開する。
+//! サウンドスレッドと共有する定義表 (Clip の定義、エフェクト / Send の雛形)。
+//! 256 件ずつのチャンクを `ArcSwap` で公開する。
 //!
 //! 表を丸ごと差し替えると、Clip を 1 件ずつ登録するたびに表全体をコピーすることになる
 //! (5,000 件で合計約 1.6 GB)。そこで 256 件 (16 KB) ずつのチャンクに分け、登録・解除では
@@ -13,32 +14,50 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 
-use super::ClipDef;
+use super::{ChainDef, ClipDef};
 
 pub(crate) const CHUNK: usize = 256;
 
-type Chunk = Arc<[ClipDef]>;
-type Directory = Vec<Chunk>;
+/// 表の 1 件。未使用の件を埋める値を持つ。
+pub(crate) trait TableEntry: Copy + Send + Sync + 'static {
+    const EMPTY: Self;
+}
+
+impl TableEntry for ClipDef {
+    const EMPTY: Self = ClipDef::EMPTY;
+}
+
+impl TableEntry for ChainDef {
+    const EMPTY: Self = ChainDef::EMPTY;
+}
+
+type Chunk<T> = Arc<[T]>;
+type Directory<T> = Vec<Chunk<T>>;
+
+/// Clip の定義表 (メイン側)。
+pub(crate) type ClipTable = ChunkTable<ClipDef>;
+/// エフェクト / Send の雛形の表 (メイン側)。
+pub(crate) type ChainTable = ChunkTable<ChainDef>;
 
 /// 退避した古い目次を保持する時間。サウンドスレッドの 1 コールバック (数 ms) より十分長くする。
 const RETIRE_GRACE: Duration = Duration::from_millis(200);
 
 /// メインスレッド側 (書き手)。
-pub(crate) struct ClipTable {
-    shared: Arc<ArcSwap<Directory>>,
+pub(crate) struct ChunkTable<T: TableEntry> {
+    shared: Arc<ArcSwap<Directory<T>>>,
     /// 現在公開している目次の手元コピー (Arc の参照だけ)。
-    current: Directory,
-    retired: Vec<(Instant, Arc<Directory>)>,
+    current: Directory<T>,
+    retired: Vec<(Instant, Arc<Directory<T>>)>,
 }
 
 /// サウンドスレッド側 (読み手)。
 #[derive(Clone)]
-pub(crate) struct ClipTableReader {
-    shared: Arc<ArcSwap<Directory>>,
+pub(crate) struct ChunkTableReader<T: TableEntry> {
+    shared: Arc<ArcSwap<Directory<T>>>,
 }
 
-impl ClipTable {
-    pub(crate) fn new() -> (Self, ClipTableReader) {
+impl<T: TableEntry> ChunkTable<T> {
+    pub(crate) fn new() -> (Self, ChunkTableReader<T>) {
         let shared = Arc::new(ArcSwap::from_pointee(Vec::new()));
         (
             Self {
@@ -46,24 +65,24 @@ impl ClipTable {
                 current: Vec::new(),
                 retired: Vec::new(),
             },
-            ClipTableReader { shared },
+            ChunkTableReader { shared },
         )
     }
 
     /// 確保済みのバイト数 (チャンク + 目次)。
     pub(crate) fn memory_bytes(&self) -> usize {
-        self.current.len() * (CHUNK * std::mem::size_of::<ClipDef>() + std::mem::size_of::<Chunk>())
+        self.current.len() * (CHUNK * std::mem::size_of::<T>() + std::mem::size_of::<Chunk<T>>())
     }
 
     /// 複数の定義をまとめて書き、1 回だけ公開する。変更のあったチャンクだけ複製する。
-    pub(crate) fn set_many(&mut self, entries: impl IntoIterator<Item = (u32, ClipDef)>) {
+    pub(crate) fn set_many(&mut self, entries: impl IntoIterator<Item = (u32, T)>) {
         let mut next = self.current.clone();
         // 今回複製したチャンク (同じチャンクへの 2 件目以降は複製し直さない)。
-        let mut owned: Vec<(usize, Vec<ClipDef>)> = Vec::new();
+        let mut owned: Vec<(usize, Vec<T>)> = Vec::new();
         for (index, def) in entries {
             let c = index as usize / CHUNK;
             while next.len() <= c {
-                next.push(Arc::from(vec![ClipDef::EMPTY; CHUNK]));
+                next.push(Arc::from(vec![T::EMPTY; CHUNK]));
             }
             let buf = match owned.iter_mut().find(|(k, _)| *k == c) {
                 Some((_, b)) => b,
@@ -90,10 +109,10 @@ impl ClipTable {
     }
 }
 
-impl ClipTableReader {
-    /// 定義を 1 件読む (サウンドスレッド)。範囲外は `None`。確保・解放はしない。
+impl<T: TableEntry> ChunkTableReader<T> {
+    /// 1 件読む (サウンドスレッド)。範囲外は `None`。確保・解放はしない。
     #[inline]
-    pub(crate) fn get(&self, index: u32) -> Option<ClipDef> {
+    pub(crate) fn get(&self, index: u32) -> Option<T> {
         let dir = self.shared.load();
         let i = index as usize;
         dir.get(i / CHUNK).and_then(|c| c.get(i % CHUNK)).copied()

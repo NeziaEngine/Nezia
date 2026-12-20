@@ -19,7 +19,8 @@ impl SourceLifecycleSystem {
     ///
     /// 逆順で走査することで swap-remove によるインデックスずれを防ぐ。
     /// despawn したボイスは `end_state` に終了理由付きで記録する (メインスレッドが
-    /// `poll_notifications()` で取り出す)。
+    /// `poll_notifications()` で取り出す)。`before_despawn(world, dense)` は各ボイスを消す直前に
+    /// 呼ばれる。
     pub(crate) fn update(
         world: &mut SourceWorld,
         spatial: &mut SpatialWorld,
@@ -27,6 +28,7 @@ impl SourceLifecycleSystem {
         emitter_release: &EmitterReleaseState,
         buffers: &[Option<Arc<AudioBuffer>>],
         end_state: &VoiceEndState,
+        mut before_despawn: impl FnMut(&SourceWorld, usize),
     ) {
         for source_i in (0..world.vol.len()).rev() {
             let natural_finish = match world.state[source_i] {
@@ -77,6 +79,8 @@ impl SourceLifecycleSystem {
                     end_state.mark(id.index, reason);
                 }
                 emitters.remove_voice(spatial.emitter_slots()[source_i], emitter_release);
+                // ボイスが持つ資源 (雛形から作ったエフェクト) を回収する。
+                before_despawn(world, source_i);
                 world.despawn_by_dense_index(source_i);
                 spatial.swap_remove(source_i);
             }

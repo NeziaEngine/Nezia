@@ -231,6 +231,11 @@ impl SoundEngine {
 
         // サウンドオブジェクト (Clip) の定義表。メインが書き、サウンドスレッドが読む。
         let (clip_table, clip_reader) = crate::sound_object::ClipTable::new();
+        let (chain_table, chain_reader) = crate::sound_object::ChainTable::new();
+        let sound_object_reader = crate::sound_object::SoundObjectReader {
+            clips: clip_reader,
+            chains: chain_reader,
+        };
 
         // Phase 3-2: Mixer Snapshot のレジストリ snapshot を作成。
         let shared_snapshots: Arc<ArcSwap<Vec<Option<Arc<Snapshot>>>>> =
@@ -273,7 +278,9 @@ impl SoundEngine {
         // capacity 増加は audio thread 側で起こさない設計。
         let emitter_world = EmitterWorld::new(config.max_emitters);
         let emitter_results = EmitterResults::new(config.max_emitters);
+        let voice_effects = crate::effect::VoiceEffectPool::new();
         let audio_thread_static_bytes = (bus_world.memory_bytes()
+            + voice_effects.memory_bytes()
             + source_world.memory_bytes()
             + spatial_world.memory_bytes()
             + effect_world.memory_bytes()
@@ -299,9 +306,10 @@ impl SoundEngine {
             spatial_world,
             effect_world,
             effect_worlds,
+            voice_effects,
             shared_buffers_clone,
             shared_curves_clone,
-            clip_reader,
+            sound_object_reader,
             shared_snapshots_clone,
             live_params_audio,
             master_bus_id,
@@ -346,7 +354,7 @@ impl SoundEngine {
             send_slots: SendIdAllocator::new(),
             source_sends: vec![None; crate::bus::MAX_SENDS],
             container_world: ContainerWorld::new(),
-            sound_objects: crate::sound_object::SoundObjectWorld::new(clip_table),
+            sound_objects: crate::sound_object::SoundObjectWorld::new(clip_table, chain_table),
             compressor_owners: HashMap::new(),
             live_params,
             callbacks: CallbackRegistry::with_capacity(config.max_sources),

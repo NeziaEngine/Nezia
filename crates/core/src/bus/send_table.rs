@@ -176,6 +176,32 @@ impl<const CAP: usize> SendTable<CAP> {
         true
     }
 
+    /// ID を持たない Send を追加する (Clip の雛形から作るもの)。`id` は `INVALID` になり、
+    /// 逆引きには載らない。行の swap_remove では `is_valid()` で読み飛ばされる。
+    pub(crate) fn add_anonymous(
+        &mut self,
+        owner_dense: usize,
+        dest_dense: u32,
+        dest_kind: u8,
+        gain: f32,
+        position: u8,
+    ) -> bool {
+        if owner_dense >= self.count.len() {
+            return false;
+        }
+        let count = self.count[owner_dense] as usize;
+        if count >= CAP {
+            return false;
+        }
+        self.dest_dense[owner_dense][count] = dest_dense;
+        self.gain[owner_dense][count] = gain;
+        self.position[owner_dense][count] = position;
+        self.dest_kind[owner_dense][count] = dest_kind;
+        self.id[owner_dense][count] = SendId::INVALID;
+        self.count[owner_dense] = (count + 1) as u8;
+        true
+    }
+
     /// `SendId` で Send を削除する。stale (generation 不一致) または未存在で `false`。
     pub(crate) fn remove_by_id(&mut self, id: SendId) -> bool {
         let Some((owner_dense, slot)) = self.resolve(id) else {

@@ -1,8 +1,8 @@
 //! サウンドオブジェクト (Clip / Random Container) の公開 API。
 //! 設計は `docs/design/core/sound-object.md`。
 //!
-//! Clip は「鳴り方」(音量・ピッチ・ループ・優先度・バス・3D) を持つ定義で、登録時に
-//! サウンドスレッドと共有する定義表へ書かれる。再生 (`play_sound`) が送るのは
+//! Clip は「鳴り方」(音量・ピッチ・ループ・優先度・バス・3D・エフェクトと Send の雛形) を
+//! 持つ定義で、登録時にサウンドスレッドと共有する定義表へ書かれる。再生 (`play_sound`) が送るのは
 //! 「どのエミッターで、どの Clip を鳴らすか」のコマンド 1 件だけ。
 
 use std::ffi::c_void;
@@ -18,7 +18,7 @@ use super::callback_registry::CallbackKind;
 use super::source_api::NativeFinishFn;
 
 impl SoundEngine {
-    /// Clip を登録する。バッファ・出力バスが無効なら `None`。
+    /// Clip を登録する。バッファ・出力バス・Send の送り先バスが無効なら `None`。
     #[must_use]
     pub fn register_clip(&mut self, params: &ClipParams) -> Option<SoundId> {
         self.register_clips(std::slice::from_ref(params))
@@ -33,9 +33,10 @@ impl SoundEngine {
         let valid: Vec<bool> = params
             .iter()
             .map(|p| {
+                let bus_ok = |b: EntityId| self.bus_routing.resolve_dense(b).is_some();
                 self.buffer_pool.resolve(p.buffer).is_some()
-                    && p.output_bus
-                        .is_none_or(|b| self.bus_routing.resolve_dense(b).is_some())
+                    && p.output_bus.is_none_or(bus_ok)
+                    && p.sends.iter().flatten().all(|s| bus_ok(s.bus))
             })
             .collect();
         let ok: Vec<ClipParams> = params

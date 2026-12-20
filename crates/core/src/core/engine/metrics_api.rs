@@ -83,6 +83,7 @@ impl SoundEngine {
             dropped_play_calls: self.metrics.dropped_play_calls.load(Ordering::Relaxed),
             command_queue_full: self.metrics.command_queue_full.load(Ordering::Relaxed),
             notification_queue_full: self.metrics.notification_queue_full.load(Ordering::Relaxed),
+            dropped_clip_effects: self.metrics.dropped_clip_effects.load(Ordering::Relaxed),
         }
     }
 

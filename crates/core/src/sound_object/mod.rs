@@ -6,16 +6,65 @@
 //! - **Clip の定義表** (`ClipTable`): 1 件 64 B の [`ClipDef`] を 256 件ずつのチャンクに分け、
 //!   `ArcSwap` でサウンドスレッドと共有する。再生コマンドは「どの Clip を鳴らすか」だけを運び、
 //!   鳴り方 (音量・ピッチ・ループ・優先度・バス・3D) はサウンドスレッドが定義表から読む。
+//! - **エフェクト / Send の雛形** (`ChainTable`): 雛形を持つ Clip だけが 1 件 ([`ChainDef`]) を
+//!   使う。サウンドスレッドは発音時に雛形からエフェクトと Send を作り、ボイスの終了時に回収する。
 
 mod table;
 mod world;
 
-pub(crate) use table::{ClipTable, ClipTableReader};
+pub(crate) use table::{ChainTable, ChunkTableReader, ClipTable};
 pub(crate) use world::SoundObjectWorld;
 
 use crate::buffer_pool::BufferId;
+use crate::bus::SendPosition;
+use crate::effect::MAX_EFFECTS_PER_SOURCE;
 use crate::entity::EntityId;
+use crate::source::MAX_SENDS_PER_SOURCE;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
+
+/// サウンドスレッドが読む表一式 (Clip の定義と、エフェクト / Send の雛形)。
+#[derive(Clone)]
+pub(crate) struct SoundObjectReader {
+    pub clips: ChunkTableReader<ClipDef>,
+    pub chains: ChunkTableReader<ChainDef>,
+}
+
+/// Clip 1 件あたりのエフェクトの上限 (ボイスのエフェクトチェーンの長さと同じ)。
+pub const MAX_CLIP_EFFECTS: usize = MAX_EFFECTS_PER_SOURCE;
+/// Clip 1 件あたりの Send の上限 (ボイスの Send の本数と同じ)。
+pub const MAX_CLIP_SENDS: usize = MAX_SENDS_PER_SOURCE;
+
+/// Clip のエフェクトの雛形。ボイスの Pre-Spatial (モノラル) チェーンに入る。
+///
+/// ボイスに挿せる種類だけを持つ (Reverb / Compressor / Limiter はバス専用。Aux バスへの
+/// Send で使う)。発音ごとにサウンドスレッドが作り、ボイスの終了時に回収する。
+/// 作られたエフェクトをゲーム側から 1 つずつ操作する API は無い (変化させたい場合は
+/// バスのエフェクトか Snapshot を使う)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ClipEffect {
+    Lpf {
+        cutoff_hz: f32,
+        q: f32,
+    },
+    Hpf {
+        cutoff_hz: f32,
+        q: f32,
+    },
+    PeakingEq {
+        center_hz: f32,
+        q: f32,
+        gain_db: f32,
+    },
+}
+
+/// Clip の Send (Aux Send) の雛形。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipSend {
+    /// 送り先のバス。発音時に消えていれば、その Send だけ省く。
+    pub bus: EntityId,
+    pub gain: f32,
+    pub position: SendPosition,
+}
 
 /// サウンドオブジェクト (Clip / Container) のハンドル。
 #[repr(C)]
@@ -51,6 +100,10 @@ pub struct ClipParams {
     pub output_bus: Option<EntityId>,
     /// 3D 設定。`None` なら 2D。
     pub spatial: Option<ClipSpatial>,
+    /// エフェクトの雛形 (前詰め)。`add_effect` で追加する。
+    pub effects: [Option<ClipEffect>; MAX_CLIP_EFFECTS],
+    /// Send の雛形 (前詰め)。`add_send` で追加する。
+    pub sends: [Option<ClipSend>; MAX_CLIP_SENDS],
 }
 
 impl ClipParams {
@@ -65,14 +118,71 @@ impl ClipParams {
             priority: 128,
             output_bus: None,
             spatial: None,
+            effects: [None; MAX_CLIP_EFFECTS],
+            sends: [None; MAX_CLIP_SENDS],
         }
     }
+
+    /// エフェクトの雛形を末尾に足す。上限 (`MAX_CLIP_EFFECTS`) なら `false`。
+    #[must_use]
+    pub fn add_effect(&mut self, effect: ClipEffect) -> bool {
+        push_first_free(&mut self.effects, effect)
+    }
+
+    /// Send の雛形を末尾に足す。上限 (`MAX_CLIP_SENDS`) なら `false`。
+    #[must_use]
+    pub fn add_send(&mut self, send: ClipSend) -> bool {
+        push_first_free(&mut self.sends, send)
+    }
+
+    pub(crate) fn has_chain(&self) -> bool {
+        self.effects.iter().any(Option::is_some) || self.sends.iter().any(Option::is_some)
+    }
 }
+
+fn push_first_free<T>(slots: &mut [Option<T>], v: T) -> bool {
+    match slots.iter_mut().find(|s| s.is_none()) {
+        Some(s) => {
+            *s = Some(v);
+            true
+        }
+        None => false,
+    }
+}
+
+/// サウンドスレッドと共有するエフェクト / Send の雛形 (雛形を持つ Clip だけが使う)。
+///
+/// 雛形の数はボイス側の上限 (チェーン 4 段・Send 4 本) で決まっているので、範囲ではなく
+/// 固定長の 1 件にまとめる (空き件の再利用が単純で、断片化しない)。`owner` は持ち主の
+/// Clip。表の件が再利用された直後に古い再生が読んでも、持ち主が違えば雛形を使わない。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ChainDef {
+    pub owner: SoundId,
+    pub effects: [Option<ClipEffect>; MAX_CLIP_EFFECTS],
+    pub sends: [Option<ClipSend>; MAX_CLIP_SENDS],
+}
+
+impl ChainDef {
+    pub(crate) const EMPTY: Self = Self {
+        owner: SoundId {
+            index: u32::MAX,
+            generation: 0,
+        },
+        effects: [None; MAX_CLIP_EFFECTS],
+        sends: [None; MAX_CLIP_SENDS],
+    };
+}
+
+// 8 (owner) + 16 × 4 (エフェクト) + 16 × 4 (Send)。
+const _: () = assert!(std::mem::size_of::<ChainDef>() <= 136);
+
+/// `ClipDef::chain` の「雛形なし」。
+pub(crate) const CHAIN_NONE: u32 = u32::MAX;
 
 /// サウンドスレッドと共有する Clip の定義。**1 件 64 B 以内** (キャッシュライン 1 本)。
 ///
 /// 再生時は 1 件をランダムに引いて全フィールドを使うので、SoA ではなく 1 件をまとめて置く
-/// (`ecs.md`「データ構造の使い分け」)。エフェクト / Send の雛形の範囲とコーンは 9c-2 / 12 で使う。
+/// (`ecs.md`「データ構造の使い分け」)。コーンは 13 で使う。
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ClipDef {
@@ -95,8 +205,10 @@ pub(crate) struct ClipDef {
     /// カスタムカーブの ID (index / generation)。サウンドスレッドでは使わず、メインが
     /// 再生時に検証して解決済みの index をコマンドに載せる。
     pub curve: AttenuationCurveId,
-    /// 予約: コーン (半角 cos ×2 を i16、外側の音量 / LPF を u8)、エフェクト / Send の範囲。
-    pub _reserved: [u8; 8],
+    /// エフェクト / Send の雛形の位置 (`ChainTable`)。雛形が無ければ [`CHAIN_NONE`]。
+    pub chain: u32,
+    /// 予約: コーン。
+    pub _reserved: [u8; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<ClipDef>() <= 64);
@@ -128,10 +240,16 @@ impl ClipDef {
             index: u32::MAX,
             generation: 0,
         },
-        _reserved: [0; 8],
+        chain: CHAIN_NONE,
+        _reserved: [0; 4],
     };
 
-    pub(crate) fn from_params(p: &ClipParams, generation: u32, master: EntityId) -> Self {
+    pub(crate) fn from_params(
+        p: &ClipParams,
+        generation: u32,
+        master: EntityId,
+        chain: u32,
+    ) -> Self {
         let mut flags = 0;
         if p.looping {
             flags |= CLIP_FLAG_LOOP;
@@ -145,6 +263,7 @@ impl ClipDef {
             volume: p.volume,
             pitch: p.pitch,
             output_bus: p.output_bus.unwrap_or(master),
+            chain,
             ..Self::EMPTY
         };
         if let Some(s) = p.spatial {
