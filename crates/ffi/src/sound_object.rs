@@ -12,8 +12,8 @@ use crate::types::{
     NeziaResult,
 };
 use nezia_core::{
-    ClipEffect, ClipParams, ClipSend, ClipSpatial, MAX_CLIP_EFFECTS, MAX_CLIP_SENDS, SendPosition,
-    SoundId,
+    ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
+    MAX_CLIP_SENDS, SendPosition, SoundId,
 };
 
 /// サウンドオブジェクトのハンドル (`core::SoundId` の ABI ミラー)。
@@ -87,21 +87,34 @@ impl NeziaClipEffect {
     }
 }
 
+/// `NeziaClipSend::target_kind` の値。
+pub const NEZIA_CLIP_SEND_TO_BUS: u8 = 0;
+/// `target` は Compressor のエフェクト ID (`NeziaEffectId` と同じ index / generation)。
+pub const NEZIA_CLIP_SEND_TO_COMPRESSOR_SIDECHAIN: u8 = 1;
+
 /// Clip の Send の雛形 (`core::ClipSend` の ABI 版)。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct NeziaClipSend {
-    pub bus: NeziaEntityId,
+    /// 送り先。`target_kind` に応じてバスの ID か Compressor のエフェクト ID。
+    pub target: NeziaEntityId,
     pub gain: f32,
     /// 0 = Pre-Fader / 1 = Post-Fader。
     pub position: u8,
-    pub _pad: [u8; 3],
+    /// `NEZIA_CLIP_SEND_TO_BUS` / `NEZIA_CLIP_SEND_TO_COMPRESSOR_SIDECHAIN`。
+    pub target_kind: u8,
+    pub _pad: [u8; 2],
 }
 
 impl NeziaClipSend {
     fn to_core(self) -> Option<ClipSend> {
+        let id = self.target.to_core();
         Some(ClipSend {
-            bus: self.bus.to_core(),
+            target: match self.target_kind {
+                NEZIA_CLIP_SEND_TO_BUS => ClipSendTarget::Bus(id),
+                NEZIA_CLIP_SEND_TO_COMPRESSOR_SIDECHAIN => ClipSendTarget::CompressorSidechain(id),
+                _ => return None,
+            },
             gain: self.gain,
             position: SendPosition::from_u8(self.position)?,
         })
@@ -315,13 +328,14 @@ mod tests {
 
     fn params() -> NeziaClipParams {
         let send = NeziaClipSend {
-            bus: NeziaEntityId {
+            target: NeziaEntityId {
                 index: 1,
                 generation: 0,
             },
             gain: 0.5,
             position: 1,
-            _pad: [0; 3],
+            target_kind: NEZIA_CLIP_SEND_TO_BUS,
+            _pad: [0; 2],
         };
         NeziaClipParams {
             buffer: NeziaBufferId {
@@ -392,6 +406,11 @@ mod tests {
         p.send_count = 1;
         p.sends[0].position = 7;
         assert!(p.to_core().is_none(), "不正なタップ位置");
+
+        let mut p = params();
+        p.send_count = 1;
+        p.sends[0].target_kind = 9;
+        assert!(p.to_core().is_none(), "未知の送り先種別");
 
         let mut p = params();
         p.effect_count = MAX_CLIP_EFFECTS as u8 + 1;

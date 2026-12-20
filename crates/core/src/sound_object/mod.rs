@@ -17,7 +17,7 @@ pub(crate) use world::SoundObjectWorld;
 
 use crate::buffer_pool::BufferId;
 use crate::bus::SendPosition;
-use crate::effect::MAX_EFFECTS_PER_SOURCE;
+use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
 use crate::entity::EntityId;
 use crate::source::MAX_SENDS_PER_SOURCE;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
@@ -57,11 +57,21 @@ pub enum ClipEffect {
     },
 }
 
-/// Clip の Send (Aux Send) の雛形。
+/// Clip の Send の送り先。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ClipSendTarget {
+    /// バス (Aux Send)。
+    Bus(EntityId),
+    /// バスに挿した Compressor の sidechain 入力 (ダッキングのトリガー)。
+    /// 発音時に sidechain 駆動が自動で有効になる。
+    CompressorSidechain(EffectId),
+}
+
+/// Clip の Send の雛形。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClipSend {
-    /// 送り先のバス。発音時に消えていれば、その Send だけ省く。
-    pub bus: EntityId,
+    /// 送り先。発音時に消えていれば、その Send だけ省く。
+    pub target: ClipSendTarget,
     pub gain: f32,
     pub position: SendPosition,
 }
@@ -173,8 +183,8 @@ impl ChainDef {
     };
 }
 
-// 8 (owner) + 16 × 4 (エフェクト) + 16 × 4 (Send)。
-const _: () = assert!(std::mem::size_of::<ChainDef>() <= 136);
+// 8 (owner) + 16 × 4 (エフェクト) + 20 × 4 (Send)。
+const _: () = assert!(std::mem::size_of::<ChainDef>() <= 152);
 
 /// `ClipDef::chain` の「雛形なし」。
 pub(crate) const CHAIN_NONE: u32 = u32::MAX;

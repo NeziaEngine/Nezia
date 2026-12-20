@@ -8,11 +8,15 @@
 //! これは daemon CONCEPT.md「ステートフル長寿命 SoundEngine」を、スレッド境界の
 //! 制約 (リアルタイムオーディオ + !Send) と両立させる最小構成である。
 
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::time::Duration;
 
 use crossbeam_channel::{RecvTimeoutError, Sender, unbounded};
-use nezia_core::{BufferId, ContainerId, EntityId, Notification, SoundEngine, SpawnSpatialInit};
+use nezia_core::{
+    AttenuationCurveId, BufferId, ClipSpatial, EmitterOverride, EntityId, Notification,
+    SoundEngine, SoundId,
+};
 use tokio::sync::{broadcast, oneshot};
 
 use crate::mixer::{self, MixerState};
@@ -64,10 +68,10 @@ enum EngineRequest {
     },
     CreateContainer {
         children: Vec<BufferId>,
-        reply: oneshot::Sender<Option<ContainerId>>,
+        reply: oneshot::Sender<Option<SoundId>>,
     },
     PlayContainer {
-        container: ContainerId,
+        container: SoundId,
         volume: f32,
         pitch: f32,
         looping: bool,
@@ -75,7 +79,7 @@ enum EngineRequest {
         reply: oneshot::Sender<PlayReply>,
     },
     DestroyContainer {
-        container: ContainerId,
+        container: SoundId,
         reply: oneshot::Sender<bool>,
     },
 }
@@ -184,7 +188,7 @@ impl EngineHandle {
     pub async fn create_container(
         &self,
         children: Vec<BufferId>,
-    ) -> Result<Option<ContainerId>, EngineError> {
+    ) -> Result<Option<SoundId>, EngineError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(EngineRequest::CreateContainer { children, reply })
@@ -195,7 +199,7 @@ impl EngineHandle {
     /// Container から子を 1 つ選んで再生する。
     pub async fn play_container(
         &self,
-        container: ContainerId,
+        container: SoundId,
         volume: f32,
         pitch: f32,
         looping: bool,
@@ -216,7 +220,7 @@ impl EngineHandle {
     }
 
     /// Container を破棄する。
-    pub async fn destroy_container(&self, container: ContainerId) -> Result<bool, EngineError> {
+    pub async fn destroy_container(&self, container: SoundId) -> Result<bool, EngineError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(EngineRequest::DestroyContainer { container, reply })
@@ -301,30 +305,11 @@ fn run_loop(
         });
     };
     let mut mixer_state: Option<MixerState> = None;
-    // Play (clip 付き) がソースに生やしたエフェクト。ソース despawn 後に
-    // remove_effect で回収する (core は source 対象エフェクトを自動解放しない)。
-    let mut clip_effects: std::collections::HashMap<EntityId, Vec<nezia_core::EffectId>> =
-        std::collections::HashMap::new();
-    // streaming としてロードした BufferId の集合。Play 時に先頭シークと
-    // ループフラグ設定 (worker 責務のため source looping と別系統) を行う。
-    let mut streaming_buffers: std::collections::HashSet<BufferId> =
-        std::collections::HashSet::new();
-    // Play (clip の Custom Curve 付き) がソースに紐付けたカーブ。despawn 後に
-    // destroy_attenuation_curve で回収する (clip_effects と同じパターン)。
-    let mut clip_curves: std::collections::HashMap<EntityId, nezia_core::AttenuationCurveId> =
-        std::collections::HashMap::new();
+    let mut res = Resources::default();
     loop {
         match rx.recv_timeout(POLL_INTERVAL) {
             Ok(req) => {
-                handle(
-                    engine,
-                    master,
-                    &mut mixer_state,
-                    &mut clip_effects,
-                    &mut clip_curves,
-                    &mut streaming_buffers,
-                    req,
-                );
+                handle(engine, master, &mut mixer_state, &mut res, req);
                 // 終了したソースのスロット回収 / コールバック処理。
                 poll(engine);
             }
@@ -332,97 +317,98 @@ fn run_loop(
             // 全 Sender が drop された (daemon 終了) → ループを抜けてエンジンを破棄。
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        reap_clip_resources(engine, &mut clip_effects, &mut clip_curves, &mut despawn_rx);
+        reap_clip_resources(engine, &mut res, &mut despawn_rx);
     }
 }
 
-/// ClipParams から spawn 時パラメータ (priority, SpawnSpatialInit) を組み立てる。
+/// エンジンスレッドが持つ、再生のために登録した資源。
+#[derive(Default)]
+struct Resources {
+    /// Play が 1 回ごとに登録した Clip (と Custom Curve)。ボイスの終了で解除する。
+    play_clips: HashMap<EntityId, (SoundId, Option<AttenuationCurveId>)>,
+    /// CreateContainer が登録した Random Container と、その子の Clip。
+    containers: HashMap<SoundId, Vec<SoundId>>,
+    /// streaming としてロードした BufferId の集合。Play 時に先頭シークと
+    /// ループフラグ設定 (worker 責務のため source looping と別系統) を行う。
+    streaming_buffers: HashSet<BufferId>,
+}
+
+/// Play の要求から core の Clip 定義を組み立てる。カスタムカーブを作った場合はそれも返す
+/// (登録の解除と一緒に破棄する)。
 ///
 /// proto3 のゼロ値と実用デフォルトのずれをここで吸収する:
 /// - priority 0 はデフォルト 128 として扱う (proto コメントに明記)
 /// - min/max_distance / rolloff の 0 は core のデフォルト値に置き換える
-fn clip_spawn_params(
+fn clip_params(
     engine: &mut SoundEngine,
+    buffer: BufferId,
+    looping: bool,
+    bus: EntityId,
     clip: Option<&ClipParams>,
-) -> (u8, SpawnSpatialInit, Option<nezia_core::AttenuationCurveId>) {
-    let Some(clip) = clip else {
-        return (PREVIEW_PRIORITY, SpawnSpatialInit::NONE, None);
+) -> (nezia_core::ClipParams, Option<AttenuationCurveId>) {
+    let mut p = nezia_core::ClipParams {
+        looping,
+        output_bus: Some(bus),
+        ..nezia_core::ClipParams::new(buffer)
     };
-    let priority = if clip.priority == 0 {
+    let Some(clip) = clip else {
+        return (p, None);
+    };
+    p.priority = if clip.priority == 0 {
         PREVIEW_PRIORITY
     } else {
         clip.priority.min(255) as u8
     };
-    let (spatial, curve) = match &clip.spatial {
-        None => (SpawnSpatialInit::NONE, None),
-        Some(s) => {
-            use crate::proto::v1::AttenuationModel as ProtoModel;
-            use nezia_core::AttenuationModel;
-            // Custom はカーブ生成に成功した場合のみ有効化する。制御点不足
-            // (2 点未満) や MAX_CURVES 枯渇時は InverseDistance へフォールバック
-            // (エラーで再生を止めるほどのことではない)。
-            let mut curve = None;
-            let model = match ProtoModel::try_from(s.model) {
-                Ok(ProtoModel::None) => AttenuationModel::None,
-                Ok(ProtoModel::Linear) => AttenuationModel::Linear,
-                Ok(ProtoModel::Exponential) => AttenuationModel::Exponential,
-                Ok(ProtoModel::Custom) if s.curve_points.len() >= 2 => {
-                    match engine.create_attenuation_curve(&s.curve_points) {
-                        Some(id) => {
-                            curve = Some(id);
-                            AttenuationModel::Custom
-                        }
-                        None => AttenuationModel::InverseDistance,
+    let mut curve = None;
+    if let Some(s) = &clip.spatial {
+        use crate::proto::v1::AttenuationModel as ProtoModel;
+        use nezia_core::AttenuationModel;
+        // Custom はカーブ生成に成功した場合のみ有効化する。制御点不足
+        // (2 点未満) や MAX_CURVES 枯渇時は InverseDistance へフォールバック
+        // (エラーで再生を止めるほどのことではない)。
+        let model = match ProtoModel::try_from(s.model) {
+            Ok(ProtoModel::None) => AttenuationModel::None,
+            Ok(ProtoModel::Linear) => AttenuationModel::Linear,
+            Ok(ProtoModel::Exponential) => AttenuationModel::Exponential,
+            Ok(ProtoModel::Custom) if s.curve_points.len() >= 2 => {
+                match engine.create_attenuation_curve(&s.curve_points) {
+                    Some(id) => {
+                        curve = Some(id);
+                        AttenuationModel::Custom
                     }
+                    None => AttenuationModel::InverseDistance,
                 }
-                _ => AttenuationModel::InverseDistance,
-            };
-            let spatial = SpawnSpatialInit {
-                enabled: true,
-                model,
-                min_distance: if s.min_distance > 0.0 {
-                    s.min_distance
-                } else {
-                    1.0
-                },
-                max_distance: if s.max_distance > 0.0 {
-                    s.max_distance
-                } else {
-                    500.0
-                },
-                rolloff: if s.rolloff > 0.0 { s.rolloff } else { 1.0 },
-                doppler_level: s.doppler_level.clamp(0.0, 1.0),
-                ..SpawnSpatialInit::NONE
-            };
-            (spatial, curve)
-        }
-    };
-    (priority, spatial, curve)
+            }
+            _ => AttenuationModel::InverseDistance,
+        };
+        let or = |v: f32, d: f32| if v > 0.0 { v } else { d };
+        p.spatial = Some(ClipSpatial {
+            model,
+            min_distance: or(s.min_distance, 1.0),
+            max_distance: or(s.max_distance, 500.0),
+            rolloff: or(s.rolloff, 1.0),
+            doppler_level: s.doppler_level.clamp(0.0, 1.0),
+            curve,
+        });
+    }
+    (p, curve)
 }
 
-/// despawn したソースのクリップ資源 (エフェクト / Custom Curve) を回収する。
+/// 終了したボイスのために登録した Clip とカーブを解除する。
 ///
-/// 通知 → broadcast 経由で `VoiceEnded` を受け取り、該当ソースに
-/// 生やしたエフェクトを `remove_effect`、紐付けたカーブを
-/// `destroy_attenuation_curve` する。broadcast が Lagged した場合
+/// 通知 → broadcast 経由で `VoiceEnded` を受け取る。broadcast が Lagged した場合
 /// (容量 256 超のバースト) は取りこぼす可能性があるが、preview 用途の
 /// イベントレートでは実質発生しない。
 fn reap_clip_resources(
     engine: &mut SoundEngine,
-    clip_effects: &mut std::collections::HashMap<EntityId, Vec<nezia_core::EffectId>>,
-    clip_curves: &mut std::collections::HashMap<EntityId, nezia_core::AttenuationCurveId>,
+    res: &mut Resources,
     despawn_rx: &mut broadcast::Receiver<Notification>,
 ) {
     loop {
         match despawn_rx.try_recv() {
-            Ok(Notification::VoiceEnded { voice: id, .. }) => {
-                if let Some(ids) = clip_effects.remove(&id) {
-                    for effect in ids {
-                        let _ = engine.remove_effect(effect);
-                    }
-                }
-                if let Some(curve) = clip_curves.remove(&id) {
-                    let _ = engine.destroy_attenuation_curve(curve);
+            Ok(Notification::VoiceEnded { voice, .. }) => {
+                if let Some((sound, curve)) = res.play_clips.remove(&voice) {
+                    release_clip(engine, sound, curve);
                 }
             }
             Ok(_) => {}
@@ -432,14 +418,29 @@ fn reap_clip_resources(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+fn release_clip(engine: &mut SoundEngine, sound: SoundId, curve: Option<AttenuationCurveId>) {
+    let _ = engine.unregister_sound(sound);
+    if let Some(c) = curve {
+        let _ = engine.destroy_attenuation_curve(c);
+    }
+}
+
+fn resolve_bus(
+    master: EntityId,
+    mixer_state: Option<&MixerState>,
+    bus: Option<&str>,
+) -> Option<EntityId> {
+    match bus {
+        None | Some("") => Some(master),
+        Some(name) => mixer_state.and_then(|m| m.resolve(name)),
+    }
+}
+
 fn handle(
     engine: &mut SoundEngine,
     master: EntityId,
     mixer_state: &mut Option<MixerState>,
-    clip_effects: &mut std::collections::HashMap<EntityId, Vec<nezia_core::EffectId>>,
-    clip_curves: &mut std::collections::HashMap<EntityId, nezia_core::AttenuationCurveId>,
-    streaming_buffers: &mut std::collections::HashSet<BufferId>,
+    res: &mut Resources,
     req: EngineRequest,
 ) {
     match req {
@@ -461,7 +462,7 @@ fn handle(
                     .load_streaming(&path, opts)
                     .map_err(|e| e.to_string())
                     .inspect(|id| {
-                        streaming_buffers.insert(*id);
+                        res.streaming_buffers.insert(*id);
                     })
             } else {
                 engine.load(&path).map_err(|e| e.to_string())
@@ -478,56 +479,44 @@ fn handle(
             reply,
         } => {
             // バス名の解決。未指定は Master、指定はロード済みミキサーから引く。
-            let target_bus = match bus.as_deref() {
-                None | Some("") => Some(master),
-                Some(name) => mixer_state.as_ref().and_then(|m| m.resolve(name)),
-            };
-            let Some(target_bus) = target_bus else {
+            let Some(target_bus) = resolve_bus(master, mixer_state.as_ref(), bus.as_deref()) else {
                 let _ = reply.send(PlayReply::UnknownBus);
                 return;
             };
             // streaming バッファはリングが単一消費で前回再生の続きから読まれるため、
             // 再生のたびに先頭へシークする。ループも worker 責務 (EOF 巻き戻し) の
             // ため、source looping とは別にバッファ側フラグを毎回同期する。
-            if streaming_buffers.contains(&buffer) {
+            if res.streaming_buffers.contains(&buffer) {
                 engine.seek_streaming(buffer, 0);
                 engine.set_streaming_loop(buffer, looping);
             }
-            let (priority, spatial, curve) = clip_spawn_params(engine, clip.as_ref());
-            let handle = engine.play_with_handle(
-                buffer, volume, pitch, target_bus, looping, priority, spatial,
-            );
-            // Custom Attenuation Curve: spawn 成功後にソースへ紐付ける (コマンド
-            // キューは FIFO なので spawn より後に適用される)。ソース despawn 時に
-            // reaper が destroy する (MAX_CURVES=256 のリーク防止)。
-            if let Some(curve_id) = curve {
-                match handle {
-                    Some(source) if engine.set_source_attenuation_curve(source, Some(curve_id)) => {
-                        clip_curves.insert(source, curve_id);
-                    }
-                    _ => {
-                        // spawn 失敗 or 紐付け失敗: カーブだけ残さない。
-                        let _ = engine.destroy_attenuation_curve(curve_id);
-                    }
-                }
-            }
-            // クリップのエフェクト / Send を spawn 済みソースへ適用する。
-            if let (Some(source), Some(clip)) = (handle, clip.as_ref())
-                && !(clip.effects.is_empty() && clip.sends.is_empty())
+            // 要求ごとに Clip を登録して鳴らし、ボイスの終了で解除する (preview は再生のたびに
+            // 鳴り方が違うので、使い回しはしない)。
+            let (mut params, curve) =
+                clip_params(engine, buffer, looping, target_bus, clip.as_ref());
+            if let Some(clip) = clip.as_ref()
+                && let Err(msg) = mixer::clip_chain(clip, mixer_state.as_ref(), &mut params)
             {
-                match mixer::apply_clip(engine, source, clip, mixer_state.as_ref()) {
-                    Ok(ids) => {
-                        if !ids.is_empty() {
-                            clip_effects.insert(source, ids);
-                        }
-                    }
-                    Err(msg) => {
-                        // apply_clip がソース停止まで巻き戻し済み。curve は despawn
-                        // イベント経由の reaper が回収する。
-                        let _ = reply.send(PlayReply::ClipInvalid(msg));
-                        return;
-                    }
+                if let Some(c) = curve {
+                    let _ = engine.destroy_attenuation_curve(c);
                 }
+                let _ = reply.send(PlayReply::ClipInvalid(msg));
+                return;
+            }
+            let Some(sound) = engine.register_clip(&params) else {
+                if let Some(c) = curve {
+                    let _ = engine.destroy_attenuation_curve(c);
+                }
+                let _ = reply.send(PlayReply::Source(None));
+                return;
+            };
+            let global = engine.global_emitter();
+            let handle = engine.play_sound(sound, global, volume, pitch);
+            match handle {
+                Some(voice) => {
+                    res.play_clips.insert(voice, (sound, curve));
+                }
+                None => release_clip(engine, sound, curve),
             }
             let _ = reply.send(PlayReply::Source(handle));
         }
@@ -538,7 +527,23 @@ fn handle(
             let _ = reply.send(engine.stop_all());
         }
         EngineRequest::CreateContainer { children, reply } => {
-            let _ = reply.send(engine.create_random_container(&children));
+            // 子のバッファごとに既定の Clip を登録し、それを子に持つ Random Container を作る。
+            let params: Vec<_> = children
+                .iter()
+                .map(|&b| nezia_core::ClipParams::new(b))
+                .collect();
+            let clips: Option<Vec<SoundId>> = engine.register_clips(&params).into_iter().collect();
+            let container = clips.as_ref().and_then(|c| {
+                let id = engine.register_random(c)?;
+                res.containers.insert(id, c.clone());
+                Some(id)
+            });
+            if container.is_none() {
+                for c in clips.into_iter().flatten() {
+                    let _ = engine.unregister_sound(c);
+                }
+            }
+            let _ = reply.send(container);
         }
         EngineRequest::PlayContainer {
             container,
@@ -548,20 +553,45 @@ fn handle(
             bus,
             reply,
         } => {
-            let target_bus = match bus.as_deref() {
-                None | Some("") => Some(master),
-                Some(name) => mixer_state.as_ref().and_then(|m| m.resolve(name)),
-            };
-            let Some(target_bus) = target_bus else {
+            let Some(target_bus) = resolve_bus(master, mixer_state.as_ref(), bus.as_deref()) else {
                 let _ = reply.send(PlayReply::UnknownBus);
                 return;
             };
-            let handle =
-                engine.play_container_with_handle(container, volume, pitch, target_bus, looping);
+            if !res.containers.contains_key(&container) {
+                let _ = reply.send(PlayReply::Source(None));
+                return;
+            }
+            // ループと出力バスは再生ごとに違うので、この再生だけのエミッターに上書きとして載せ、
+            // 鳴らしたらすぐ破棄する (ボイスは最後まで鳴る。撃ちっぱなしの再生)。
+            let Some(emitter) = engine.create_emitter() else {
+                let _ = reply.send(PlayReply::Source(None));
+                return;
+            };
+            let over = EmitterOverride {
+                looping: Some(looping),
+                output_bus: Some(target_bus),
+                ..Default::default()
+            };
+            let handle = if engine.set_emitter_override(emitter, &over) {
+                engine.play_sound(container, emitter, volume, pitch)
+            } else {
+                None
+            };
+            let _ = engine.destroy_emitter(emitter, false);
             let _ = reply.send(PlayReply::Source(handle));
         }
         EngineRequest::DestroyContainer { container, reply } => {
-            let _ = reply.send(engine.destroy_container(container));
+            let ok = match res.containers.remove(&container) {
+                Some(children) => {
+                    let ok = engine.unregister_sound(container);
+                    for c in children {
+                        let _ = engine.unregister_sound(c);
+                    }
+                    ok
+                }
+                None => false,
+            };
+            let _ = reply.send(ok);
         }
         EngineRequest::LoadMixer { def, reply } => {
             // 再ロード: 既存構成を破棄してから構築する (hot reload は 0.2.0 非対応)。
