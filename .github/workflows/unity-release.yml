@@ -3,11 +3,16 @@ name: Unity Release
 # nezia-ffi をマルチプラットフォームでビルドし、生成された C# バインディングと
 # ネイティブライブラリを別リポジトリ (Nezia.Unity) に PR として送り込むワークフロー。
 #
+# 認証: GitHub App のインストールトークン (実行ごとに発行、1 時間で失効)。
+#   App の権限は Repository permissions の Contents: Read and write +
+#   Pull requests: Read and write のみ。対象リポジトリ (Nezia.Unity) だけにインストールする。
+#   発行時にも contents / pull-requests の write に絞る (downscope)。
+#
 # 必要な secret:
-#   NEZIA_UNITY_PR_TOKEN — 対象リポジトリへの push / PR 作成権限を持つ PAT。
-#                          fine-grained token なら Contents:Write + Pull requests:Write。
+#   NEZIA_UNITY_APP_PRIVATE_KEY — GitHub App の秘密鍵 (.pem の中身)。
 #
 # 必要な variable (Repository / Organization variables):
+#   NEZIA_UNITY_APP_CLIENT_ID — GitHub App の Client ID。
 #   NEZIA_UNITY_REPO — 対象リポジトリ (default: ${{ github.repository_owner }}/Nezia.Unity)
 #   NEZIA_UNITY_BASE_BRANCH — タグ push 時の PR の base ブランチ (default: main)
 #
@@ -301,10 +306,23 @@ jobs:
             pr_branch="automation/nezia-core-$base_branch"
           fi
           echo "target_repo=$target_repo" >> "$GITHUB_OUTPUT"
+          echo "target_owner=${target_repo%%/*}" >> "$GITHUB_OUTPUT"
+          echo "target_name=${target_repo#*/}" >> "$GITHUB_OUTPUT"
           echo "base_branch=$base_branch" >> "$GITHUB_OUTPUT"
           short_sha="${GITHUB_SHA::7}"
           echo "pr_branch=$pr_branch" >> "$GITHUB_OUTPUT"
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Issue GitHub App token for Nezia.Unity
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.NEZIA_UNITY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.NEZIA_UNITY_APP_PRIVATE_KEY }}
+          owner: ${{ steps.cfg.outputs.target_owner }}
+          repositories: ${{ steps.cfg.outputs.target_name }}
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Checkout source repo (for commit metadata)
         uses: actions/checkout@v4
@@ -315,7 +333,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ steps.cfg.outputs.target_repo }}
-          token: ${{ secrets.NEZIA_UNITY_PR_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
           path: target
           ref: ${{ steps.cfg.outputs.base_branch }}
           fetch-depth: 0
@@ -440,7 +458,7 @@ jobs:
         shell: bash
         working-directory: target
         env:
-          GH_TOKEN: ${{ secrets.NEZIA_UNITY_PR_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
           branch="${{ steps.cfg.outputs.pr_branch }}"
