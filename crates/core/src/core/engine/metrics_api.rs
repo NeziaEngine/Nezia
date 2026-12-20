@@ -143,7 +143,8 @@ impl SoundEngine {
         let effects_bytes = self.effect_slots.memory_bytes() as u64 + compressor_owners_bytes;
 
         // ── graph_bytes: バス routing / send / snapshot / curve / container / callbacks /
-        //                 SPSC リング (command/event/capture) + audio thread 側 World 全体 ──
+        //                 SPSC リング (command/event/capture) + audio thread 側 World 全体 +
+        //                 プロファイラ triple buffer (有効化後のみ) ──
         let command_ring_bytes = (COMMAND_RING_CAPACITY * std::mem::size_of::<Command>()) as u64;
         let event_ring_bytes =
             (self.event_consumer.capacity().get() * std::mem::size_of::<Event>()) as u64;
@@ -157,7 +158,12 @@ impl SoundEngine {
             + command_ring_bytes
             + event_ring_bytes
             + self.capture_ring_bytes
-            + self.audio_thread_static_bytes;
+            + self.audio_thread_static_bytes
+            + self
+                .profiler_host
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .allocated_bytes();
 
         NeziaMemoryStats {
             heap_bytes_in_use: heap_in_use,

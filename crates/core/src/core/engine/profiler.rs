@@ -8,10 +8,17 @@
 //! ガードレール:
 //! - publish は `enabled` フラグ (AtomicBool) で丸ごとゲートする。プロファイラ
 //!   OFF のとき、サウンドスレッドの追加コストは atomic load 1 回のみ。
-//! - 全バッファは初期化時に容量を確保し、publish 経路で再確保しない。
+//! - triple buffer は **初回 enable 時にメインスレッドで確保** し (遅延確保)、
+//!   容量 1 の SPSC リングでサウンドスレッドへ引き渡す。プロファイラを一度も
+//!   使わないゲームではフレーム領域を確保しない。
+//! - 確保後は publish 経路で再確保・解放しない (capacity 済み Vec への clear + push、
+//!   disable しても保持し、解放はエンジン破棄時のみ)。
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+
+use ringbuf::HeapRb;
+use ringbuf::traits::{Consumer, Producer, Split};
 
 use crate::bus::{BusWorld, MAX_BUSES};
 use crate::snapshot::ActiveSnapshot;
@@ -60,7 +67,7 @@ pub struct ProfilerSource {
 }
 
 /// サウンドスレッドが publish する 1 フレームぶんの一貫スナップショット。
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ProfilerFrame {
     /// マスター出力 (soft limiter 後) の callback 内 max |sample|。ch 0 / 1。
     /// モノラルデバイスでは [0] のみ有効。
@@ -75,7 +82,38 @@ pub struct ProfilerFrame {
     pub sources: Vec<ProfilerSource>,
 }
 
+/// `Vec::clone` は capacity を引き継がない (len ぶんしか確保しない) ため、
+/// derive ではなく capacity を保つ Clone を実装する。`triple_buffer` は初期値を
+/// clone して 3 スロットを作るので、これがないと事前確保が無効になり、
+/// サウンドスレッドの初回 publish で再確保が起きる。
+impl Clone for ProfilerFrame {
+    fn clone(&self) -> Self {
+        let mut buses = Vec::with_capacity(self.buses.capacity());
+        buses.extend_from_slice(&self.buses);
+        let mut sources = Vec::with_capacity(self.sources.capacity());
+        sources.extend_from_slice(&self.sources);
+        Self {
+            master_peak: self.master_peak,
+            snapshot_fade_total: self.snapshot_fade_total,
+            snapshot_fade_remaining: self.snapshot_fade_remaining,
+            buses,
+            sources,
+        }
+    }
+}
+
 impl ProfilerFrame {
+    /// 容量 0 の空フレーム (ヒープ確保なし)。未確保時の読み口として返す。
+    fn empty() -> Self {
+        Self {
+            master_peak: [0.0; 2],
+            snapshot_fade_total: 0,
+            snapshot_fade_remaining: 0,
+            buses: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
     fn with_capacity(max_sources: usize) -> Self {
         Self {
             master_peak: [0.0; 2],
@@ -99,6 +137,92 @@ pub(crate) type ProfilerEnabled = Arc<AtomicBool>;
 pub(crate) fn build_profiler_buffer(max_sources: usize) -> (ProfilerFrameIn, ProfilerFrameOut) {
     let initial = ProfilerFrame::with_capacity(max_sources);
     triple_buffer::triple_buffer(&initial)
+}
+
+/// プロファイラ triple buffer 1 組 (3 スロット) が確保するヒープバイト数。
+#[must_use]
+pub(crate) fn profiler_buffer_bytes(max_sources: usize) -> u64 {
+    let per_slot = MAX_BUSES * std::mem::size_of::<ProfilerBus>()
+        + max_sources * std::mem::size_of::<ProfilerSource>();
+    (3 * per_slot) as u64
+}
+
+/// メインスレッド側のプロファイラ状態 (遅延確保の主体)。
+pub(crate) struct ProfilerHost {
+    /// 確保した `ProfilerFrameIn` をサウンドスレッドへ渡す容量 1 のリング。
+    install_tx: ringbuf::HeapProd<ProfilerFrameIn>,
+    /// 確保済みなら読み口。未確保の間は `None`。
+    output: Option<ProfilerFrameOut>,
+    /// 未確保時に返す空フレーム (容量 0)。
+    empty: ProfilerFrame,
+    max_sources: usize,
+}
+
+impl ProfilerHost {
+    /// 未確保なら triple buffer を確保してサウンドスレッドへ送る。2 回目以降は no-op。
+    pub(crate) fn ensure_allocated(&mut self) {
+        if self.output.is_some() {
+            return;
+        }
+        let (input, output) = build_profiler_buffer(self.max_sources);
+        // 容量 1 のリングへの送信は 1 度きりなので失敗しない。万一失敗しても
+        // input はここで (メインスレッド上で) 破棄され、未確保のまま扱う。
+        if self.install_tx.try_push(input).is_ok() {
+            self.output = Some(output);
+        }
+    }
+
+    /// 最新フレーム (newest-wins)。未確保なら空フレームを返す。
+    pub(crate) fn read(&mut self) -> &ProfilerFrame {
+        match self.output.as_mut() {
+            Some(output) => output.read(),
+            None => &self.empty,
+        }
+    }
+
+    /// 確保済みのフレーム領域 (バイト)。未確保なら 0。
+    #[must_use]
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        if self.output.is_some() {
+            profiler_buffer_bytes(self.max_sources)
+        } else {
+            0
+        }
+    }
+}
+
+/// サウンドスレッド側のプロファイラ状態。
+pub(crate) struct ProfilerSink {
+    install_rx: ringbuf::HeapCons<ProfilerFrameIn>,
+    input: Option<ProfilerFrameIn>,
+}
+
+impl ProfilerSink {
+    /// publish 先を返す。未受領ならリングから取り出す (move のみで alloc/free なし)。
+    /// メイン側の確保がまだ届いていなければ `None` (その callback は publish しない)。
+    pub(crate) fn input_mut(&mut self) -> Option<&mut ProfilerFrameIn> {
+        if self.input.is_none() {
+            self.input = self.install_rx.try_pop();
+        }
+        self.input.as_mut()
+    }
+}
+
+/// 遅延確保用のメイン/サウンド両側ハンドルを作る。フレーム領域はまだ確保しない。
+pub(crate) fn build_profiler_channel(max_sources: usize) -> (ProfilerHost, ProfilerSink) {
+    let (install_tx, install_rx) = HeapRb::<ProfilerFrameIn>::new(1).split();
+    (
+        ProfilerHost {
+            install_tx,
+            output: None,
+            empty: ProfilerFrame::empty(),
+            max_sources,
+        },
+        ProfilerSink {
+            install_rx,
+            input: None,
+        },
+    )
 }
 
 /// サウンドスレッド: 現在の状態を 1 フレームに詰めて publish する。
@@ -223,6 +347,54 @@ pub(crate) fn publish_profiler_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lazy_allocation_hands_buffer_to_sink_once() {
+        let (mut host, mut sink) = build_profiler_channel(4);
+        // 未確保: 何も確保されず、サウンドスレッド側も publish 先を持たない。
+        assert_eq!(host.allocated_bytes(), 0);
+        assert!(sink.input_mut().is_none());
+        assert!(host.read().buses.is_empty());
+        assert_eq!(host.read().sources.capacity(), 0);
+
+        host.ensure_allocated();
+        assert_eq!(host.allocated_bytes(), profiler_buffer_bytes(4));
+        // 2 回目は no-op (再確保しない)。
+        host.ensure_allocated();
+
+        let bus_world = BusWorld::new();
+        let source_world = SourceWorld::new();
+        let spatial_world = SpatialWorld::new();
+        let active = ActiveSnapshot::new();
+        let input = sink.input_mut().expect("installed after ensure_allocated");
+        publish_profiler_frame(
+            input,
+            &[0.25, -0.5],
+            2,
+            &bus_world,
+            &source_world,
+            &spatial_world,
+            &active,
+        );
+        let frame = host.read();
+        assert_eq!(frame.master_peak, [0.25, 0.5]);
+        assert_eq!(frame.buses.len(), 1);
+        // 3 スロットすべてが事前確保の capacity を持つ (Clone が capacity を保つ)。
+        assert!(frame.sources.capacity() >= 4);
+        assert!(frame.buses.capacity() >= MAX_BUSES);
+    }
+
+    #[test]
+    fn build_profiler_buffer_preallocates_every_slot() {
+        let (mut input, mut output) = build_profiler_buffer(8);
+        assert!(input.input_buffer_mut().sources.capacity() >= 8);
+        assert!(input.input_buffer_mut().buses.capacity() >= MAX_BUSES);
+        // publish で input/back を入れ替え、3 スロット目も確認する。
+        input.publish();
+        assert!(output.read().sources.capacity() >= 8);
+        assert!(input.input_buffer_mut().sources.capacity() >= 8);
+        assert!(output.output_buffer_mut().buses.capacity() >= MAX_BUSES);
+    }
 
     #[test]
     fn peak_computed_from_interleaved_stereo() {
