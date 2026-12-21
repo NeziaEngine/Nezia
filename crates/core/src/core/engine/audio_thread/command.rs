@@ -83,6 +83,13 @@ pub(super) fn process_command(
         Command::UpdateProcessOrder { order, len } => {
             bus_world.set_process_order(&order[..len as usize]);
         }
+        Command::EventAction { .. } | Command::StopPlaying { .. } => {
+            // process() 内で intercept されるためここには来ない (網羅性のため arm を置く)。
+            debug_assert!(
+                false,
+                "Event commands should be handled before process_command"
+            );
+        }
         Command::ApplySnapshot { .. } => {
             // process() 内で intercept されるためここには来ない (網羅性のため arm を置く)。
             debug_assert!(
@@ -101,6 +108,8 @@ pub(super) fn process_command(
             volume_scale,
             pitch_scale,
             start_dsp_frame,
+            playing,
+            sound_slot,
         } => {
             // 共有の Clip 定義表から鳴り方を読む。解除済み・再利用済みなら世代が合わない。
             let def = sound_objects
@@ -145,6 +154,8 @@ pub(super) fn process_command(
                     def.looping(),
                     start_dsp_frame,
                     def.priority,
+                    playing,
+                    sound_slot,
                 ),
                 spatial_init,
             );
@@ -373,8 +384,12 @@ fn build_source_component(
     looping: bool,
     start_dsp_frame: u64,
     priority: u8,
+    playing: u32,
+    sound: u32,
 ) -> SourceComponent {
     SourceComponent {
+        playing,
+        sound,
         vol,
         pitch,
         sample_offset: 0.0,

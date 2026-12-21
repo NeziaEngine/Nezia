@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use crate::buffer_pool::BufferId;
 use crate::entity::EntityId;
+use crate::event::{EventFailReason, PlayingId};
 
 /// サウンドスレッド → メインスレッドの小リングの容量 (低頻度の通知専用)。
 pub(crate) const NOTIFICATION_RING_CAPACITY: usize = 512;
@@ -54,6 +55,16 @@ pub enum Notification {
     /// マスター出力キャプチャのリングが満杯でサンプルがドロップされた。
     /// `dropped_samples` は今回のコールバックで捨てたインターリーブサンプル数。
     CaptureOverflow { dropped_samples: u32 },
+    /// Event の Playing が終わった (ボイスも遅延付きのアクションもすべて片付いた)。
+    /// 同じ poll の中では、その Playing のボイスの `VoiceEnded` / `UserNotify` より後に届く。
+    EventEnded { playing: PlayingId },
+    /// Event の `Notify` アクションが実行された。
+    UserNotify { playing: PlayingId, tag: u32 },
+    /// Event のアクションを実行できなかった。
+    EventFailed {
+        playing: PlayingId,
+        reason: EventFailReason,
+    },
 }
 
 const _: () = assert!(std::mem::size_of::<Notification>() <= 16);

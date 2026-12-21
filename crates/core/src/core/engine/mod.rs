@@ -7,6 +7,7 @@ mod capture_api;
 mod effect_alloc;
 mod effect_api;
 mod emitter_api;
+mod event_api;
 mod live_params;
 mod metrics_api;
 mod notification_dispatch;
@@ -126,6 +127,14 @@ pub struct SoundEngine {
     pub(super) source_sends: Vec<Option<(crate::bus::SendId, crate::entity::EntityId)>>,
     /// サウンドオブジェクト (Clip / Random) の登録簿。Clip 定義はサウンドスレッドと共有。
     pub(super) sound_objects: crate::sound_object::SoundObjectWorld,
+    /// Event の定義の登録簿。
+    pub(super) events: crate::event::EventWorld,
+    /// 実行中の Event (Playing)。同期モードでは制御スレッドの代わりにメインが更新する。
+    pub(super) playings: crate::event::PlayingWorld,
+    /// メインスレッドで即時に出した通知 (遅延なしの `Notify`)。次の poll で届ける。
+    pub(super) pending_notifications: Vec<Notification>,
+    /// Playing の実行済み数の読み取り用の作業領域。
+    pub(super) playing_done_scratch: Vec<u16>,
     /// Phase 3-3 PR2: Compressor EffectId → 所属バス EntityId のマッピング。
     /// `add_send_to_compressor` で sidechain Send を貼る際、メインスレッドが
     /// 所属バスを resolve して DAG topological sort のエッジに反映するために使う。
@@ -276,7 +285,10 @@ impl SoundEngine {
         let emitter_results = EmitterResults::new(config.max_emitters);
         let voice_effects = crate::effect::VoiceEffectPool::new();
         let emitter_overrides = crate::emitter::OverrideTable::new(config.max_emitters);
+        let timed_actions = crate::event::TimedActionWorld::new();
+        let playings = crate::event::PlayingWorld::new(config.max_playing, config.max_sources);
         let audio_thread_static_bytes = (bus_world.memory_bytes()
+            + timed_actions.memory_bytes()
             + emitter_overrides.memory_bytes()
             + voice_effects.memory_bytes()
             + source_world.memory_bytes()
@@ -320,6 +332,8 @@ impl SoundEngine {
             capture_shared_audio,
             dsp_time_frames_audio,
             metrics_audio,
+            timed_actions,
+            playings.shared(),
         );
 
         let stream = device.build_output_stream(
@@ -353,6 +367,10 @@ impl SoundEngine {
             send_slots: SendIdAllocator::new(),
             source_sends: vec![None; crate::bus::MAX_SENDS],
             sound_objects: crate::sound_object::SoundObjectWorld::new(clip_table, chain_table),
+            events: crate::event::EventWorld::new(),
+            playing_done_scratch: Vec::with_capacity(config.max_playing),
+            playings,
+            pending_notifications: Vec::new(),
             compressor_owners: HashMap::new(),
             live_params,
             callbacks: CallbackRegistry::with_capacity(config.max_sources),

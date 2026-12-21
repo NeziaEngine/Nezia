@@ -11,6 +11,7 @@ use crate::command::Command;
 use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 use crate::sound_object::{ClipParams, ClipSendTarget, SoundId};
+use crate::source::PLAYING_NONE;
 use crate::spatial::CURVE_INDEX_NONE;
 
 use super::SoundEngine;
@@ -127,6 +128,34 @@ impl SoundEngine {
         f: Option<NativeFinishFn>,
         user_data: *mut c_void,
     ) -> Option<EntityId> {
+        let callback = match f {
+            Some(f) => CallbackKind::native(f, user_data),
+            None => CallbackKind::Empty,
+        };
+        self.spawn_sound(
+            sound,
+            emitter,
+            start_dsp_frame,
+            volume_scale,
+            pitch_scale,
+            callback,
+            PLAYING_NONE,
+        )
+    }
+
+    /// 再生の共通本体 (`play_sound*` と Event の `Play`)。`playing` はボイスを生んだ
+    /// Playing のスロット (`PLAYING_NONE` で無し)。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_sound(
+        &mut self,
+        sound: SoundId,
+        emitter: EmitterId,
+        start_dsp_frame: u64,
+        volume_scale: f32,
+        pitch_scale: f32,
+        callback: CallbackKind,
+        playing: u32,
+    ) -> Option<EntityId> {
         if !self.emitters.is_live(emitter) {
             return None;
         }
@@ -137,10 +166,6 @@ impl SoundEngine {
             .curve
             .and_then(|c| self.curve_registry.resolve(c))
             .unwrap_or(CURVE_INDEX_NONE);
-        let callback = match f {
-            Some(f) => CallbackKind::native(f, user_data),
-            None => CallbackKind::Empty,
-        };
         // 3D 有無はエミッターの Source Override を優先する (ライブパラメータの priming 用。
         // その他の上書きはサウンドスレッドが発音時に適用する)。
         let spatial = self
@@ -161,6 +186,8 @@ impl SoundEngine {
                 volume_scale,
                 pitch_scale,
                 start_dsp_frame,
+                playing,
+                sound_slot: sound.index,
             },
         )
     }

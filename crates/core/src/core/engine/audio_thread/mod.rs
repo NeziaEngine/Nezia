@@ -9,6 +9,7 @@
 
 mod command;
 mod effect;
+mod event;
 mod snapshot;
 
 use std::sync::Arc;
@@ -108,6 +109,10 @@ pub(in crate::core::engine) struct AudioThread {
     dsp_time_frames: Arc<AtomicU64>,
     /// ベンチマーク用ランタイム計測値。任意スレッドから `SoundEngine::dsp_stats()` 等で読まれる。
     metrics: Arc<EngineMetrics>,
+    /// Event の時刻付きアクション (遅延付きのアクションを DSP フレームで実行する)。
+    timed_actions: crate::event::TimedActionWorld,
+    /// Playing ごとの実行済みアクション数 (メインスレッドと共有)。
+    playing_shared: Arc<crate::event::PlayingShared>,
 }
 
 impl AudioThread {
@@ -145,6 +150,8 @@ impl AudioThread {
         capture_shared: Arc<CaptureShared>,
         dsp_time_frames: Arc<AtomicU64>,
         metrics: Arc<EngineMetrics>,
+        timed_actions: crate::event::TimedActionWorld,
+        playing_shared: Arc<crate::event::PlayingShared>,
     ) -> Self {
         Self {
             command_consumer,
@@ -182,6 +189,8 @@ impl AudioThread {
             capture_shared,
             dsp_time_frames,
             metrics,
+            timed_actions,
+            playing_shared,
         }
     }
 
@@ -196,7 +205,63 @@ impl AudioThread {
         // 位置更新を適用しないと、spawn と同フレームで publish された位置が
         // resolve 失敗で捨てられ、初回 callback がデフォルト位置 [0,0,0] で
         // 再生されてしまう。
+        // Phase 3-4: 予約再生用に「この callback の冒頭での DSP clock」を読む。
+        // dsp_time_frames は callback 末尾で fetch_add されるため、ここでの load は
+        // 「直前 callback まで完了済みの累積 frame」= 「この callback の最初の frame の DSP 時刻」。
+        let clock_at_callback_start = self.dsp_time_frames.load(Ordering::Relaxed);
+        let frames_in_callback = (sample_count / self.device_channels.max(1)) as u64;
+        // ロックフリーでバッファリストのスナップショットを取得。
+        let buffers = self.shared_buffers.load();
+
         while let Some(cmd) = self.command_consumer.try_pop() {
+            // Event 層のコマンドは時刻付きアクションの表とアクションの実行に要る状態を触るので、
+            // 共通の process_command ではなくここで処理する。
+            match cmd {
+                Command::EventAction {
+                    frame,
+                    playing,
+                    emitter_slot,
+                    action,
+                } => {
+                    self.event_action(
+                        frame,
+                        playing,
+                        emitter_slot,
+                        action,
+                        clock_at_callback_start,
+                        &buffers,
+                    );
+                    continue;
+                }
+                Command::StopPlaying {
+                    playing,
+                    fade_frames,
+                } => {
+                    event::stop_playing_voices(
+                        &mut self.source_world,
+                        playing,
+                        clock_at_callback_start,
+                        fade_frames,
+                    );
+                    let shared = &self.playing_shared;
+                    self.timed_actions
+                        .cancel_playing(playing, |a| shared.mark_done(a.playing));
+                    continue;
+                }
+                Command::ReleaseEmitter { slot, .. } => {
+                    // 破棄したエミッターで呼ばれた未実行のアクションは捨てる (スロットが
+                    // 再利用されたとき、別のエミッターに効かないように)。
+                    let shared = &self.playing_shared;
+                    self.timed_actions
+                        .cancel_emitter(slot, |a| shared.mark_done(a.playing));
+                }
+                Command::StopAll => {
+                    // 未実行の時刻付きアクションも捨てる (ボイスの停止は process_command)。
+                    let shared = &self.playing_shared;
+                    self.timed_actions.clear(|a| shared.mark_done(a.playing));
+                }
+                _ => {}
+            }
             // Phase 3-2: ApplySnapshot は active_snapshot / shared_snapshots に
             // アクセスする必要があるため、共通の process_command ではなくここで処理する。
             if let Command::ApplySnapshot {
@@ -234,6 +299,9 @@ impl AudioThread {
                 &self.metrics,
             );
         }
+
+        // 時刻付きアクションのうち、このコールバックの範囲に入ったものを時刻順に実行する。
+        self.run_due_actions(clock_at_callback_start + frames_in_callback, &buffers);
 
         // Phase 3-2: 進行中の Snapshot 補間を進める (毎コールバックで sample_count 進む)。
         if self.active_snapshot.is_active() {
@@ -279,16 +347,8 @@ impl AudioThread {
         // mix_buffer をゼロクリア。
         self.bus_world.clear_mix_buffers(sample_count);
 
-        // ロックフリーでバッファリストのスナップショットを取得。
-        let buffers = self.shared_buffers.load();
         // Phase 3-1: Custom Attenuation Curve のレジストリも snapshot 取得。
         let curves = self.shared_curves.load();
-
-        // Phase 3-4: 予約再生用に「この callback の冒頭での DSP clock」を読む。
-        // dsp_time_frames は callback 末尾で fetch_add されるため、ここでの load は
-        // 「直前 callback まで完了済みの累積 frame」= 「この callback の最初の frame の DSP 時刻」。
-        let clock_at_callback_start = self.dsp_time_frames.load(Ordering::Relaxed);
-        let frames_in_callback = (sample_count / self.device_channels.max(1)) as u64;
 
         // 空間計算 pass 1: 鳴っているエミッターの幾何計算をエミッター単位で 1 回だけ行う。
         EmitterSpatialSystem::update(
@@ -483,6 +543,88 @@ impl AudioThread {
             .callback_total_ns
             .fetch_add(elapsed_ns, Ordering::Relaxed);
         update_peak(&self.metrics.peak_callback_ns, elapsed_ns);
+    }
+
+    /// アクションの実行に要る状態の借用をまとめる。
+    fn action_ctx<'a>(
+        &'a mut self,
+        buffers: &'a [Option<Arc<AudioBuffer>>],
+    ) -> (
+        event::ActionCtx<'a>,
+        &'a mut crate::event::TimedActionWorld,
+        &'a crate::event::PlayingShared,
+    ) {
+        (
+            event::ActionCtx {
+                source_world: &mut self.source_world,
+                spatial_world: &self.spatial_world,
+                buffers,
+                notifications: &mut self.notification_producer,
+                metrics: &self.metrics,
+                shared_snapshots: &self.shared_snapshots,
+                active_snapshot: &mut self.active_snapshot,
+                bus_world: &self.bus_world,
+                effect_world: &self.effect_world,
+                effect_worlds: &self.effect_worlds,
+            },
+            &mut self.timed_actions,
+            &self.playing_shared,
+        )
+    }
+
+    /// `Command::EventAction`: 時刻が来ていれば実行、先なら時刻付きアクションの表に積む。
+    /// 表が満杯なら捨てて `EventFailed` を通知する。どの場合も実行済み数を 1 増やす
+    /// (積んだものは実行・破棄したときに増やす)。
+    fn event_action(
+        &mut self,
+        frame: u64,
+        playing: crate::event::PlayingId,
+        emitter: u32,
+        action: crate::event::SoundAction,
+        clock_at_callback_start: u64,
+        buffers: &[Option<Arc<AudioBuffer>>],
+    ) {
+        let (mut ctx, timed, shared) = self.action_ctx(buffers);
+        if frame <= clock_at_callback_start {
+            event::run_action(
+                &mut ctx,
+                action,
+                clock_at_callback_start,
+                playing.index,
+                emitter,
+            );
+            shared.mark_done(playing.index);
+            return;
+        }
+        let pushed = timed.push(crate::event::TimedAction {
+            frame,
+            action,
+            playing: playing.index,
+            emitter,
+        });
+        if !pushed {
+            shared.mark_done(playing.index);
+            emit_notification(
+                ctx.notifications,
+                ctx.metrics,
+                Notification::EventFailed {
+                    playing,
+                    reason: crate::event::EventFailReason::TimedActionOverflow,
+                },
+            );
+        }
+    }
+
+    /// 時刻付きアクションのうち `frame < until` のものを時刻順に実行する。
+    fn run_due_actions(&mut self, until: u64, buffers: &[Option<Arc<AudioBuffer>>]) {
+        if self.timed_actions.len() == 0 {
+            return;
+        }
+        let (mut ctx, timed, shared) = self.action_ctx(buffers);
+        timed.drain_due(until, |a| {
+            event::run_action(&mut ctx, a.action, a.frame, a.playing, a.emitter);
+            shared.mark_done(a.playing);
+        });
     }
 }
 

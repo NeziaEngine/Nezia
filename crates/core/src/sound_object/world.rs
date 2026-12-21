@@ -118,7 +118,7 @@ impl SoundObjectWorld {
         }
     }
 
-    fn is_live(&self, id: SoundId) -> bool {
+    pub(crate) fn is_live(&self, id: SoundId) -> bool {
         self.slots
             .get(id.index as usize)
             .is_some_and(|s| s.generation == id.generation && !matches!(s.kind, Kind::Free))
