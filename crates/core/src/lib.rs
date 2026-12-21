@@ -4,7 +4,6 @@ mod bus;
 mod capture;
 mod command;
 mod config;
-mod container;
 mod core;
 mod effect;
 mod emitter;
@@ -51,9 +50,6 @@ pub use snapshot::SnapshotId;
 /// Phase 3-3: Send (副ルート) のハンドルとタップ位置。
 pub use bus::{SendId, SendPosition};
 
-/// Phase 4-2: Random Container のハンドル。
-pub use container::ContainerId;
-
 /// バス・ソースを識別するランタイムハンドル。
 pub use entity::EntityId;
 
@@ -82,9 +78,6 @@ pub use emitter::{
 
 /// 距離減衰モデル。
 pub use spatial::AttenuationModel;
-
-/// `play_with_handle()` に渡す spawn 時の spatial 一括初期化パラメータ。
-pub use command::SpawnSpatialInit;
 
 /// Phase 3-1: Custom Attenuation Curve のハンドル。
 pub use spatial::AttenuationCurveId;

@@ -7,7 +7,8 @@ NEZIA ENGINE の Container 機能設計。Wwise / CRI ADX の Cue 系機能の�
 Switch / Sequence Container は 0.3.x で追加する (末尾の [Switch Container (0.3.x)](#switch-container-03x) /
 [Sequence Container (0.3.x)](#sequence-container-03x))。0.3.x では Container は
 サウンドオブジェクトの一種として `SoundObjectWorld` に統合され、子もサウンドオブジェクトになる
-([sound-object.md](sound-object.md))。以下の Random の節は 0.2.x 時点の設計。
+([sound-object.md](sound-object.md))。Random は `register_random` で登録して `play_sound` で鳴らす。
+`ContainerWorld` と `*_container` API は 9c-4b で削除した。以下の Random の節は 0.2.x 時点の設計。
 
 ---
 

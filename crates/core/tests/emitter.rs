@@ -9,7 +9,7 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use nezia::{EndReason, EngineConfig, EntityId, Notification, SoundEngine, SpawnSpatialInit};
+use nezia::{ClipParams, EndReason, EngineConfig, EntityId, Notification, SoundEngine};
 
 fn wait_end(engine: &mut SoundEngine, id: EntityId) -> Option<EndReason> {
     let start = Instant::now();
@@ -39,24 +39,18 @@ fn destroyed_emitter_rejects_play_and_slot_waits_for_voice() {
     let Ok(mut engine) = SoundEngine::with_config(config) else {
         return;
     };
-    let bus = engine.master_bus();
     // 0.1 秒の音。
     let buf = engine.load_from_pcm(&[0.2_f32; 4_800], 1, 48_000);
+    let clip = engine.register_clip(&ClipParams::new(buf)).expect("clip");
 
     let em = engine.create_emitter().expect("emitter");
     assert!(engine.create_emitter().is_none(), "上限 (グローバル + 1)");
-    let voice = engine
-        .play_on_emitter(buf, em, 1.0, 1.0, bus, false, 128, SpawnSpatialInit::NONE)
-        .expect("play");
+    let voice = engine.play_sound(clip, em, 1.0, 1.0).expect("play");
 
     // 最後まで鳴らす破棄。破棄後は再生も姿勢更新も受け付けない。
     assert!(engine.destroy_emitter(em, false));
     assert!(!engine.is_emitter_alive(em));
-    assert!(
-        engine
-            .play_on_emitter(buf, em, 1.0, 1.0, bus, false, 128, SpawnSpatialInit::NONE)
-            .is_none()
-    );
+    assert!(engine.play_sound(clip, em, 1.0, 1.0).is_none());
     assert!(!engine.set_emitter_position(em, [1.0, 0.0, 0.0]));
 
     // ボイスが鳴り終わるまでスロットは返らない。
@@ -80,19 +74,19 @@ fn destroy_with_stop_stops_voices() {
     let Ok(mut engine) = SoundEngine::new() else {
         return;
     };
-    let bus = engine.master_bus();
     let buf = engine.load_from_pcm(&[0.2_f32; 48_000], 1, 48_000);
+    let clip = engine
+        .register_clip(&ClipParams {
+            looping: true,
+            ..ClipParams::new(buf)
+        })
+        .expect("clip");
     let em = engine.create_emitter().expect("emitter");
-    let a = engine
-        .play_on_emitter(buf, em, 1.0, 1.0, bus, true, 128, SpawnSpatialInit::NONE)
-        .expect("play a");
-    let b = engine
-        .play_on_emitter(buf, em, 1.0, 1.0, bus, true, 128, SpawnSpatialInit::NONE)
-        .expect("play b");
+    let a = engine.play_sound(clip, em, 1.0, 1.0).expect("play a");
+    let b = engine.play_sound(clip, em, 1.0, 1.0).expect("play b");
     // グローバルエミッターのボイスは止まらない。
-    let other = engine
-        .play_with_handle(buf, 1.0, 1.0, bus, true, 128, SpawnSpatialInit::NONE)
-        .expect("play other");
+    let g = engine.global_emitter();
+    let other = engine.play_sound(clip, g, 1.0, 1.0).expect("play other");
     sleep(Duration::from_millis(30));
 
     assert!(engine.destroy_emitter(em, true));

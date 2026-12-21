@@ -5,6 +5,12 @@ NEZIA ENGINE の予約再生機能設計。Unity `AudioSource.PlayScheduled` 互
 本ドキュメントは [ロードマップ](../../roadmap/roadmap.md) の
 **Phase 3-4「PlayScheduled (サンプル精度の予約再生)」** に対応する設計を扱う。
 
+> **0.3.x での変更** (9c-4b): 予約再生はサウンドオブジェクトの再生に統合した。API は
+> `play_sound_at_frame(sound, emitter, start_dsp_frame, volume_scale, pitch_scale)` 1 本で、
+> 「N 秒後」は `dsp_frame_after(delay_seconds)` で絶対 frame に直して渡す。終了コールバックは
+> FFI の `nezia_sound_play` (`play_sound_native`) だけが持つ。以下の `play_scheduled_*` 系 API は
+> 0.2.x 時点の設計 (サウンドスレッド側の `SourceState::Scheduled` とサブ callback offset はそのまま)。
+
 ---
 
 ## スコープ

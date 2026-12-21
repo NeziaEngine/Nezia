@@ -12,7 +12,7 @@ NEZIA ENGINE における長尺オーディオ（BGM など）のストリーミ
 ### このフェーズで扱う
 - **長尺ファイルのストリーミング再生**: ファイル全体を一度に PCM 展開せず、再生位置に応じてバックグラウンドで部分デコードしながら供給する。
 - **既存 `BufferId` 空間との統合**: streaming 用の新しいハンドル型は導入せず、`BufferId` 1 種類で静的バッファとストリーミングバッファを参照可能にする。
-- **既存 `play_with_handle` 経路との互換**: `play_with_handle(buffer_id, ...)` の API はそのまま利用でき、呼び出し側は静的かストリーミングかを意識しなくてよい。
+- **既存の再生経路との互換**: ストリーミングの `BufferId` も静的バッファと同じく Clip にでき (`register_clip`)、呼び出し側は静的かストリーミングかを意識しなくてよい (0.2.x 時点は `play_with_handle(buffer_id, ...)`)。
 - **Loop / Pause / Stop / Seek**: 静的バッファと同等の制御。
 - **アンダーラン時の安全動作**: 0 埋め + イベント通知。
 
@@ -344,7 +344,8 @@ pub struct StreamingOpts {
 
 ```rust
 let bgm = pool.load_streaming("path/bgm.ogg", StreamingOpts::default())?;
-let id = engine.play_with_handle(bgm, ...);  // 既存 API がそのまま使える
+let clip = engine.register_clip(&ClipParams::new(bgm)).unwrap();  // 静的バッファと同じ
+let id = engine.play_sound(clip, engine.global_emitter(), 1.0, 1.0).unwrap();
 engine.set_source_loop(id, true);
 engine.seek_source(id, 1234567);  // streaming にも正しく届く
 ```

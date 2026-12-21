@@ -81,12 +81,27 @@ impl SoundEngine {
         volume_scale: f32,
         pitch_scale: f32,
     ) -> Option<EntityId> {
+        self.play_sound_at_frame(sound, emitter, 0, volume_scale, pitch_scale)
+    }
+
+    /// 絶対 DSP frame (`dsp_time_samples()` と同じ時計) を指定して予約再生する (サンプル精度)。
+    /// `start_dsp_frame = 0` または過去の時刻なら即時再生。「N 秒後」は `dsp_frame_after` で作る。
+    /// 予約中のボイスは `stop_source` で取り消せる。
+    #[must_use]
+    pub fn play_sound_at_frame(
+        &mut self,
+        sound: SoundId,
+        emitter: EmitterId,
+        start_dsp_frame: u64,
+        volume_scale: f32,
+        pitch_scale: f32,
+    ) -> Option<EntityId> {
         // SAFETY: コールバックを渡さないので user_data は使われない。
         unsafe {
             self.play_sound_native(
                 sound,
                 emitter,
-                0,
+                start_dsp_frame,
                 volume_scale,
                 pitch_scale,
                 None,

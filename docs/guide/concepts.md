@@ -1,6 +1,6 @@
 # 基本概念
 
-NEZIA ENGINE を使う上で押さえておきたい 4 つの概念。
+NEZIA ENGINE を使う上で押さえておきたい 5 つの概念。
 
 ## BufferId — ロード済みオーディオの参照
 
@@ -11,8 +11,24 @@ let buf = engine.load("assets/footstep.wav")?;
 ```
 
 - 同じファイルを何度ロードしても別の `BufferId` が返る（重複排除はしない）。
-- 不要になったら `engine.unload(buf)` で解放する。アンロード後に `play(buf, ..)` を
-  呼ぶと `false` が返る（panic しない）。
+- 不要になったら `engine.unload(buf)` で解放する。アンロード後に、そのバッファを使う Clip を
+  `play_sound` すると `None` が返る（panic しない）。
+
+## SoundId — 登録済みの Clip（鳴り方の定義）
+
+`BufferId` をそのまま再生することはできない。音量・ピッチ・ループ・優先度・出力バス・3D 設定
+といった「どう鳴らすか」を **Clip** として 1 度登録し、得られた `SoundId` を再生する。
+
+```rust
+use nezia::{ClipParams, SoundId};
+
+let mut params = ClipParams::new(buf); // 2D・音量 1・ピッチ 1・ループなし・優先度 128・マスター出力
+params.volume = 0.8;
+let footstep: SoundId = engine.register_clip(&params).unwrap();
+```
+
+- 複数の Clip から再生のたびに 1 つ選ぶ Random Container は `register_random(&[SoundId])` で登録する。
+- 不要になったら `engine.unregister_sound(id)` で登録解除する。鳴っている音には影響しない。
 
 ## EntityId — バス・ソースの実行時ハンドル
 
@@ -20,12 +36,12 @@ let buf = engine.load("assets/footstep.wav")?;
 
 ```rust
 let bus: EntityId = engine.create_bus(1.0).unwrap();
-let src: EntityId = engine.play_with_handle(buf, 1.0, 1.0, bus, false).unwrap();
+let src: EntityId = engine.play_sound(footstep, engine.global_emitter(), 1.0, 1.0).unwrap();
 ```
 
 - 解放されたあとの `EntityId` を使って操作しても `false` が返るだけで安全。
 
-`BufferId` は「どの音か」、`EntityId` は「実行中のどのオブジェクトか」を表す。
+`BufferId` は「どの音データか」、`SoundId` は「どう鳴らすか」、`EntityId` は「実行中のどのオブジェクトか」を表す。
 
 ## バス（Bus）
 
@@ -50,34 +66,33 @@ let src: EntityId = engine.play_with_handle(buf, 1.0, 1.0, bus, false).unwrap();
 ## ソース（Source）— 鳴っている音 1 つ
 
 実際に音を出している実体を「ソース」と呼ぶ。
-ソースには 2 通りの作り方がある。
+ソースは `play_sound(sound, emitter, volume_scale, pitch_scale)` で作る。音は必ず
+**エミッター**（音を出す主体、位置を持つ）の上で鳴る。
 
-### fire-and-forget な再生
+### 位置を持たない音
 
-`play` / `play_to_bus` で作るソースはハンドルを返さない。
-鳴り終わったら自動で消える。SE のように使い捨てる音に向く。
+UI・BGM のように位置を持たない音は `global_emitter()` 上で鳴らす。
+戻り値のハンドルを捨てれば fire-and-forget として使える。鳴り終わったら自動で消える。
 
 ```rust
-let _ = engine.play(buf, 1.0, 1.0);
+let _ = engine.play_sound(footstep, engine.global_emitter(), 1.0, 1.0);
 ```
 
-### ハンドル付き再生（制御可能なソース）
+### ハンドルを使った制御
 
-`play_with_handle` は `EntityId` を返し、毎フレーム位置・音量・ピッチなどを更新できる。
-プレイヤーや敵の足音など、空間内を動く音や動的に制御したい音に使う。
+`play_sound` は `EntityId` を返し、音量・ピッチなどを後から更新できる。
+位置はエミッター側で更新する。プレイヤーや敵の足音など、空間内を動く音に使う。
 
 ```rust
 let enemy = engine.create_emitter().unwrap();          // 音を出す主体 (位置を持つ)
-let src = engine
-    .play_on_emitter(buf, enemy, 1.0, 1.0, bus, false, 128, SpawnSpatialInit::NONE)
-    .unwrap();
+let src = engine.play_sound(footstep, enemy, 1.0, 1.0).unwrap();
 engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 50.0, 1.0);
 engine.set_emitter_position(enemy, [10.0, 0.0, 5.0]);
 ```
 
 Source は 1 回の発音インスタンスを表す。バッファ末尾到達 (`looping = false`) または
 `stop_source()` で despawn され、その時点で `EntityId` は無効化される。
-再生し直したい場合は再度 `play_with_handle` を呼んで新しいハンドルを取り直す
+再生し直したい場合は再度 `play_sound` を呼んで新しいハンドルを取り直す
 （Unity の `AudioSource.Play()` のように同じインスタンスを再利用するモデルではない）。
 
 詳細は [3D サウンド](spatial.md) を参照。

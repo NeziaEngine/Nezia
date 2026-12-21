@@ -60,14 +60,17 @@ engine.destroy_bus(sfx); // bool（master を渡すと false）
 
 ## バスへ再生する
 
-`play_to_bus` / `play_to_bus_with_callback` / `play_with_handle` は出力先バスを引数で取る。
+出力先バスは再生時の引数ではなく、Clip の `output_bus` で指定する（`None` ならマスター）。
 
 ```rust
-let _ = engine.play_to_bus(buf, 1.0, 1.0, sfx);
-let src = engine.play_with_handle(buf, 1.0, 1.0, sfx, false).unwrap();
+let mut params = ClipParams::new(buf);
+params.output_bus = Some(sfx);
+let clip = engine.register_clip(&params).unwrap();
+let src = engine.play_sound(clip, engine.global_emitter(), 1.0, 1.0).unwrap();
 ```
 
-bus に渡した `EntityId` が無効化されていると失敗する（`false` または `None`）。
+登録時に bus に渡した `EntityId` が無効だと `register_clip` が `None` を返す。
+エミッター単位で出力先を変えたい場合は `set_emitter_override` の `output_bus` で上書きできる。
 
 ## 典型的な使い方
 

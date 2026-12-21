@@ -5,7 +5,7 @@
 //! ヘッドフォン推奨。
 //!
 //! カバー範囲:
-//!   - create_emitter / play_on_emitter / set_source_spatial_enabled
+//!   - create_emitter / register_clip + play_sound / set_source_spatial_enabled
 //!   - set_source_spatial_params: 全4減衰モデル
 //!   - set_listener: 位置・向き
 //!   - set_emitter_position / set_emitter_velocity: フレームごとの移動 (位置はエミッターが持つ)
@@ -20,7 +20,7 @@
 use std::thread;
 use std::time::Duration;
 
-use nezia::{AttenuationModel, EmitterTransform, SoundEngine, SpawnSpatialInit};
+use nezia::{AttenuationModel, ClipParams, EmitterTransform, SoundEngine};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("╔══════════════════════════════════════╗");
@@ -33,7 +33,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let buf = engine.load(&wav)?;
     ok("SoundEngine 起動 / バッファロード (880 Hz, 12s)");
 
-    let master = engine.master_bus();
+    // Clip は 2D で登録し、3D 設定はシナリオごとにボイスへ直接書く (ライブ制御のデモ)。
+    let clip = engine
+        .register_clip(&ClipParams::new(buf))
+        .ok_or("register_clip")?;
     // 位置はボイスではなくエミッター (音を出す主体) が持つ。このデモは 1 つのエミッターを動かす。
     let em = engine.create_emitter().expect("create_emitter");
 
@@ -45,18 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ 音が左耳 → 中央 → 右耳へと移動するはずです");
     println!("  ▶ 音源: x=-12m → x=+12m  (正面 z=+5m, 20ステップ × 400ms)");
 
-    let src = engine
-        .play_on_emitter(
-            buf,
-            em,
-            1.0,
-            1.0,
-            master,
-            false,
-            128,
-            SpawnSpatialInit::NONE,
-        )
-        .expect("play_on_emitter");
+    let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);
@@ -82,18 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ 音が遠くから近づき、通り過ぎるにつれて大きくなるはずです");
     println!("  ▶ 音源: z=+40m → z=-5m  (18ステップ × 500ms)");
 
-    let src = engine
-        .play_on_emitter(
-            buf,
-            em,
-            1.0,
-            1.0,
-            master,
-            false,
-            128,
-            SpawnSpatialInit::NONE,
-        )
-        .expect("play_on_emitter");
+    let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 40.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);
@@ -148,18 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ];
 
     for (label, model, min, max, rolloff) in models {
-        let src = engine
-            .play_on_emitter(
-                buf,
-                em,
-                1.0,
-                1.0,
-                master,
-                false,
-                128,
-                SpawnSpatialInit::NONE,
-            )
-            .expect("play_on_emitter");
+        let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
         let _ = engine.set_source_spatial_params(src, model, min, max, rolloff);
         let _ = engine.set_source_spatial_enabled(src, true);
         engine.set_emitter_position(em, [0.0, 0.0, 10.0]);
@@ -174,18 +144,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ 最初は右から聴こえ、リスナーが右を向くと正面になるはずです");
     println!("  ▶ 13ステップ × 400ms でリスナーが 90° 回転");
 
-    let src = engine
-        .play_on_emitter(
-            buf,
-            em,
-            1.0,
-            1.0,
-            master,
-            false,
-            128,
-            SpawnSpatialInit::NONE,
-        )
-        .expect("play_on_emitter");
+    let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);
@@ -233,18 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (label, level) in [("1/2 Doppler OFF", 0.0_f32), ("2/2 Doppler ON ", 1.0_f32)] {
         println!("  ▶ {label}");
-        let src = engine
-            .play_on_emitter(
-                buf,
-                em,
-                1.0,
-                1.0,
-                master,
-                false,
-                128,
-                SpawnSpatialInit::NONE,
-            )
-            .expect("play_on_emitter");
+        let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
         let _ = engine.set_source_spatial_params(
             src,
             AttenuationModel::InverseDistance,
@@ -307,18 +255,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("level=1.0 (物理通り)", 1.0),
     ] {
         println!("  ▶ {label}");
-        let src = engine
-            .play_on_emitter(
-                buf,
-                em,
-                1.0,
-                1.0,
-                master,
-                false,
-                128,
-                SpawnSpatialInit::NONE,
-            )
-            .expect("play_on_emitter");
+        let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
         let _ = engine.set_source_spatial_params(
             src,
             AttenuationModel::InverseDistance,
@@ -347,18 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ Phase B: リスナーがそのまま走り続けて通過後 → 離反 (ピッチ↓)");
     println!();
 
-    let src = engine
-        .play_on_emitter(
-            buf,
-            em,
-            1.0,
-            1.0,
-            master,
-            false,
-            128,
-            SpawnSpatialInit::NONE,
-        )
-        .expect("play_on_emitter");
+    let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
         engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 2.0, 80.0, 1.0);
     let _ = engine.set_source_spatial_enabled(src, true);

@@ -7,11 +7,11 @@ NEZIA ENGINE をゲームエンジン・オーサリングツールから利用�
 ## ガイド一覧
 
 1. [はじめに](getting-started.md) — インストールと最小構成での再生
-2. [基本概念](concepts.md) — `BufferId` / `EntityId` / バス / ソースの関係
-3. [音の再生](playback.md) — `play` / `play_with_callback` / `stop_all` / マスター音量
+2. [基本概念](concepts.md) — `BufferId` / `SoundId` / `EntityId` / バス / ソースの関係
+3. [音の再生](playback.md) — Clip の登録 / `play_sound` / 予約再生 / `stop_all` / マスター音量
 4. [バスとルーティング](bus.md) — バスの作成・ゲイン制御・親子付け替え
 5. [3D サウンド](spatial.md) — リスナー設定・距離減衰・位置の一括更新
-6. [通知とコールバック](callbacks.md) — `poll_notifications` の役割と注意点
+6. [通知とコールバック](callbacks.md) — `poll_notifications` と再生終了の受け取り方
 7. [API リファレンス](api-reference.md) — 公開メソッド一覧
 
 ## 動作するサンプル

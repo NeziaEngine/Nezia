@@ -7,12 +7,45 @@
 //! 実機オーディオデバイスが無い環境では `SoundEngine::new()` が失敗するため
 //! early return で skip する (既存テストと同じパターン)。
 
-use std::sync::Arc;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use nezia::{EndReason, EngineConfig, EntityId, Notification, SoundEngine, SpawnSpatialInit};
+use nezia::{ClipParams, EndReason, EngineConfig, EntityId, Notification, SoundEngine, SoundId};
+
+unsafe extern "C" fn count(user_data: *mut c_void) {
+    // SAFETY: `play_counted` に渡した &AtomicU32 はテスト終了まで生きている。
+    unsafe { &*(user_data as *const AtomicU32) }.fetch_add(1, Ordering::Relaxed);
+}
+
+/// 自然終了時に `hits` を 1 増やすコールバック付きで鳴らす。
+fn play_counted(engine: &mut SoundEngine, clip: SoundId, hits: &AtomicU32) -> Option<EntityId> {
+    let g = engine.global_emitter();
+    // SAFETY: hits は呼出側のテスト関数が poll を終えるまで保持する。
+    unsafe {
+        engine.play_sound_native(
+            clip,
+            g,
+            0,
+            1.0,
+            1.0,
+            Some(count),
+            hits as *const AtomicU32 as *mut c_void,
+        )
+    }
+}
+
+fn clip(engine: &mut SoundEngine, frames: usize, looping: bool) -> SoundId {
+    let buf = engine.load_from_pcm(&vec![0.5_f32; frames], 1, 48_000);
+    engine
+        .register_clip(&ClipParams {
+            looping,
+            volume: 0.1,
+            ..ClipParams::new(buf)
+        })
+        .expect("clip")
+}
 
 /// `pred` が満たされるまで poll を回す (最大 2 秒)。届いた通知をすべて返す。
 fn poll_until(
@@ -43,24 +76,9 @@ fn natural_finish_invokes_callback_and_reports_finished() {
     let Ok(mut engine) = SoundEngine::new() else {
         return;
     };
-    let buf = engine.load_from_pcm(&[0.5_f32; 64], 1, 48_000);
-    let bus = engine.master_bus();
-    let hits = Arc::new(AtomicU32::new(0));
-    let h = Arc::clone(&hits);
-    let id = engine
-        .play_with_handle_and_callback(
-            buf,
-            1.0,
-            1.0,
-            bus,
-            false,
-            128,
-            SpawnSpatialInit::NONE,
-            move || {
-                h.fetch_add(1, Ordering::Relaxed);
-            },
-        )
-        .expect("spawn");
+    let c = clip(&mut engine, 64, false);
+    let hits = AtomicU32::new(0);
+    let id = play_counted(&mut engine, c, &hits).expect("spawn");
     let got = poll_until(&mut engine, |g| ended(g, id).is_some());
     assert_eq!(ended(&got, id), Some(EndReason::Finished));
     assert_eq!(hits.load(Ordering::Relaxed), 1);
@@ -71,24 +89,9 @@ fn stop_reports_stopped_and_skips_callback() {
     let Ok(mut engine) = SoundEngine::new() else {
         return;
     };
-    let buf = engine.load_from_pcm(&[0.5_f32; 48_000], 1, 48_000);
-    let bus = engine.master_bus();
-    let hits = Arc::new(AtomicU32::new(0));
-    let h = Arc::clone(&hits);
-    let id = engine
-        .play_with_handle_and_callback(
-            buf,
-            1.0,
-            1.0,
-            bus,
-            true,
-            128,
-            SpawnSpatialInit::NONE,
-            move || {
-                h.fetch_add(1, Ordering::Relaxed);
-            },
-        )
-        .expect("spawn");
+    let c = clip(&mut engine, 48_000, true);
+    let hits = AtomicU32::new(0);
+    let id = play_counted(&mut engine, c, &hits).expect("spawn");
     sleep(Duration::from_millis(30));
     assert!(engine.stop_source(id));
     let got = poll_until(&mut engine, |g| ended(g, id).is_some());
@@ -106,22 +109,15 @@ fn stop_all_releases_every_slot() {
     let Ok(mut engine) = SoundEngine::with_config(config) else {
         return;
     };
-    let buf = engine.load_from_pcm(&[0.5_f32; 48_000], 1, 48_000);
-    let bus = engine.master_bus();
+    let c = clip(&mut engine, 48_000, true);
+    let g = engine.global_emitter();
 
     // スロットを使い切る (コマンドリング容量 128 > 64 なので 1 回で送れる)。
     let ids: Vec<EntityId> = (0..64)
-        .filter_map(|_| {
-            engine.play_with_handle(buf, 0.1, 1.0, bus, true, 128, SpawnSpatialInit::NONE)
-        })
+        .filter_map(|_| engine.play_sound(c, g, 1.0, 1.0))
         .collect();
     assert_eq!(ids.len(), 64);
-    assert!(
-        engine
-            .play_with_handle(buf, 0.1, 1.0, bus, true, 128, SpawnSpatialInit::NONE)
-            .is_none(),
-        "スロット上限"
-    );
+    assert!(engine.play_sound(c, g, 1.0, 1.0).is_none(), "スロット上限");
 
     sleep(Duration::from_millis(30));
     assert!(engine.stop_all());
@@ -132,11 +128,7 @@ fn stop_all_releases_every_slot() {
 
     // 全スロットが回収され、再び 64 本発音できる (漏れがない)。
     let again = (0..64)
-        .filter(|_| {
-            engine
-                .play_with_handle(buf, 0.1, 1.0, bus, true, 128, SpawnSpatialInit::NONE)
-                .is_some()
-        })
+        .filter(|_| engine.play_sound(c, g, 1.0, 1.0).is_some())
         .count();
     assert_eq!(again, 64);
 }

@@ -4,15 +4,16 @@
 //!
 //! カバー範囲:
 //!   - load / unload
-//!   - play (fire-and-forget): 音量・ピッチ変化
+//!   - register_clip + play_sound: 音量・ピッチ変化
 //!   - set_volume (マスター音量)
 //!   - stop_all
+//!   - 終了通知 (VoiceEnded)
 //!   - エラーパス (アンロード済みバッファ, 二重アンロード)
 
 use std::thread;
 use std::time::Duration;
 
-use nezia::SoundEngine;
+use nezia::{ClipParams, EndReason, Notification, SoundEngine};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("╔══════════════════════════════════════╗");
@@ -31,14 +32,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "load() => index={} gen={}",
         buf.index, buf.generation
     ));
+    // 鳴り方 (既定: 音量 1・ピッチ 1・2D・マスター出力) を Clip として登録する。
+    let clip = engine
+        .register_clip(&ClipParams::new(buf))
+        .ok_or("register_clip")?;
+    let g = engine.global_emitter();
+    ok("register_clip()");
 
     // ─── 通常再生 ────────────────────────────────────────
     section("fire-and-forget 再生");
     println!("  ▶ 440 Hz のサイン波が聴こえるはずです");
 
     check(
-        "play(vol=1.0, pitch=1.0)",
-        engine.play(buf, 1.0, 1.0, false),
+        "play_sound(vol=1.0, pitch=1.0)",
+        engine.play_sound(clip, g, 1.0, 1.0).is_some(),
     );
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.stop_all();
@@ -55,8 +62,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         println!("  ▶ {label}");
         check(
-            format!("  play(pitch={pitch})"),
-            engine.play(buf, 1.0, pitch, false),
+            format!("  play_sound(pitch={pitch})"),
+            engine.play_sound(clip, g, 1.0, pitch).is_some(),
         );
         thread::sleep(Duration::from_millis(1600));
         let _ = engine.stop_all();
@@ -78,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             format!("  set_volume({vol:.1})  [{label}]"),
             engine.set_volume(vol),
         );
-        let _ = engine.play(buf, 1.0, 1.0, false);
+        let _ = engine.play_sound(clip, g, 1.0, 1.0);
         thread::sleep(Duration::from_millis(1400));
         let _ = engine.stop_all();
         thread::sleep(Duration::from_millis(600));
@@ -88,63 +95,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     section("同時再生 (3ボイス重ね)");
     println!("  ▶ ピッチの異なる3音が重なった和音が聴こえるはずです");
 
-    let _ = engine.play(buf, 0.6, 1.0, false);
+    let _ = engine.play_sound(clip, g, 0.6, 1.0);
     thread::sleep(Duration::from_millis(200));
-    let _ = engine.play(buf, 0.4, 1.5, false);
+    let _ = engine.play_sound(clip, g, 0.4, 1.5);
     thread::sleep(Duration::from_millis(200));
-    let _ = engine.play(buf, 0.3, 0.75, false);
+    let _ = engine.play_sound(clip, g, 0.3, 0.75);
     ok("3ボイス同時再生中...");
     thread::sleep(Duration::from_millis(3000));
     let _ = engine.stop_all();
     thread::sleep(Duration::from_millis(600));
 
-    // ─── コールバック付き再生 ────────────────────────────
-    section("コールバック付き再生 (play_with_callback)");
-    println!("  ▶ 再生が自然終了したときにコールバックが呼ばれます");
+    // ─── 終了通知 ──────────────────────────────────────
+    section("終了通知 (poll_notifications)");
+    println!("  ▶ 再生が終わると VoiceEnded が理由付きで届きます");
 
-    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let finished_clone = std::sync::Arc::clone(&finished);
-    check(
-        "play_with_callback(vol=1.0, pitch=1.0)",
-        engine.play_with_callback(buf, 1.0, 1.0, false, move || {
-            finished_clone.store(true, std::sync::atomic::Ordering::Relaxed);
-        }),
-    );
+    let voice = engine.play_sound(clip, g, 1.0, 1.0).ok_or("play_sound")?;
     println!("  ... 自然終了を待機中 (最大 8s)");
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(8);
-    while std::time::Instant::now() < deadline {
-        engine.poll_notifications(|_| {});
-        if finished.load(std::sync::atomic::Ordering::Relaxed) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    if finished.load(std::sync::atomic::Ordering::Relaxed) {
-        ok("SourceFinished コールバック受信");
-    } else {
-        panic!("コールバックが 4s 以内に呼ばれなかった");
-    }
+    check(
+        "VoiceEnded { reason: Finished }",
+        wait_end(&mut engine, voice, Duration::from_secs(8)) == Some(EndReason::Finished),
+    );
     thread::sleep(Duration::from_millis(600));
 
-    println!("  ▶ stop_all() で中断した場合はコールバックは呼ばれません");
-    let not_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let not_called_clone = std::sync::Arc::clone(&not_called);
-    check(
-        "play_with_callback → stop_all() で中断",
-        engine.play_with_callback(buf, 1.0, 1.0, false, move || {
-            not_called_clone.store(true, std::sync::atomic::Ordering::Relaxed);
-        }),
-    );
+    println!("  ▶ stop_all() で中断した場合は理由が StopAll になります");
+    let voice = engine.play_sound(clip, g, 1.0, 1.0).ok_or("play_sound")?;
     thread::sleep(Duration::from_millis(400));
     let _ = engine.stop_all();
-    thread::sleep(Duration::from_millis(400));
-    engine.poll_notifications(|_| {});
-    if not_called.load(std::sync::atomic::Ordering::Relaxed) {
-        panic!("stop_all() 後にコールバックが呼ばれた");
-    } else {
-        ok("stop_all() 後: コールバック呼び出しなし (正常)");
-    }
+    check(
+        "VoiceEnded { reason: StopAll }",
+        wait_end(&mut engine, voice, Duration::from_secs(2)) == Some(EndReason::StopAll),
+    );
     thread::sleep(Duration::from_millis(600));
 
     // ─── エラーパス ──────────────────────────────────────
@@ -156,8 +136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         engine.unload(buf),
     );
     check_false(
-        "play(unloaded buf) => false",
-        engine.play(buf, 1.0, 1.0, false),
+        "play_sound(アンロード済みバッファの Clip) => None",
+        engine.play_sound(clip, g, 1.0, 1.0).is_some(),
     );
 
     // ─── 完了 ────────────────────────────────────────────
@@ -167,6 +147,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // ─── ユーティリティ ──────────────────────────────────────────────────────────
+
+/// `voice` の終了通知を待って理由を返す。
+fn wait_end(
+    engine: &mut SoundEngine,
+    voice: nezia::EntityId,
+    within: Duration,
+) -> Option<EndReason> {
+    let deadline = std::time::Instant::now() + within;
+    while std::time::Instant::now() < deadline {
+        let mut reason = None;
+        engine.poll_notifications(|n| {
+            if let Notification::VoiceEnded {
+                voice: v,
+                reason: r,
+            } = n
+                && v == voice
+            {
+                reason = Some(r);
+            }
+        });
+        if reason.is_some() {
+            return reason;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
 
 fn section(name: &str) {
     println!("\n━━━ {name}");

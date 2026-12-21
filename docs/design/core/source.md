@@ -8,8 +8,10 @@ Entity 生成も兼ねる。
 
 | API | 戻り値 | 用途 |
 |---|---|---|
-| `play()` / `play_to_bus()` | `bool` | fire-and-forget。EntityId を持たないので動的制御は不可 |
-| `play_with_handle()` | `Option<EntityId>` | ハンドル付き再生。音量・ピッチ・位置・Stop を後から制御 |
+| `play_sound(sound, emitter, …)` | `Option<EntityId>` | 登録済みのサウンドオブジェクト (Clip / Container) をエミッター上で鳴らす。音量・ピッチ・Stop を後から制御 |
+| `play_sound_at_frame(…)` | `Option<EntityId>` | 同上、絶対 DSP frame 指定の予約再生 |
+
+0.3.x で発音はこの 2 つに一本化した (鳴り方は Clip が持つ、[sound-object.md](sound-object.md))。
 
 EntityId の寿命:
 - バッファ末尾到達 (`looping=false`) → 次の audio callback で despawn、Entity 無効化
@@ -25,7 +27,7 @@ EntityId の寿命:
 - データ指向の SoA レイアウトでは「dense 配列に並んでいるものはすべてミキシング対象」が
   最も単純。`Idle` 状態を入れると mixing system が毎フレーム skip 判定する分岐が増え、
   キャッシュ効率を損なう。
-- 「3D パラメータを事前設定してから再生」したい場合は、`play_with_handle()` 直後に
+- 「3D パラメータを事前設定してから再生」したい場合は、Clip / エミッターの上書きに持たせるか、`play_sound()` 直後に
   `set_source_spatial_params()` / `set_emitter_position()` (0.3.x、位置はエミッターが持つ) / `seek_source()` を
   続けて呼べば triple buffer / コマンドキュー経由で同一フレーム内に反映される
   （`threading.md` 「ミキシング順序」参照）。

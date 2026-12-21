@@ -22,8 +22,6 @@ pub(in crate::core) enum CallbackKind {
         /// 呼出側が「コールバック発火時まで `user_data` を有効に保つ」契約を守る前提。
         user_data: usize,
     },
-    /// Rust API 経由の任意 closure（`dyn FnOnce` 仕様で `Box` は不可避）。
-    Rust(Box<dyn FnOnce() + Send>),
 }
 
 impl CallbackKind {
@@ -44,7 +42,6 @@ impl CallbackKind {
                 // SAFETY: 呼出側契約により f / user_data は発火時まで有効。
                 unsafe { f(user_data as *mut c_void) };
             }
-            CallbackKind::Rust(closure) => closure(),
             CallbackKind::Empty => {}
         }
     }
@@ -62,7 +59,6 @@ impl CallbackRegistry {
     }
 
     /// 内部 `Vec` の確保ヒープ実バイト数 (`memory_stats` walker 用)。
-    /// `Box<dyn FnOnce>` 個別の確保サイズは追跡不能なので、スロット分のみ計上する。
     pub(crate) fn memory_bytes(&self) -> usize {
         crate::memory::vec_cap_bytes(&self.slots)
     }
@@ -86,19 +82,19 @@ impl CallbackRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     #[test]
     fn set_take_roundtrip() {
+        unsafe extern "C" fn hit(user_data: *mut c_void) {
+            // SAFETY: テストが渡す &AtomicU32 は呼び出し時に生きている。
+            unsafe { &*(user_data as *const AtomicU32) }.fetch_add(1, Ordering::Relaxed);
+        }
+        let hits = AtomicU32::new(0);
         let mut r = CallbackRegistry::with_capacity(4);
-        let hits = Arc::new(AtomicU32::new(0));
-        let h = Arc::clone(&hits);
         r.set(
             2,
-            CallbackKind::Rust(Box::new(move || {
-                h.fetch_add(1, Ordering::Relaxed);
-            })),
+            CallbackKind::native(hit, &hits as *const _ as *mut c_void),
         );
         r.take(2).invoke();
         r.take(2).invoke(); // 2 回目は Empty

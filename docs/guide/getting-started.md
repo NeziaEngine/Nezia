@@ -19,24 +19,27 @@ nezia = { path = "crates/core" }
 ## 最小構成: 音を鳴らす
 
 ```rust
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use nezia::SoundEngine;
+use nezia::{ClipParams, EndReason, Notification, SoundEngine};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut engine = SoundEngine::new()?;
     let buf = engine.load("assets/explosion.wav")?;
 
-    let finished = Arc::new(AtomicBool::new(false));
-    let f = finished.clone();
-    engine.play_with_callback(buf, 1.0, 1.0, move || {
-        f.store(true, Ordering::Relaxed);
-    });
+    // 「どう鳴らすか」を Clip として登録し、グローバルエミッター上で再生する
+    let clip = engine.register_clip(&ClipParams::new(buf)).ok_or("register_clip 失敗")?;
+    let voice = engine
+        .play_sound(clip, engine.global_emitter(), 1.0, 1.0)
+        .ok_or("play_sound 失敗")?;
 
-    while !finished.load(Ordering::Relaxed) {
-        engine.poll_notifications(|_| {});
+    let mut finished = false;
+    while !finished {
+        engine.poll_notifications(|n| {
+            if let Notification::VoiceEnded { voice: v, reason: EndReason::Finished } = n {
+                finished |= v == voice;
+            }
+        });
         std::thread::sleep(Duration::from_millis(16));
     }
     Ok(())
@@ -48,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## ゲームループでの使い方
 
 毎フレームの末尾で `poll_notifications()` を呼ぶ。
-これを忘れるとコールバックが呼ばれない
+これを忘れると通知 (再生終了など) が届かない
 （公式 Integration を使う場合は内部で吸収されるため不要）。
 
 ```rust
@@ -66,12 +69,12 @@ loop {
 
 ## 戻り値の扱い
 
-多くのメソッドは `bool` を返す。`false` のときは無効なハンドルや一時的な失敗を意味し、
-panic はしない。安全に無視できる。
+多くのメソッドは `bool` または `Option` を返す。`false` / `None` のときは無効なハンドルや
+一時的な失敗を意味し、panic はしない。安全に無視できる。
 
 ```rust
-if !engine.play(buf, 1.0, 1.0) {
-    // 失敗した（buf が無効など）
+if engine.play_sound(clip, engine.global_emitter(), 1.0, 1.0).is_none() {
+    // 失敗した（clip が無効など）
 }
 ```
 
@@ -79,5 +82,5 @@ if !engine.play(buf, 1.0, 1.0) {
 
 ## 次に読むもの
 
-- [基本概念](concepts.md) — バッファ・ソース・バスの関係と ID の意味
+- [基本概念](concepts.md) — バッファ・Clip・ソース・バスの関係と ID の意味
 - [音の再生](playback.md) — 再生 API の詳細

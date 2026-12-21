@@ -10,6 +10,12 @@
 | `SoundEngine` | サウンドエンジン本体。アプリで 1 個保持する |
 | `BufferId` | ロード済みオーディオへのハンドル |
 | `EntityId` | バス・3D ソースの実行時ハンドル |
+| `SoundId` | 登録済みサウンドオブジェクト（Clip / Random Container）のハンドル |
+| `ClipParams` | Clip（鳴り方の定義）の登録用パラメータ。`ClipParams::new(buf)` で既定値（2D・音量 1・ピッチ 1・ループなし・優先度 128・マスター出力）|
+| `ClipSpatial` | Clip の 3D 設定（`model` / `min_distance` / `max_distance` / `rolloff` / `doppler_level` / `curve`）|
+| `EmitterId` | エミッター（音を出す主体）のハンドル |
+| `EmitterOverride` | エミッター単位で Clip の値を上書きする設定 |
+| `Notification` / `EndReason` | `poll_notifications` で届く通知と、ボイスの終了理由 |
 | `AttenuationModel` | 距離減衰モデルの列挙体（`None` / `Linear` / `InverseDistance` / `Exponential`）|
 
 ## SoundEngine の主要メソッド
@@ -19,7 +25,7 @@
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `new()` | `Result<Self, _>` | エンジンを起動する |
-| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (ボイス終了など) を取り出して `f` に渡し、コールバックを発火 |
+| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (ボイス終了など) を取り出して `f` に渡す |
 
 ### バッファ
 
@@ -32,14 +38,15 @@
 
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
-| `play(buf, vol, pitch)` | `bool` | マスターバスへ fire-and-forget |
-| `play_with_callback(buf, vol, pitch, cb)` | `bool` | 自然終了でコールバック発火 |
-| `play_to_bus(buf, vol, pitch, bus)` | `bool` | 任意のバスへ再生 |
-| `play_to_bus_with_callback(buf, vol, pitch, bus, cb)` | `bool` | 同上 + コールバック |
-| `play_with_handle(buf, vol, pitch, bus, looping)` | `Option<EntityId>` | ハンドル付き再生（音量・ピッチ・位置を後から制御可能。1 回の発音インスタンス） |
-| `play_with_handle_and_callback(buf, vol, pitch, bus, looping, cb)` | `Option<EntityId>` | 同上 + 自然終了コールバック |
+| `register_clip(&ClipParams)` | `Option<SoundId>` | Clip を登録（バッファ・出力バスが無効なら `None`）|
+| `register_clips(&[ClipParams])` | `Vec<Option<SoundId>>` | Clip をまとめて登録（入力と同じ順、無効な要素は `None`）|
+| `register_random(&[SoundId])` | `Option<SoundId>` | 登録済みの子（1 個以上）から再生のたびに 1 つ選ぶ Random Container を登録 |
+| `unregister_sound(SoundId)` | `bool` | 登録を解除（鳴っている音には影響しない）|
+| `play_sound(sound, emitter, volume_scale, pitch_scale)` | `Option<EntityId>` | エミッター上で即時再生。音量・ピッチは Clip の値への倍率。戻り値はボイスのハンドル |
+| `play_sound_at_frame(sound, emitter, start_dsp_frame, volume_scale, pitch_scale)` | `Option<EntityId>` | DSP frame 指定のサンプル精度予約再生（`0` または過去なら即時）|
+| `dsp_frame_after(delay_seconds)` | `u64` | 「今から N 秒後」の DSP frame（`play_sound_at_frame` 用。`<= 0` は `0`）|
 | `set_volume(v)` | `bool` | マスターバスのゲインを変更 |
-| `stop_all()` | `bool` | 全ソースを停止（コールバックは呼ばずに解放）|
+| `stop_all()` | `bool` | 全ソースを停止（`reason = StopAll` の `VoiceEnded` が届く）|
 
 ### バス
 
@@ -61,7 +68,8 @@
 | `set_source_spatial_params(id, model, min, max, rolloff)` | `bool` | 距離減衰の特性を設定 |
 | `set_source_spatial_enabled(id, enabled)` | `bool` | 空間演算を有効/無効化 |
 | `create_emitter()` / `destroy_emitter(id, stop)` | `Option<EmitterId>` / `bool` | 音を出す主体 (位置を持つ) の生成・破棄 |
-| `play_on_emitter(buf, emitter, vol, pitch, bus, looping, priority, spatial)` | `Option<EntityId>` | エミッター上で再生 |
+| `global_emitter()` | `EmitterId` | 位置を持たない音 (UI・BGM) のためのエミッター |
+| `set_emitter_override(id, &EmitterOverride)` | `bool` | Clip の出力バス・ループ・優先度・3D 設定・ドップラー・カーブをエミッター単位で上書き |
 | `batch_set_emitter_transforms(&[EmitterTransform])` | `()` | エミッターの位置・速度・向きを一括更新（毎フレーム）|
 | `set_emitter_position / velocity / forward / gain / pitch` | `bool` | エミッター単位の更新 |
 

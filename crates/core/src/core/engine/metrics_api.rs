@@ -32,6 +32,17 @@ impl SoundEngine {
         if sr <= 0.0 { 0.0 } else { frames / sr }
     }
 
+    /// 今から `delay_seconds` 後の DSP frame (`play_sound_at_frame` の予約時刻)。
+    /// `delay_seconds <= 0.0` は `0` (= 即時)。計算結果が `0` になる場合は `1` に繰り上げる。
+    #[must_use]
+    pub fn dsp_frame_after(&self, delay_seconds: f64) -> u64 {
+        if delay_seconds <= 0.0 {
+            return 0;
+        }
+        let delta = (delay_seconds * self.device_sample_rate as f64) as u64;
+        self.dsp_time_samples().saturating_add(delta).max(1)
+    }
+
     /// 直近 audio callback の DSP CPU 計測値スナップショットを返す。
     #[must_use]
     pub fn dsp_stats(&self) -> DspStats {
@@ -149,7 +160,7 @@ impl SoundEngine {
             as u64;
         let effects_bytes = self.effect_slots.memory_bytes() as u64 + compressor_owners_bytes;
 
-        // ── graph_bytes: バス routing / send / snapshot / curve / container / callbacks /
+        // ── graph_bytes: バス routing / send / snapshot / curve / サウンドオブジェクト / callbacks /
         //                 SPSC リング (command/notification/capture) + audio thread 側 World 全体 +
         //                 プロファイラ triple buffer (有効化後のみ) ──
         let command_ring_bytes = (COMMAND_RING_CAPACITY * std::mem::size_of::<Command>()) as u64;
@@ -163,7 +174,6 @@ impl SoundEngine {
             + self.send_slots.memory_bytes() as u64
             + self.snapshot_registry.memory_bytes() as u64
             + self.curve_registry.memory_bytes() as u64
-            + self.container_world.memory_bytes() as u64
             + self.sound_objects.memory_bytes() as u64
             + self.callbacks.memory_bytes() as u64
             + command_ring_bytes

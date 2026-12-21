@@ -9,7 +9,23 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 
-use nezia::{SpawnSpatialInit, StreamingOpts};
+use nezia::{BufferId, ClipParams, EntityId, SoundEngine, StreamingOpts};
+
+/// Clip を登録してグローバルエミッターで鳴らす。
+fn play_clip(
+    engine: &mut SoundEngine,
+    buf: BufferId,
+    volume: f32,
+    looping: bool,
+) -> Option<EntityId> {
+    let clip = engine.register_clip(&ClipParams {
+        volume,
+        looping,
+        ..ClipParams::new(buf)
+    })?;
+    let g = engine.global_emitter();
+    engine.play_sound(clip, g, 1.0, 1.0)
+}
 
 /// テスト用ステレオ 16-bit PCM WAV を生成する (サイン波)。
 fn gen_wav(freq: f32, sample_rate: u32, secs: f32, name: &str) -> std::path::PathBuf {
@@ -72,9 +88,8 @@ fn streaming_worker_decodes_into_ring() {
     thread::sleep(Duration::from_millis(200));
 
     // 再生してすぐ stop し、自然 EOF を経由しないで unload しても安全に終了することを確認。
-    let master = engine.master_bus();
-    let id = engine.play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE);
-    assert!(id.is_some(), "play_with_handle should return Some");
+    let id = play_clip(&mut engine, buf, 1.0, false);
+    assert!(id.is_some(), "play_sound should return Some");
     thread::sleep(Duration::from_millis(100));
     let _ = engine.stop_all();
     thread::sleep(Duration::from_millis(100));
@@ -86,7 +101,7 @@ fn streaming_worker_decodes_into_ring() {
 }
 
 #[test]
-fn streaming_buffer_id_is_compatible_with_play_with_handle() {
+fn streaming_buffer_can_back_a_clip() {
     let mut engine = match nezia::SoundEngine::new() {
         Ok(e) => e,
         Err(_) => return,
@@ -95,9 +110,8 @@ fn streaming_buffer_id_is_compatible_with_play_with_handle() {
     let buf = engine
         .load_streaming(&wav, StreamingOpts::default())
         .unwrap();
-    // streaming も 静的 と同じ play_with_handle を受け付ける。
-    let master = engine.master_bus();
-    let id = engine.play_with_handle(buf, 0.5, 1.0, master, false, 128, SpawnSpatialInit::NONE);
+    // streaming のバッファも静的と同じく Clip にできる。
+    let id = play_clip(&mut engine, buf, 0.5, false);
     assert!(id.is_some());
     thread::sleep(Duration::from_millis(50));
     let _ = engine.stop_all();
@@ -119,8 +133,7 @@ fn streaming_loop_keeps_supplying_after_eof() {
         .unwrap();
     engine.set_streaming_loop(buf, true);
 
-    let master = engine.master_bus();
-    let id = engine.play_with_handle(buf, 0.5, 1.0, master, true, 128, SpawnSpatialInit::NONE);
+    let id = play_clip(&mut engine, buf, 0.5, true);
     assert!(id.is_some());
 
     // 0.5 秒待つ (元 WAV より長い) → loop で続いていれば source は alive 維持。

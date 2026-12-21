@@ -6,22 +6,24 @@
 ## 全体の流れ
 
 ```rust
-use nezia::{SoundEngine, AttenuationModel, SpawnSpatialInit};
+use nezia::{AttenuationModel, ClipParams, ClipSpatial, SoundEngine};
 
-// 1. 音を出す主体 (エミッター) を作り、その上で再生する。位置はエミッターが持つ。
+// 1. 3D 設定 (距離減衰の特性) を持つ Clip を 1 度だけ登録する
+let mut params = ClipParams::new(buf);
+params.output_bus = Some(sfx_bus);
+params.spatial = Some(ClipSpatial {
+    model: AttenuationModel::InverseDistance,
+    min_distance: 1.0,
+    max_distance: 50.0,
+    rolloff: 1.0,
+    doppler_level: 0.0, // ドップラーを使わない
+    curve: None,
+});
+let growl = engine.register_clip(&params).unwrap();
+
+// 2. 音を出す主体 (エミッター) を作り、その上で再生する。位置はエミッターが持つ。
 let enemy = engine.create_emitter().unwrap();
-let src = engine
-    .play_on_emitter(buf, enemy, 1.0, 1.0, sfx_bus, false, 128, SpawnSpatialInit::NONE)
-    .unwrap();
-
-// 2. 距離減衰の特性を 1 度だけ設定
-engine.set_source_spatial_params(
-    src,
-    AttenuationModel::InverseDistance,
-    /* min_distance */ 1.0,
-    /* max_distance */ 50.0,
-    /* rolloff      */ 1.0,
-);
+let src = engine.play_sound(growl, enemy, 1.0, 1.0).unwrap();
 
 // 3. 毎フレーム、リスナーとエミッターの位置を更新
 loop {
@@ -40,28 +42,29 @@ loop {
 |---|---|
 | `create_emitter()` | エミッターを作る。上限は `EngineConfig::max_emitters` (既定 1024) |
 | `destroy_emitter(id, stop)` | 破棄する。`stop = false` なら鳴っている音を最後まで鳴らす |
-| `play_on_emitter(buf, emitter, …)` | エミッター上で再生する |
+| `play_sound(sound, emitter, volume_scale, pitch_scale)` | エミッター上で再生する |
 | `set_emitter_position / velocity / forward` | 位置・速度 (ドップラー用)・向き |
 | `set_emitter_gain / pitch` | そのエミッターの全ボイスに掛かる音量・ピッチ倍率 |
+| `set_emitter_override(id, &EmitterOverride)` | このエミッターで鳴らす音について、Clip の出力バス・ループ・優先度・3D 設定・ドップラー・カーブを上書きする |
 | `batch_set_emitter_transforms(&[EmitterTransform])` | 位置・速度・向きをまとめて更新 (毎フレーム用) |
-| `global_emitter()` | 位置を持たない音 (UI・BGM) のためのエミッター。`play_with_handle` などはここで鳴る |
+| `global_emitter()` | 位置を持たない音 (UI・BGM) のためのエミッター |
 
-撃ちっぱなしの再生は「`create_emitter` → 位置を設定 → `play_on_emitter` →
+撃ちっぱなしの再生は「`create_emitter` → 位置を設定 → `play_sound` →
 `destroy_emitter(id, false)`」で表す。破棄したエミッターのスロットは、音が鳴り終わってから
 再利用される。
 
-## ハンドル付き再生 — `play_on_emitter` / `play_with_handle`
+## ハンドル付き再生 — `play_sound`
 
 ```rust
 let src: EntityId = engine
-    .play_on_emitter(buf, enemy, vol, pitch, output_bus, false, 128, SpawnSpatialInit::NONE)
-    .ok_or("play_on_emitter 失敗")?;
+    .play_sound(growl, enemy, vol, pitch)
+    .ok_or("play_sound 失敗")?;
 ```
 
-`play` と違ってハンドル（`EntityId`）を返すので、後から音量・空間演算の有効/無効などを変更できる
-(位置はエミッター側で変える)。`play_with_handle` はグローバルエミッター上で再生する。
+`play_sound` はハンドル（`EntityId`）を返すので、後から音量・空間演算の有効/無効などを変更できる
+(位置はエミッター側で変える)。位置を持たない音は `global_emitter()` 上で再生する。
 Source は 1 回の発音インスタンスを表し、鳴り終わると（または `stop_source()` で）内部で自動的に解放される。
-再生し直したい場合は再度 `play_with_handle` を呼んで新しいハンドルを取り直す。
+再生し直したい場合は再度 `play_sound` を呼んで新しいハンドルを取り直す。
 
 ## リスナー — `set_listener`
 
@@ -94,7 +97,8 @@ engine.set_listener(
 - `max_distance`: これより外側はクランプ（モデルによる）。
 - `rolloff`: 減衰の強さ。1.0 を基準に調整。
 
-設定はソースごとに 1 回だけで良い（パラメータが変わらない限り）。
+通常は Clip の `spatial` (`ClipSpatial`) で設定する。鳴っている音の特性を変えたい場合は
+`set_source_spatial_params(src, model, min, max, rolloff)` でソースごとに変更できる。
 
 ## 位置の更新 — `batch_set_emitter_transforms`
 

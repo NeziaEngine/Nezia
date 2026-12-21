@@ -4,7 +4,6 @@ mod buffer_reader;
 mod bus_api;
 mod callback_registry;
 mod capture_api;
-mod container_api;
 mod effect_alloc;
 mod effect_api;
 mod emitter_api;
@@ -38,7 +37,6 @@ use crate::bus::BusWorld;
 use crate::capture::{CaptureReader, CaptureShared};
 use crate::command::Command;
 use crate::config::EngineConfig;
-use crate::container::ContainerWorld;
 use crate::core::bus_routing::BusRoutingMirror;
 use crate::effect::{EffectWorld, EffectWorlds};
 use crate::emitter::{
@@ -126,8 +124,6 @@ pub struct SoundEngine {
     /// SendId.index → `(SendId, 発行元 Source EntityId)` のマップ。`Event::SourceDespawned`
     /// 受信時に該当 SendId を一括解放するために使う。`MAX_SENDS` で固定確保。
     pub(super) source_sends: Vec<Option<(crate::bus::SendId, crate::entity::EntityId)>>,
-    /// Phase 4-2: Random Container のメインスレッド側ワールド (audio thread には流れない)。
-    pub(super) container_world: ContainerWorld,
     /// サウンドオブジェクト (Clip / Random) の登録簿。Clip 定義はサウンドスレッドと共有。
     pub(super) sound_objects: crate::sound_object::SoundObjectWorld,
     /// Phase 3-3 PR2: Compressor EffectId → 所属バス EntityId のマッピング。
@@ -356,7 +352,6 @@ impl SoundEngine {
             effect_slots: EffectIdAllocator::new(),
             send_slots: SendIdAllocator::new(),
             source_sends: vec![None; crate::bus::MAX_SENDS],
-            container_world: ContainerWorld::new(),
             sound_objects: crate::sound_object::SoundObjectWorld::new(clip_table, chain_table),
             compressor_owners: HashMap::new(),
             live_params,
