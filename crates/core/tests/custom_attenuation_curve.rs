@@ -6,7 +6,14 @@
 use std::thread;
 use std::time::Duration;
 
-use nezia::{AttenuationModel, SoundEngine, SpawnSpatialInit};
+use nezia::{AttenuationModel, BufferId, ClipParams, ClipSpatial, EntityId, SoundEngine};
+
+/// 2D の Clip を登録してグローバルエミッターで鳴らす。
+fn play_voice(engine: &mut SoundEngine, buf: BufferId) -> EntityId {
+    let clip = engine.register_clip(&ClipParams::new(buf)).expect("clip");
+    let g = engine.global_emitter();
+    engine.play_sound(clip, g, 1.0, 1.0).expect("play")
+}
 
 /// テスト用ステレオ 16-bit PCM WAV を生成する (サイン波)。
 fn gen_wav(freq: f32, sample_rate: u32, secs: f32, name: &str) -> std::path::PathBuf {
@@ -78,13 +85,10 @@ fn destroyed_curve_id_rejected_by_set() {
     let curve = engine.create_attenuation_curve(&[1.0, 0.0]).unwrap();
     engine.destroy_attenuation_curve(curve);
 
-    // 再生中ソースが必要なので適当に play_with_handle する。
+    // 再生中ソースが必要なので適当に鳴らす。
     let wav = gen_wav(440.0, 44100, 1.0, "nezia_curve_test_destroyed.wav");
     let buf = engine.load(&wav).unwrap();
-    let master = engine.master_bus();
-    let id = engine
-        .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .unwrap();
+    let id = play_voice(&mut engine, buf);
 
     // destroy 済みカーブを set しようとすると false (resolve 失敗)。
     assert!(!engine.set_source_attenuation_curve(id, Some(curve)));
@@ -106,10 +110,7 @@ fn end_to_end_custom_curve_assignment() {
 
     let wav = gen_wav(330.0, 44100, 1.0, "nezia_curve_test_e2e.wav");
     let buf = engine.load(&wav).unwrap();
-    let master = engine.master_bus();
-    let id = engine
-        .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .unwrap();
+    let id = play_voice(&mut engine, buf);
 
     // Custom モデルに切替 + curve を割り当て + 3D 有効化。
     assert!(engine.set_source_spatial_params(id, AttenuationModel::Custom, 1.0, 100.0, 1.0,));
@@ -135,10 +136,7 @@ fn custom_curve_with_none_clears_assignment() {
     let curve = engine.create_attenuation_curve(&[1.0, 0.0]).unwrap();
     let wav = gen_wav(220.0, 44100, 0.5, "nezia_curve_test_clear.wav");
     let buf = engine.load(&wav).unwrap();
-    let master = engine.master_bus();
-    let id = engine
-        .play_with_handle(buf, 1.0, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .unwrap();
+    let id = play_voice(&mut engine, buf);
 
     assert!(engine.set_source_attenuation_curve(id, Some(curve)));
     // None 渡しでクリア (CURVE_INDEX_NONE 反映)。
@@ -150,4 +148,33 @@ fn custom_curve_with_none_clears_assignment() {
     let _ = engine.unload(buf);
     engine.destroy_attenuation_curve(curve);
     let _ = std::fs::remove_file(&wav);
+}
+
+/// カスタムカーブを持つ 3D の Clip を登録して鳴らせること。
+#[test]
+fn clip_with_custom_curve_plays() {
+    let mut engine = match SoundEngine::new() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let curve = engine.create_attenuation_curve(&[1.0, 0.5, 0.0]).unwrap();
+    let buf = engine.load_from_pcm(&[0.5_f32; 4_800], 1, 48_000);
+    let clip = engine
+        .register_clip(&ClipParams {
+            spatial: Some(ClipSpatial {
+                model: AttenuationModel::Custom,
+                min_distance: 1.0,
+                max_distance: 50.0,
+                rolloff: 1.0,
+                doppler_level: 1.0,
+                curve: Some(curve),
+            }),
+            ..ClipParams::new(buf)
+        })
+        .expect("clip");
+    let em = engine.create_emitter().expect("emitter");
+    assert!(engine.set_emitter_position(em, [3.0, 0.0, 0.0]));
+    assert!(engine.play_sound(clip, em, 1.0, 1.0).is_some());
+    thread::sleep(Duration::from_millis(50));
+    let _ = engine.stop_all();
 }

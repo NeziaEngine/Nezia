@@ -19,7 +19,6 @@ fn main() {
         "src/capture.rs",
         "src/send.rs",
         "src/snapshot.rs",
-        "src/container.rs",
         "src/attenuation_curve.rs",
         "src/streaming.rs",
         "src/memory.rs",

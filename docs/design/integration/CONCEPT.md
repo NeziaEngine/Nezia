@@ -119,8 +119,8 @@ Unity の `AudioSource` は「永続インスタンスを保持し、`Play()` / 
 
 - `NeziaAudioSource` は永続インスタンス側の状態（clip / volume / pitch / loop /
   spatial 設定）を C# 側にキャッシュとして保持する。
-- `Play()` のたびに内部で `nezia_source_play_with_handle()` を呼び、新しい EntityId を
-  取得して保持中の設定を反映する。前の EntityId は捨てる（Stop 済みなら自動 despawn、
+- `Play()` のたびに内部で `nezia_sound_play()` を呼び、新しい EntityId を取得する。
+  保持中の設定はエミッターの上書き (`nezia_emitter_set_override`) として変わったときだけ送る。前の EntityId は捨てる（Stop 済みなら自動 despawn、
   まだ鳴っていれば従来どおり鳴り続ける = Unity の OneShot 的な挙動）。
 - `Stop()` は現在の EntityId に対して `nezia_source_stop()` を発行。次の `Play()` で
   EntityId は新規取得される。

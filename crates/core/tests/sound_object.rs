@@ -115,6 +115,20 @@ fn random_container_plays_a_child() {
             Some(EndReason::Finished)
         );
     }
+
+    assert!(
+        engine.register_random(&[]).is_none(),
+        "子のない Container は作れない"
+    );
+
+    // 解除した ID は、同じスロットが再利用されても世代で弾かれる。
+    assert!(engine.unregister_sound(rnd));
+    assert!(engine.play_sound(rnd, g, 1.0, 1.0).is_none());
+    let again = engine.register_random(&clips).expect("random again");
+    assert_eq!(again.index, rnd.index);
+    assert_ne!(again.generation, rnd.generation);
+    assert!(engine.play_sound(rnd, g, 1.0, 1.0).is_none());
+    assert!(engine.play_sound(again, g, 1.0, 1.0).is_some());
 }
 
 /// 全ボイスの終了通知 (`StopAll` を含む) を待つ。

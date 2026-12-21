@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nezia::{SoundEngine, SpawnSpatialInit, peek_metadata};
+use nezia::{ClipParams, SoundEngine, peek_metadata};
 
 const MP3_RELATIVE: &str = "crates/core/sandbox/ambience-ocean-rough-wave-loop.mp3";
 const PLAY_SECONDS: u64 = 30;
@@ -101,11 +101,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         { total_frames as f32 / reader.sample_rate().max(1) as f32 }
     );
 
-    let master = engine.master_bus();
+    let clip = engine
+        .register_clip(&ClipParams {
+            volume: 1.0,
+            looping: true,
+            ..ClipParams::new(buf)
+        })
+        .expect("register_clip");
+    let g = engine.global_emitter();
     let id = engine
-        .play_with_handle(buf, 1.0, 1.0, master, true, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle should succeed");
-    ok(format!("play_with_handle(looping=true) => entity={id:?}"));
+        .play_sound(clip, g, 1.0, 1.0)
+        .expect("play_sound should succeed");
+    ok(format!("play_sound(looping clip) => entity={id:?}"));
 
     let deadline = Instant::now() + Duration::from_secs(PLAY_SECONDS);
     let loop_period =

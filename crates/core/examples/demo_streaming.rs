@@ -12,7 +12,7 @@
 use std::thread;
 use std::time::Duration;
 
-use nezia::{SoundEngine, SpawnSpatialInit, StreamingOpts};
+use nezia::{ClipParams, SoundEngine, StreamingOpts};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("╔══════════════════════════════════════╗");
@@ -36,12 +36,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         bgm.index, bgm.generation
     );
 
-    let master = engine.master_bus();
+    let once = engine
+        .register_clip(&ClipParams {
+            volume: 0.6,
+            ..ClipParams::new(bgm)
+        })
+        .ok_or("register_clip failed")?;
+    let looping = engine
+        .register_clip(&ClipParams {
+            volume: 0.6,
+            looping: true,
+            ..ClipParams::new(bgm)
+        })
+        .ok_or("register_clip failed")?;
+    let g = engine.global_emitter();
 
     println!("\n━━━ 再生 (3 秒)");
     let id = engine
-        .play_with_handle(bgm, 0.6, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .ok_or("play_with_handle failed")?;
+        .play_sound(once, g, 1.0, 1.0)
+        .ok_or("play_sound failed")?;
     thread::sleep(Duration::from_secs(3));
 
     println!("\n━━━ ループ有効化 + 続けて再生 (3 秒)");
@@ -49,8 +62,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     thread::sleep(Duration::from_millis(100));
     engine.set_streaming_loop(bgm, true);
     let id = engine
-        .play_with_handle(bgm, 0.6, 1.0, master, true, 128, SpawnSpatialInit::NONE)
-        .ok_or("play_with_handle failed")?;
+        .play_sound(looping, g, 1.0, 1.0)
+        .ok_or("play_sound failed")?;
     thread::sleep(Duration::from_secs(3));
 
     println!("\n━━━ シーク (10 秒地点へジャンプ)");

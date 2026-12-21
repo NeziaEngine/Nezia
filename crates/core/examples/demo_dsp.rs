@@ -16,8 +16,8 @@ use std::thread;
 use std::time::Duration;
 
 use nezia::{
-    EffectKind, EffectPosition, EffectTarget, HpfParam, LpfParam, ReverbParam, SoundEngine,
-    SpawnSpatialInit,
+    ClipParams, EffectKind, EffectPosition, EffectTarget, HpfParam, LpfParam, ReverbParam,
+    SoundEngine,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -31,14 +31,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ok("SoundEngine 起動 / バッファロード (440Hz + 5kHz, 12s)");
 
     let master = engine.master_bus();
+    let clip = engine
+        .register_clip(&ClipParams::new(buf))
+        .ok_or("register_clip")?;
+    let g = engine.global_emitter();
 
     // ─── シナリオ1: LPF OFF → ON 比較 (Pre-Fader) ────────
     section("シナリオ1: バス LPF ─ OFF (2.5s) → ON (2.5s, cutoff=500Hz)");
     println!("  ▶ ON にすると 5kHz 成分が削れて低音だけになるはず");
 
-    let src = engine
-        .play_with_handle(buf, 0.5, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+    let src = engine.play_sound(clip, g, 0.5, 1.0).expect("play_sound");
     let _ = src;
 
     println!("  ▶ LPF OFF (2.5 秒)");
@@ -64,9 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     section("シナリオ2: バス HPF ─ OFF (2.5s) → ON (2.5s, cutoff=2kHz)");
     println!("  ▶ ON にすると 440Hz 成分が削れて高音だけになるはず");
 
-    let _src = engine
-        .play_with_handle(buf, 0.5, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+    let _src = engine.play_sound(clip, g, 0.5, 1.0).expect("play_sound");
 
     println!("  ▶ HPF OFF (2.5 秒)");
     thread::sleep(Duration::from_millis(2500));
@@ -91,9 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     section("シナリオ3: LPF cutoff スイープ (5kHz → 200Hz)");
     println!("  ▶ 高い周波数から低い周波数へ徐々に絞る → 高音成分が段階的に消えていく");
 
-    let _src = engine
-        .play_with_handle(buf, 0.5, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+    let _src = engine.play_sound(clip, g, 0.5, 1.0).expect("play_sound");
     let lpf = engine
         .add_effect(
             EffectTarget::Bus(master),
@@ -124,9 +122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     section("シナリオ4: enabled トグル (LPF cutoff=400Hz を 0.5 秒間隔で ON/OFF × 6 回)");
     println!("  ▶ ON 時はこもった音、OFF 時は元のシャキッとした音が交互に出る");
 
-    let _src = engine
-        .play_with_handle(buf, 0.5, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+    let _src = engine.play_sound(clip, g, 0.5, 1.0).expect("play_sound");
     let lpf = engine
         .add_effect(
             EffectTarget::Bus(master),
@@ -158,9 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     section("シナリオ5: バス Reverb ─ wet=0.0 → 0.6 へスイープ");
     println!("  ▶ wet が増えるほど残響が強まり、空間的に広がる");
 
-    let _src = engine
-        .play_with_handle(buf, 0.5, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-        .expect("play_with_handle");
+    let _src = engine.play_sound(clip, g, 0.5, 1.0).expect("play_sound");
     let rev = engine
         .add_effect(
             EffectTarget::Bus(master),
@@ -197,9 +191,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("medium (0.5) ", 0.5),
         ("hall (0.95)  ", 0.95),
     ] {
-        let _src = engine
-            .play_with_handle(buf, 0.4, 1.0, master, false, 128, SpawnSpatialInit::NONE)
-            .expect("play_with_handle");
+        let _src = engine.play_sound(clip, g, 0.4, 1.0).expect("play_sound");
         let rev = engine
             .add_effect(
                 EffectTarget::Bus(master),

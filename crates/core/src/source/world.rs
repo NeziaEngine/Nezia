@@ -184,7 +184,7 @@ impl SourceWorld {
     /// 事前割り当てされた EntityId を使って Source をスポーンする（3D ソース用）。
     ///
     /// 同じ index が既に使用中の場合は `false` を返す。
-    /// メインスレッドが EntityId を事前発行し、`SpawnSource` コマンドで渡す想定。
+    /// メインスレッドが EntityId を事前発行し、`PlaySound` コマンドで渡す想定。
     pub fn spawn_with_id(&mut self, id: EntityId, params: SourceComponent) -> bool {
         let Some(_dense) = self.entities.alloc_with_id(id) else {
             return false;

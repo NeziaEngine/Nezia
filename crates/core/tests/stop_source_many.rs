@@ -10,10 +10,11 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use nezia::{SoundEngine, SpawnSpatialInit};
+use nezia::{ClipParams, SoundEngine, SoundId};
 
-fn make_buffer(engine: &mut SoundEngine) -> nezia::BufferId {
-    engine.load_from_pcm(&[0.5_f32; 100], 1, 48_000)
+fn make_clip(engine: &mut SoundEngine) -> SoundId {
+    let buf = engine.load_from_pcm(&[0.5_f32; 100], 1, 48_000);
+    engine.register_clip(&ClipParams::new(buf)).expect("clip")
 }
 
 #[test]
@@ -22,8 +23,8 @@ fn stop_source_many_enqueues_all_in_single_call() {
         Ok(e) => e,
         Err(_) => return,
     };
-    let buf = make_buffer(&mut engine);
-    let bus = engine.master_bus();
+    let clip = make_clip(&mut engine);
+    let g = engine.global_emitter();
 
     // 256 voice をまとめて spawn。spawn 自体がリング 1 個ずつ消費するので、
     // 32 件ごとに小休止して audio thread (cpal callback) がリングを drain
@@ -31,9 +32,7 @@ fn stop_source_many_enqueues_all_in_single_call() {
     let mut ids = Vec::with_capacity(256);
     for batch in 0..8 {
         for _ in 0..32 {
-            if let Some(id) =
-                engine.play_with_handle(buf, 1.0, 1.0, bus, false, 128, SpawnSpatialInit::NONE)
-            {
+            if let Some(id) = engine.play_sound(clip, g, 1.0, 1.0) {
                 ids.push(id);
             }
         }
@@ -75,4 +74,15 @@ fn stop_source_many_handles_empty_input() {
     };
     let sent = engine.stop_source_many(&[]);
     assert_eq!(sent, 0);
+}
+
+#[test]
+fn dropouts_exposes_command_queue_full_counter() {
+    let engine = match SoundEngine::new() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    // 起動直後はゼロ (バーストなし)。フィールドが配線されていることだけ確認する。
+    let d = engine.dropouts();
+    assert_eq!(d.command_queue_full, 0);
 }

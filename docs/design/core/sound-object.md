@@ -14,11 +14,16 @@
 >   から **固定長 1 件** に変更した
 > - **9c-3 済**: Source Override をエミッター設定に (`set_emitter_override` /
 >   `nezia_emitter_set_override`)。下記「Source Override はエミッターの設定」に実装の形を追記
-> - 9c-4a: Unity / daemon を `register_clip` / `play_sound` / `set_emitter_override` へ移行。
+> - **9c-4a 済**: Unity / daemon を `register_clip` / `play_sound` / `set_emitter_override` へ移行。
 >   Send の雛形の送り先に Compressor の sidechain を追加 (`ClipSendTarget`)。daemon は gRPC の API を
 >   変えず、Play ごとに Clip を登録してボイスの終了で解除、Container の再生ごとのループ / バスは
 >   使い捨てのエミッターの上書きで渡す
-> - 9c-4b: 旧 API (`ContainerWorld`・ボイス単位の再生) の削除
+> - **9c-4b 済**: 旧 API の削除。core のボイス単位の再生 (`play` / `play_to_bus` / `play_with_handle` /
+>   予約再生の各種 / `play_on_emitter`)、`ContainerWorld` と `*_container`、`Command::SpawnSource`、
+>   Rust クロージャの終了コールバック、FFI の `nezia_source_play*` / `nezia_container_*` /
+>   `NeziaSpawnSpatialInit` を削除した。発音は `play_sound` / `play_sound_at_frame`
+>   (予約再生、「N 秒後」は `dsp_frame_after`) / FFI 用の `play_sound_native` だけ。Rust の終了通知は
+>   `Notification::VoiceEnded` で受ける
 >
 > 9c-1 時点の注記: ボイスの音量・ピッチ・3D 有無は、ライブパラメータ (atomic) を発音時に
 > priming する必要があるため、メインスレッドの登録簿にも持っている。
@@ -32,7 +37,7 @@ Event の `Play` アクションや暗黙の Play が参照するのはサウン
 ECS 上の分類は **アセット** (`AudioBuffer` と同じ)。1 件ずつランダムに参照されるので、
 制御スレッドの **登録簿** (`SoundObjectWorld`、世代付きスロット配列) に置く
 ([ecs.md「データ構造の使い分け」](ecs.md#データ構造の使い分け-03x))。
-0.2.x の `ContainerWorld` はここに統合する。
+0.2.x の `ContainerWorld` はここに統合した (9c-4b で削除)。
 
 ## Clip の定義 (`ClipDef`)
 

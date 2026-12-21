@@ -91,41 +91,7 @@ pub(super) fn process_command(
             );
         }
 
-        // ── ソース再生 (Play 系) ──────────────────────────────────────────
-        Command::SpawnSource {
-            id,
-            audio_buffer_index,
-            vol,
-            pitch,
-            output_bus_dense,
-            looping,
-            start_dsp_frame,
-            priority,
-            spatial_init,
-            emitter_slot,
-        } => {
-            try_spawn_source(
-                source_world,
-                spatial_world,
-                emitter_world,
-                emitter_shared,
-                emitter_slot,
-                end_state,
-                metrics,
-                id,
-                build_source_component(
-                    audio_buffer_index,
-                    vol,
-                    pitch,
-                    output_bus_dense,
-                    looping,
-                    start_dsp_frame,
-                    priority,
-                ),
-                spatial_init,
-            );
-        }
-
+        // ── 発音 ──────────────────────────────────────────────────────────
         Command::PlaySound {
             id,
             emitter_slot,
@@ -395,7 +361,7 @@ pub(super) fn process_command(
     }
 }
 
-/// Play / PlayToBus / SpawnSource の SoA フィールド組み立てを共通化する。
+/// `PlaySound` のボイス (SoA フィールド) を組み立てる。
 /// `sample_offset` 0 はここで集約する。`priority` はコマンド側で持ち回る (既定 128)。
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -420,7 +386,7 @@ fn build_source_component(
     }
 }
 
-/// `SpawnSource` の本体。ID はメインスレッドが発行済み (`spawn_with_id`)。
+/// ボイスを生成する。ID はメインスレッドが発行済み (`spawn_with_id`)。
 /// 失敗時は `dropped_play_calls` をインクリメントし、そのスロットを終了理由 `Failed` で
 /// 記録する (メインスレッドがスロットを回収し、`VoiceEnded { Failed }` を通知する)。
 ///

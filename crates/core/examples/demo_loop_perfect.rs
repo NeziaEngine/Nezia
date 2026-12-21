@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nezia::{SoundEngine, SpawnSpatialInit};
+use nezia::{ClipParams, SoundEngine};
 
 const PLAY_SECONDS: u64 = 15;
 
@@ -57,10 +57,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ sample[N-1] と sample[0] が極めて近ければ wrap は数学的に滑らか");
 
     // ─── ループ再生 ──────────────────────────────────────
-    let master = engine.master_bus();
-    let id = engine
-        .play_with_handle(buf, 0.5, 1.0, master, true, 128, SpawnSpatialInit::NONE)
-        .expect("play");
+    let clip = engine
+        .register_clip(&ClipParams {
+            volume: 0.5,
+            looping: true,
+            ..ClipParams::new(buf)
+        })
+        .expect("register_clip");
+    let g = engine.global_emitter();
+    let id = engine.play_sound(clip, g, 1.0, 1.0).expect("play");
 
     println!(
         "\n  ▶ {PLAY_SECONDS}s ループ再生 (1 秒周期で wrap)。クリックが聞こえなければ engine OK"

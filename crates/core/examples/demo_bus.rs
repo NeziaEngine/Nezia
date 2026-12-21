@@ -4,7 +4,7 @@
 //!
 //! カバー範囲:
 //!   - create_bus / create_bus_routed / destroy_bus
-//!   - play_to_bus: 各バスへの再生
+//!   - 出力バスを持つ Clip (register_clip + play_sound): 各バスへの再生
 //!   - set_bus_gain: バス音量
 //!   - set_bus_muted: ミュート
 //!   - set_bus_output: ルーティング変更
@@ -13,7 +13,7 @@
 use std::thread;
 use std::time::Duration;
 
-use nezia::SoundEngine;
+use nezia::{BufferId, ClipParams, EntityId, SoundEngine, SoundId};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("╔══════════════════════════════════════╗");
@@ -46,21 +46,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  │   └─ sub_bus (gain 1.0) {:?}", sub_bus);
     println!("  └─ music_bus (gain 0.6) {:?}", music_bus);
 
+    // 出力バスは Clip (鳴り方) が持つ。バスごとに Clip を登録する。
+    let g = engine.global_emitter();
+    let to_master = bus_clip(&mut engine, buf, master).ok_or("register_clip")?;
+    let to_sfx = bus_clip(&mut engine, buf, sfx_bus).ok_or("register_clip")?;
+    let to_music = bus_clip(&mut engine, buf, music_bus).ok_or("register_clip")?;
+    let to_sub = bus_clip(&mut engine, buf, sub_bus).ok_or("register_clip")?;
+
     // ─── 各バスへの再生 ──────────────────────────────────
-    section("各バスへの play_to_bus");
+    section("各バスへの再生");
     println!("  ▶ どのバスに送っても音量が異なるはずです");
     println!("    master=1.0 / sfx=0.8 / music=0.6 / sub=0.8×1.0=0.8");
 
-    for (label, expected_vol, bus) in [
-        ("master   (vol=1.0 そのまま)", "1.0", master),
-        ("sfx_bus  (gain=0.8 で減衰)", "0.8", sfx_bus),
-        ("music_bus(gain=0.6 で減衰)", "0.6", music_bus),
-        ("sub_bus  (sfx 0.8 × sub 1.0)", "0.8", sub_bus),
+    for (label, expected_vol, clip) in [
+        ("master   (vol=1.0 そのまま)", "1.0", to_master),
+        ("sfx_bus  (gain=0.8 で減衰)", "0.8", to_sfx),
+        ("music_bus(gain=0.6 で減衰)", "0.6", to_music),
+        ("sub_bus  (sfx 0.8 × sub 1.0)", "0.8", to_sub),
     ] {
         println!("\n  ▶ {label}  → 期待音量: {expected_vol}");
         check(
-            format!("  play_to_bus({label})"),
-            engine.play_to_bus(buf, 1.0, 1.0, bus, false),
+            format!("  play_sound({label})"),
+            engine.play_sound(clip, g, 1.0, 1.0).is_some(),
         );
         thread::sleep(Duration::from_millis(1600));
         let _ = engine.stop_all();
@@ -79,7 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         println!("\n  ▶ sfx_bus gain={gain:.1}  [{label}]");
         let _ = engine.set_bus_gain(sfx_bus, gain);
-        let _ = engine.play_to_bus(buf, 1.0, 1.0, sfx_bus, false);
+        let _ = engine.play_sound(to_sfx, g, 1.0, 1.0);
         thread::sleep(Duration::from_millis(1600));
         let _ = engine.stop_all();
         thread::sleep(Duration::from_millis(600));
@@ -90,14 +97,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("\n  ▶ sfx_bus をミュート → 無音になるはずです");
     let _ = engine.set_bus_muted(sfx_bus, true);
-    let _ = engine.play_to_bus(buf, 1.0, 1.0, sfx_bus, false);
+    let _ = engine.play_sound(to_sfx, g, 1.0, 1.0);
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.stop_all();
     thread::sleep(Duration::from_millis(600));
 
     println!("\n  ▶ sfx_bus のミュートを解除 → 聴こえるはずです");
     let _ = engine.set_bus_muted(sfx_bus, false);
-    let _ = engine.play_to_bus(buf, 1.0, 1.0, sfx_bus, false);
+    let _ = engine.play_sound(to_sfx, g, 1.0, 1.0);
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.stop_all();
     thread::sleep(Duration::from_millis(600));
@@ -118,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("\n  ▶ music_bus をミュート → sub_bus の音も消えるはずです");
     let _ = engine.set_bus_muted(music_bus, true);
-    let _ = engine.play_to_bus(buf, 1.0, 1.0, sub_bus, false);
+    let _ = engine.play_sound(to_sub, g, 1.0, 1.0);
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.set_bus_muted(music_bus, false);
     let _ = engine.stop_all();
@@ -145,8 +152,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     check("destroy_bus(sub_bus)", engine.destroy_bus(sub_bus));
     check_false(
-        "play_to_bus(削除済み sub_bus) → false",
-        engine.play_to_bus(buf, 1.0, 1.0, sub_bus, false),
+        "register_clip(出力先が削除済み sub_bus) → None",
+        bus_clip(&mut engine, buf, sub_bus).is_some(),
     );
     check("destroy_bus(sfx_bus)", engine.destroy_bus(sfx_bus));
     check("destroy_bus(music_bus)", engine.destroy_bus(music_bus));
@@ -164,6 +171,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn section(name: &str) {
     println!("\n━━━ {name}");
 }
+/// 出力バスを `bus` にした Clip を登録する。
+fn bus_clip(engine: &mut SoundEngine, buf: BufferId, bus: EntityId) -> Option<SoundId> {
+    engine.register_clip(&ClipParams {
+        output_bus: Some(bus),
+        ..ClipParams::new(buf)
+    })
+}
+
 fn ok(msg: impl std::fmt::Display) {
     println!("  [OK ] {msg}");
 }
