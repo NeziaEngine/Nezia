@@ -78,7 +78,7 @@ impl SoundEngine {
     ///   「優先度下位を一時的に mix スキップ」する設計のため、伝統的な voice steal とは
     ///   意味が異なる点に注意。
     /// - `streaming_underrun`: ストリーミングバッファ underrun の累積発生回数。
-    /// - `dropped_play_calls`: `MAX_SOURCES` 上限到達による Play コマンド失敗の累積回数。
+    /// - `dropped_play_calls`: ボイス (`max_sources`) / Playing (`max_playing`) の上限による発音失敗の累積回数。
     /// - `command_queue_full`: SPSC コマンドリングが満杯で `try_push` が失敗した累積回数。
     ///   `dropped_play_calls` と原因が異なる: こちらは「1 フレームで API バーストし
     ///   audio thread が drain する前に詰まった」状態を示す。閾値超えはリング容量不足か
@@ -160,7 +160,7 @@ impl SoundEngine {
             as u64;
         let effects_bytes = self.effect_slots.memory_bytes() as u64 + compressor_owners_bytes;
 
-        // ── graph_bytes: バス routing / send / snapshot / curve / サウンドオブジェクト / callbacks /
+        // ── graph_bytes: バス routing / send / snapshot / curve / サウンドオブジェクト /
         //                 SPSC リング (command/notification/capture) + audio thread 側 World 全体 +
         //                 プロファイラ triple buffer (有効化後のみ) ──
         let command_ring_bytes = (COMMAND_RING_CAPACITY * std::mem::size_of::<Command>()) as u64;
@@ -179,7 +179,6 @@ impl SoundEngine {
             + self.playings.memory_bytes() as u64
             + crate::memory::vec_cap_bytes(&self.playing_done_scratch) as u64
             + crate::memory::vec_cap_bytes(&self.pending_notifications) as u64
-            + self.callbacks.memory_bytes() as u64
             + command_ring_bytes
             + notification_bytes
             + self.capture_ring_bytes

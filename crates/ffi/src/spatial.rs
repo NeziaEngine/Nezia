@@ -64,30 +64,6 @@ pub unsafe extern "C" fn nezia_set_sound_speed(
     })
 }
 
-/// SP-10: ソースの Doppler 効果レベル `[0.0, 1.0]` を設定する。
-///
-/// 0.0 で Doppler 完全無効、1.0 で物理計算を完全適用。値域外は内部でクランプされる。
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nezia_source_set_doppler_level(
-    engine: *mut NeziaEngine,
-    source: crate::types::NeziaEntityId,
-    level: f32,
-) -> NeziaResult {
-    guard_result(|| {
-        let Some(engine) = (unsafe { engine.as_mut() }) else {
-            return NeziaResult::NullPointer;
-        };
-        if engine
-            .inner
-            .set_source_doppler_level(source.to_core(), level)
-        {
-            NeziaResult::Ok
-        } else {
-            NeziaResult::QueueFull
-        }
-    })
-}
-
 /// SP-06: リスナーフォーカスを設定する。
 ///
 /// 距離減衰用とパンニング用で独立した補間係数を取り、空間演算では

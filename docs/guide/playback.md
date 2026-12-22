@@ -28,13 +28,13 @@ let explosion = engine.register_clip(&ClipParams::new(buf)).unwrap();
 
 // 再生時
 let global = engine.global_emitter();
-let voice = engine.play_sound(explosion, global, /* volume_scale */ 1.0, /* pitch_scale */ 1.0);
+let playing = engine.play_sound(explosion, global, /* volume_scale */ 1.0, /* pitch_scale */ 1.0);
 ```
 
 - `volume_scale`: Clip の音量に掛ける倍率（線形、0.0〜）。1.0 でそのまま、0.5 で約 -6 dB。
 - `pitch_scale`: Clip のピッチに掛ける倍率。1.0 でそのまま、0.5 で 1 オクターブ下、2.0 で 1 オクターブ上。
-- 戻り値は `Option<EntityId>`（鳴っている音のハンドル）。エミッター・Clip・バッファが無効、
-  または同時発音数の上限で `None`。
+- 戻り値は `Option<PlayingId>`（この再生 = Playing のハンドル）。エミッター・Clip・バッファが無効、
+  または同時発音数・Playing 数の上限で `None`。
 - `register_clip` はバッファや出力バスが無効なら `None`。
 - 不要になった Clip は `unregister_sound(id)` で登録解除する。鳴っている音には影響しない。
 
@@ -84,27 +84,45 @@ DSP クロック上の時刻を指定して、サンプル精度で再生を始�
 
 ```rust
 let at = engine.dsp_frame_after(0.5); // 今から 0.5 秒後
-let voice = engine.play_sound_at_frame(explosion, engine.global_emitter(), at, 1.0, 1.0);
+let playing = engine.play_sound_at_frame(explosion, engine.global_emitter(), at, 1.0, 1.0);
 ```
 
 - `start_dsp_frame` が `0` または過去の時刻なら即時再生。
-- 予約中のボイスは `stop_source` で取り消せる。
+- 予約中の再生は `stop_playing` で取り消せる。
+
+## 鳴っている音の制御 — `PlayingId`
+
+`play_sound` が返す `PlayingId` で、鳴っている音を後から操作する。ゲームはボイスを直接扱わない
+（`play_sound` の Playing はボイスが 1 つ）。終わった Playing への操作は `false` を返すだけで安全。
+
+```rust
+if let Some(p) = playing {
+    let _ = engine.set_playing_volume(p, 0.5);
+    let _ = engine.pause_playing(p);
+    let _ = engine.resume_playing(p);
+    engine.stop_playing(p, 0.2); // 0.2 秒でフェードアウトして停止 (0.0 で即時)
+}
+```
+
+- `set_playing_volume / pitch / loop / priority`、`seek_playing`、`pause_playing` / `resume_playing`。
+- `stop_playing(p, fade_seconds)` で停止。まとめて止めるなら `stop_playing_many(&ps, fade_seconds)`。
+- `is_playing_alive(p)` は再生直後から `true`、`EventEnded` が `poll_notifications` で届いた後は `false`。
 
 ## 再生終了を知る — 通知
 
 終了を検知したい場合は、`play_sound` が返したハンドルと `poll_notifications` で届く
-`Notification::VoiceEnded` を突き合わせる。
+`Notification::EventEnded` を突き合わせる。
 
 ```rust
-use nezia::{EndReason, Notification};
+use nezia::Notification;
 
-let voice = engine.play_sound(explosion, engine.global_emitter(), 1.0, 1.0);
+let playing = engine.play_sound(explosion, engine.global_emitter(), 1.0, 1.0);
 
 // ゲームループで…
 engine.poll_notifications(|n| {
-    if let Notification::VoiceEnded { voice: v, reason } = n {
-        if Some(v) == voice && reason == EndReason::Finished {
-            // 自然終了した
+    if let Notification::EventEnded { playing: p } = n {
+        if Some(p) == playing {
+            // 終わった
         }
     }
 });
@@ -113,7 +131,8 @@ engine.poll_notifications(|n| {
 注意点:
 
 - 通知は `poll_notifications()` を呼んだスレッドで処理される。
-- `reason` で終わり方（自然終了 / 停止 / `stop_all` / 発音失敗）を区別できる。
+- 終わり方（自然終了 / 停止 / `stop_all` / 発音失敗）は、先に届く
+  `VoiceEnded { playing, reason }` の `reason` で区別できる。
 - 詳細は [通知とコールバック](callbacks.md) を参照。
 
 ## マスター音量
@@ -131,5 +150,5 @@ engine.set_volume(0.5); // マスターバスの gain を変更
 engine.stop_all();
 ```
 
-すべてのソースを即座に停止する。停止したボイスには `reason = StopAll` の `VoiceEnded` が届く。
+すべてのソースを即座に停止する。停止したボイスには `reason = StopAll` の `VoiceEnded` が、続いて Playing の `EventEnded` が届く。
 シーン遷移やポーズ画面の切り替えに使う。

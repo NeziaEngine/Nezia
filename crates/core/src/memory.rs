@@ -151,7 +151,7 @@ pub struct NeziaMemoryStats {
     pub buffers_bytes: u64,
     /// EffectWorld / EffectWorlds / effect スロット / compressor_owners。
     pub effects_bytes: u64,
-    /// BusWorld / routing mirror / send プール / snapshot / curve / container / callbacks /
+    /// BusWorld / routing mirror / send プール / snapshot / curve / container /
     /// command/event/capture リング。
     pub graph_bytes: u64,
 }

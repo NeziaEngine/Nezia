@@ -1,6 +1,6 @@
-//! `stop_source_many` のバッチ停止結合テスト。
+//! `stop_playing_many` のバッチ停止結合テスト。
 //!
-//! 旧経路ではステージ終端で N 個の source を `stop_source` で個別停止すると
+//! 旧経路ではステージ終端で N 個の Playing を `stop_playing` で個別停止すると
 //! SPSC コマンドリング (容量 128) が即詰まり、`QueueFull` が頻発していた。
 //! 本 API は最大 `STOP_SOURCE_BATCH_MAX` (= 32) 件を 1 コマンドに詰めて送る。
 //!
@@ -18,7 +18,7 @@ fn make_clip(engine: &mut SoundEngine) -> SoundId {
 }
 
 #[test]
-fn stop_source_many_enqueues_all_in_single_call() {
+fn stop_playing_many_enqueues_all_in_single_call() {
     let mut engine = match SoundEngine::new() {
         Ok(e) => e,
         Err(_) => return,
@@ -46,8 +46,8 @@ fn stop_source_many_enqueues_all_in_single_call() {
     let before = engine.dropouts().command_queue_full;
 
     // ids.len() が 256 未満でも (MAX_SOURCES 等で取り切れない場合) 重要なのは
-    // 「spawn できた N 個を stop_source_many 1 呼び出しで全部 enqueue できる」点。
-    let sent = engine.stop_source_many(&ids);
+    // 「spawn できた N 個を stop_playing_many 1 呼び出しで全部 enqueue できる」点。
+    let sent = engine.stop_playing_many(&ids, 0.0);
     assert_eq!(
         sent,
         ids.len(),
@@ -56,23 +56,23 @@ fn stop_source_many_enqueues_all_in_single_call() {
     );
 
     let after = engine.dropouts().command_queue_full;
-    assert_eq!(after, before, "stop_source_many は QueueFull を起こさない");
+    assert_eq!(after, before, "stop_playing_many は QueueFull を起こさない");
 
-    // 旧経路と比較: ceil(N/32) コマンドしか消費しない。
-    // 256 voice ≦ 8 コマンド ≦ COMMAND_RING_CAPACITY。
+    // 旧経路と比較: ceil(N/64) コマンドしか消費しない。
+    // 256 Playing ≦ 4 コマンド ≦ COMMAND_RING_CAPACITY。
     assert!(
         ids.len() <= 32 * 8,
-        "STOP_SOURCE_BATCH_MAX (=32) で N=256 を 8 コマンドに圧縮できる前提"
+        "STOP_PLAYING_BATCH_MAX (=64) で N=256 を 4 コマンドに圧縮できる前提"
     );
 }
 
 #[test]
-fn stop_source_many_handles_empty_input() {
+fn stop_playing_many_handles_empty_input() {
     let mut engine = match SoundEngine::new() {
         Ok(e) => e,
         Err(_) => return,
     };
-    let sent = engine.stop_source_many(&[]);
+    let sent = engine.stop_playing_many(&[], 0.0);
     assert_eq!(sent, 0);
 }
 

@@ -60,15 +60,16 @@ fn from_proto_buffer(id: &ProtoBufferId) -> nezia_core::BufferId {
     }
 }
 
-fn to_proto_source(id: nezia_core::EntityId) -> ProtoSourceHandle {
+/// proto の `SourceHandle` は 0.3.x から Playing ID を運ぶ (proto の改名は 9d-3)。
+fn to_proto_source(id: nezia_core::PlayingId) -> ProtoSourceHandle {
     ProtoSourceHandle {
         index: id.index,
         generation: id.generation,
     }
 }
 
-fn from_proto_source(handle: &ProtoSourceHandle) -> nezia_core::EntityId {
-    nezia_core::EntityId {
+fn from_proto_source(handle: &ProtoSourceHandle) -> nezia_core::PlayingId {
+    nezia_core::PlayingId {
         index: handle.index,
         generation: handle.generation,
     }
@@ -85,9 +86,9 @@ fn to_proto_event(n: nezia_core::Notification) -> Option<engine_event::Event> {
             reason: EndReason::Failed,
             ..
         } => Some(engine_event::Event::PlayFailed(PlayFailedEvent {})),
-        Notification::VoiceEnded { voice, .. } => {
+        Notification::VoiceEnded { playing, .. } => {
             Some(engine_event::Event::SourceStopped(SourceStoppedEvent {
-                source: Some(to_proto_source(voice)),
+                source: Some(to_proto_source(playing)),
             }))
         }
         Notification::StreamingUnderrun { buffer } => Some(engine_event::Event::StreamingUnderrun(

@@ -12,7 +12,6 @@
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use crate::buffer_pool::BufferId;
-use crate::entity::EntityId;
 use crate::event::{EventFailReason, PlayingId};
 
 /// サウンドスレッド → メインスレッドの小リングの容量 (低頻度の通知専用)。
@@ -24,7 +23,7 @@ pub(crate) const NOTIFICATION_RING_CAPACITY: usize = 512;
 pub enum EndReason {
     /// バッファ末尾まで再生して自然終了した (参照バッファが無くなった場合も含む)。
     Finished = 0,
-    /// `stop_source` などで停止された。
+    /// `stop_playing` や Event の `Stop` などで停止された。
     Stopped = 1,
     /// `stop_all` で停止された。
     StopAll = 2,
@@ -47,8 +46,12 @@ impl EndReason {
 /// エンジンからの通知。`Copy`・16 B 以内 (FFI で一括コピーするため)。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Notification {
-    /// ボイスが終わった (自然終了 / 停止 / StopAll / 発音失敗)。
-    VoiceEnded { voice: EntityId, reason: EndReason },
+    /// Playing のボイスが 1 つ終わった (自然終了 / 停止 / StopAll / 発音失敗)。
+    /// 暗黙の Play (`play_sound`) の Playing はボイスが 1 つなので、終わり方の理由はここで分かる。
+    VoiceEnded {
+        playing: PlayingId,
+        reason: EndReason,
+    },
     /// ストリーミングバッファでサウンドスレッドが必要量を読み出せなかった。
     /// 短時間 (1〜2 callback) なら自然解消。連続発火時はワーカが追いついていない。
     StreamingUnderrun { buffer: BufferId },

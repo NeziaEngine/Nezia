@@ -11,7 +11,7 @@
 //! - **Dropouts**:
 //!   - `voice_steal_count`: callback ごとの virtualized voice 数の累積和
 //!   - `streaming_underrun_count`: ストリーミングバッファ underrun 累積
-//!   - `dropped_play_calls`: `MAX_SOURCES` 上限による spawn 失敗の累積
+//!   - `dropped_play_calls`: ボイス (`max_sources`) / Playing (`max_playing`) の上限による発音失敗の累積
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -48,7 +48,7 @@ pub(crate) struct EngineMetrics {
     pub voice_steal_count: AtomicU64,
     /// ストリーミングバッファ underrun の累積発生回数。
     pub streaming_underrun_count: AtomicU64,
-    /// `MAX_SOURCES` 上限到達による Play コマンド失敗の累積回数。
+    /// ボイス (`max_sources`) または Playing (`max_playing`) の上限による発音失敗の累積回数。
     pub dropped_play_calls: AtomicU64,
     /// Clip の雛形のエフェクトを付けられなかった累積数 (ボイスのエフェクトのプール
     /// `MAX_VOICE_EFFECTS` か種別ごとの上限に達した)。ボイス自体はエフェクトなしで鳴る。
@@ -116,7 +116,7 @@ pub struct DropoutStats {
     pub voice_steal: u64,
     /// ストリーミングバッファ underrun の累積発生回数。
     pub streaming_underrun: u64,
-    /// `MAX_SOURCES` 上限到達による Play コマンド失敗の累積回数。
+    /// ボイス (`max_sources`) または Playing (`max_playing`) の上限による発音失敗の累積回数。
     pub dropped_play_calls: u64,
     /// SPSC コマンドリングが満杯で `try_push` が失敗した累積回数。
     pub command_queue_full: u64,

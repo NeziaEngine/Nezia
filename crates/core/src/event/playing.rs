@@ -46,6 +46,10 @@ pub(crate) struct PlayingWorld {
     active: Vec<u32>,
     /// ボイスのスロット → そのボイスを生んだ Playing のスロット (`NONE` で無し)。
     voice_playing: Box<[u32]>,
+    /// Playing の最初のボイスのスロット (`NONE` で無し)。ボイスは `next_voice` でつなぐ。
+    head: Box<[u32]>,
+    /// ボイスのスロット → 同じ Playing の次のボイスのスロット (`NONE` で終わり)。
+    next_voice: Box<[u32]>,
     shared: Arc<PlayingShared>,
 }
 
@@ -62,6 +66,8 @@ impl PlayingWorld {
             next: 0,
             active: Vec::with_capacity(max_playing),
             voice_playing: vec![NONE; max_sources].into_boxed_slice(),
+            head: vec![NONE; max_playing].into_boxed_slice(),
+            next_voice: vec![NONE; max_sources].into_boxed_slice(),
             shared: Arc::new(PlayingShared {
                 done: (0..max_playing).map(|_| AtomicU16::new(0)).collect(),
             }),
@@ -81,6 +87,8 @@ impl PlayingWorld {
             + vec_cap_bytes(&self.free_list)
             + vec_cap_bytes(&self.active)
             + boxed_slice_bytes(&self.voice_playing)
+            + boxed_slice_bytes(&self.head)
+            + boxed_slice_bytes(&self.next_voice)
             + self.shared.memory_bytes()
     }
 
@@ -98,6 +106,7 @@ impl PlayingWorld {
         self.live[i] = true;
         self.voices[i] = 0;
         self.sent[i] = 0;
+        self.head[i] = NONE;
         // 前の持ち主の時刻付きアクションはすべて片付いている (片付くまで終わらないため)。
         self.shared.done[i].store(0, Ordering::Relaxed);
         self.active.push(index);
@@ -115,10 +124,58 @@ impl PlayingWorld {
 
     /// `voice` (ボイスのスロット) を Playing に結び付ける。
     pub(crate) fn add_voice(&mut self, playing: u32, voice: u32) {
-        if let Some(v) = self.voice_playing.get_mut(voice as usize) {
-            *v = playing;
-            self.voices[playing as usize] = self.voices[playing as usize].saturating_add(1);
+        let (p, v) = (playing as usize, voice as usize);
+        if v >= self.voice_playing.len() || p >= self.head.len() {
+            return;
         }
+        self.voice_playing[v] = playing;
+        self.next_voice[v] = self.head[p];
+        self.head[p] = voice;
+        self.voices[p] = self.voices[p].saturating_add(1);
+    }
+
+    #[cfg(test)]
+    /// 生きている Playing のボイスのスロットを `f` に渡す (Playing が終わっていれば何もしない)。
+    pub(crate) fn for_each_voice(&self, id: PlayingId, mut f: impl FnMut(u32)) {
+        if !self.is_live(id) {
+            return;
+        }
+        let mut v = self.head[id.index as usize];
+        while v != NONE {
+            f(v);
+            v = self.next_voice[v as usize];
+        }
+    }
+
+    /// 同じ Playing の、`voice` の次のボイスのスロット。
+    pub(crate) fn voice_after(&self, voice: u32) -> Option<u32> {
+        let v = *self.next_voice.get(voice as usize)?;
+        (v != NONE).then_some(v)
+    }
+
+    /// 生きている Playing の最初のボイスのスロット (ボイスが無ければ `None`)。
+    /// 暗黙の Play (`play_sound`) の Playing はボイスが 1 つだけ。
+    pub(crate) fn first_voice(&self, id: PlayingId) -> Option<u32> {
+        if !self.is_live(id) {
+            return None;
+        }
+        let v = self.head[id.index as usize];
+        (v != NONE).then_some(v)
+    }
+
+    /// 何も起きていない Playing をその場で返す (発音に失敗した `play_sound` 用)。
+    /// 通知は出さない。ボイスか送ったアクションがあれば何もしない。
+    pub(crate) fn release_unused(&mut self, id: PlayingId) {
+        let i = id.index as usize;
+        if !self.is_live(id) || self.voices[i] != 0 || self.sent[i] != 0 {
+            return;
+        }
+        if let Some(k) = self.active.iter().rposition(|&p| p == id.index) {
+            self.active.swap_remove(k);
+        }
+        self.live[i] = false;
+        self.generation[i] = self.generation[i].wrapping_add(1);
+        self.free_list.push(id.index);
     }
 
     /// 時刻付きアクションをサウンドスレッドへ送った。
@@ -126,15 +183,36 @@ impl PlayingWorld {
         self.sent[playing as usize] = self.sent[playing as usize].saturating_add(1);
     }
 
-    /// ボイスが終わった (ボイスのスロットを Playing から外す)。
-    pub(crate) fn voice_ended(&mut self, voice: u32) {
-        let Some(v) = self.voice_playing.get_mut(voice as usize) else {
-            return;
-        };
+    /// ボイスが終わった (ボイスのスロットを Playing から外す)。ボイスを生んだ Playing を返す
+    /// (Playing はまだ生きている。終わるのは `collect_ended` で)。
+    pub(crate) fn voice_ended(&mut self, voice: u32) -> Option<PlayingId> {
+        let v = self.voice_playing.get_mut(voice as usize)?;
         let p = std::mem::replace(v, NONE);
-        if p != NONE {
-            self.voices[p as usize] = self.voices[p as usize].saturating_sub(1);
+        if p == NONE {
+            return None;
         }
+        let id = PlayingId {
+            index: p,
+            generation: self.generation[p as usize],
+        };
+        let pi = p as usize;
+        self.voices[pi] = self.voices[pi].saturating_sub(1);
+        // 一覧から外す (1 つの Playing のボイスは少ないので先頭からたどる)。
+        let next = std::mem::replace(&mut self.next_voice[voice as usize], NONE);
+        if self.head[pi] == voice {
+            self.head[pi] = next;
+            return Some(id);
+        }
+        let mut cur = self.head[pi];
+        while cur != NONE {
+            let n = self.next_voice[cur as usize];
+            if n == voice {
+                self.next_voice[cur as usize] = next;
+                break;
+            }
+            cur = n;
+        }
+        Some(id)
     }
 
     /// 実行済み数を読み取る (終了判定の前に、サウンドスレッドからの通知を取り出すより先に呼ぶ)。
@@ -201,6 +279,45 @@ mod tests {
         assert_eq!(q.index, p.index);
         assert_ne!(q.generation, p.generation);
         assert_eq!(ended(&mut w), vec![q], "何もしない Playing はすぐ終わる");
+    }
+
+    fn voices(w: &PlayingWorld, p: PlayingId) -> Vec<u32> {
+        let mut out = Vec::new();
+        w.for_each_voice(p, |v| out.push(v));
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn tracks_voices_of_each_playing() {
+        let mut w = PlayingWorld::new(4, 8);
+        let p = w.alloc().unwrap();
+        let q = w.alloc().unwrap();
+        w.add_voice(p.index, 1);
+        w.add_voice(q.index, 2);
+        w.add_voice(p.index, 3);
+        w.add_voice(p.index, 5);
+        assert_eq!(voices(&w, p), vec![1, 3, 5]);
+        assert_eq!(voices(&w, q), vec![2]);
+
+        w.voice_ended(3); // 中ほど
+        assert_eq!(voices(&w, p), vec![1, 5]);
+        w.voice_ended(5); // 先頭 (後から足したものが先頭)
+        assert_eq!(voices(&w, p), vec![1]);
+        assert_eq!(w.first_voice(p), Some(1));
+        w.voice_ended(1);
+        assert_eq!(w.first_voice(p), None);
+        assert_eq!(voices(&w, q), vec![2]);
+    }
+
+    #[test]
+    fn release_unused_frees_without_notification() {
+        let mut w = PlayingWorld::new(1, 8);
+        let p = w.alloc().unwrap();
+        w.release_unused(p);
+        assert!(!w.is_live(p));
+        assert!(ended(&mut w).is_empty());
+        assert!(w.alloc().is_some(), "スロットが戻っている");
     }
 
     #[test]

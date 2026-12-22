@@ -21,7 +21,7 @@ nezia = { path = "crates/core" }
 ```rust
 use std::time::Duration;
 
-use nezia::{ClipParams, EndReason, Notification, SoundEngine};
+use nezia::{ClipParams, Notification, SoundEngine};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut engine = SoundEngine::new()?;
@@ -29,15 +29,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 「どう鳴らすか」を Clip として登録し、グローバルエミッター上で再生する
     let clip = engine.register_clip(&ClipParams::new(buf)).ok_or("register_clip 失敗")?;
-    let voice = engine
+    let playing = engine
         .play_sound(clip, engine.global_emitter(), 1.0, 1.0)
         .ok_or("play_sound 失敗")?;
 
     let mut finished = false;
     while !finished {
         engine.poll_notifications(|n| {
-            if let Notification::VoiceEnded { voice: v, reason: EndReason::Finished } = n {
-                finished |= v == voice;
+            if let Notification::EventEnded { playing: p } = n {
+                finished |= p == playing;
             }
         });
         std::thread::sleep(Duration::from_millis(16));

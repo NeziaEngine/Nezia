@@ -66,6 +66,38 @@ impl NeziaEntityId {
     }
 }
 
+/// Playing のハンドル (`core::PlayingId` の ABI ミラー)。`nezia_sound_play` /
+/// `nezia_event_post` 1 回分の再生を指す。終わったら (`EVENT_ENDED`) 無効になる。
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeziaPlayingId {
+    pub index: u32,
+    pub generation: u32,
+}
+
+impl NeziaPlayingId {
+    pub(crate) const INVALID: Self = Self {
+        index: u32::MAX,
+        generation: 0,
+    };
+
+    #[inline]
+    pub(crate) fn from_core(id: nezia_core::PlayingId) -> Self {
+        Self {
+            index: id.index,
+            generation: id.generation,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_core(self) -> nezia_core::PlayingId {
+        nezia_core::PlayingId {
+            index: self.index,
+            generation: self.generation,
+        }
+    }
+}
+
 /// 通知の種類 (`NeziaNotification::kind`)。
 pub const NEZIA_NOTIFICATION_VOICE_ENDED: u8 = 0;
 pub const NEZIA_NOTIFICATION_STREAMING_UNDERRUN: u8 = 1;
@@ -82,7 +114,7 @@ pub type NeziaEndReason = u8;
 ///
 /// | kind | a | b | c |
 /// |---|---|---|---|
-/// | `VOICE_ENDED` | ボイスの index | generation | — |
+/// | `VOICE_ENDED` | ボイスを生んだ Playing の index | generation | — (`reason` = 終了理由) |
 /// | `STREAMING_UNDERRUN` | バッファの index | generation | — |
 /// | `CAPTURE_OVERFLOW` | 捨てたサンプル数 | — | — |
 /// | `EVENT_ENDED` | Playing の index | generation | — |
@@ -105,11 +137,11 @@ impl NeziaNotification {
     pub(crate) fn from_core(n: nezia_core::Notification) -> Self {
         use nezia_core::Notification as N;
         match n {
-            N::VoiceEnded { voice, reason } => Self {
+            N::VoiceEnded { playing, reason } => Self {
                 kind: NEZIA_NOTIFICATION_VOICE_ENDED,
                 reason: reason as u8,
-                a: voice.index,
-                b: voice.generation,
+                a: playing.index,
+                b: playing.generation,
                 ..Self::default()
             },
             N::StreamingUnderrun { buffer } => Self {
@@ -300,16 +332,20 @@ pub struct NeziaEngineConfig {
     pub max_sources: u32,
     /// 物理ボイス数上限。実 DSP / ミキシングを行うボイス数。`max_sources` 以下。
     pub max_physical_voices: u32,
+    /// エミッター上限 (グローバルエミッターを含む)。
+    pub max_emitters: u32,
+    /// 同時に実行中にできる Playing (`nezia_sound_play` / `nezia_event_post` 1 回分) の上限。
+    pub max_playing: u32,
 }
 
 impl NeziaEngineConfig {
     #[inline]
     pub(crate) fn to_core(self) -> EngineConfig {
         EngineConfig {
-            // エミッター上限は FFI 構造体にまだ載せていない (既定値を使う)。
             max_sources: self.max_sources as usize,
             max_physical_voices: self.max_physical_voices as usize,
-            ..EngineConfig::default()
+            max_emitters: self.max_emitters as usize,
+            max_playing: self.max_playing as usize,
         }
     }
 
@@ -318,13 +354,8 @@ impl NeziaEngineConfig {
         Self {
             max_sources: c.max_sources as u32,
             max_physical_voices: c.max_physical_voices as u32,
+            max_emitters: c.max_emitters as u32,
+            max_playing: c.max_playing as u32,
         }
     }
 }
-
-/// 個別の `play_*_with_callback` で渡す再生終了コールバック。
-///
-/// 自然終了時に `nezia_engine_poll_notifications` 経由で 1 度だけ呼ばれる。`user_data` は
-/// 呼出側が任意に使う不透明ポインタ。AOT 環境では `MonoPInvokeCallback` 等で
-/// 固定可能な static 関数のみを渡すこと。
-pub type NeziaFinishCallback = Option<unsafe extern "C" fn(user_data: *mut core::ffi::c_void)>;

@@ -5,18 +5,14 @@
 //! 持つ定義で、登録時にサウンドスレッドと共有する定義表へ書かれる。再生 (`play_sound`) が送るのは
 //! 「どのエミッターで、どの Clip を鳴らすか」のコマンド 1 件だけ。
 
-use std::ffi::c_void;
-
 use crate::command::Command;
 use crate::emitter::EmitterId;
 use crate::entity::EntityId;
+use crate::event::PlayingId;
 use crate::sound_object::{ClipParams, ClipSendTarget, SoundId};
-use crate::source::PLAYING_NONE;
 use crate::spatial::CURVE_INDEX_NONE;
 
 use super::SoundEngine;
-use super::callback_registry::CallbackKind;
-use super::source_api::NativeFinishFn;
 
 impl SoundEngine {
     /// Clip を登録する。バッファ・出力バス・Send の送り先バスが無効なら `None`。
@@ -72,8 +68,10 @@ impl SoundEngine {
         self.sound_objects.unregister(id)
     }
 
-    /// エミッター上でサウンドオブジェクトを再生する (即時・コールバックなし)。
-    /// Container は子を 1 つ選ぶ。エミッター・サウンド・バッファが無効なら `None`。
+    /// エミッター上でサウンドオブジェクトを再生する (即時)。「`Play` 1 つだけの Event」
+    /// (暗黙の Play) として Event と同じ経路を通り、Playing のハンドルを返す。
+    /// Container は子を 1 つ選ぶ。エミッター・サウンド・バッファが無効、ボイスか Playing の
+    /// 上限なら `None`。終わりは `Notification::EventEnded { playing }` で届く。
     #[must_use]
     pub fn play_sound(
         &mut self,
@@ -81,13 +79,13 @@ impl SoundEngine {
         emitter: EmitterId,
         volume_scale: f32,
         pitch_scale: f32,
-    ) -> Option<EntityId> {
+    ) -> Option<PlayingId> {
         self.play_sound_at_frame(sound, emitter, 0, volume_scale, pitch_scale)
     }
 
     /// 絶対 DSP frame (`dsp_time_samples()` と同じ時計) を指定して予約再生する (サンプル精度)。
     /// `start_dsp_frame = 0` または過去の時刻なら即時再生。「N 秒後」は `dsp_frame_after` で作る。
-    /// 予約中のボイスは `stop_source` で取り消せる。
+    /// 予約中の再生は `stop_playing` で取り消せる。
     #[must_use]
     pub fn play_sound_at_frame(
         &mut self,
@@ -96,55 +94,31 @@ impl SoundEngine {
         start_dsp_frame: u64,
         volume_scale: f32,
         pitch_scale: f32,
-    ) -> Option<EntityId> {
-        // SAFETY: コールバックを渡さないので user_data は使われない。
-        unsafe {
-            self.play_sound_native(
-                sound,
-                emitter,
-                start_dsp_frame,
-                volume_scale,
-                pitch_scale,
-                None,
-                std::ptr::null_mut(),
-            )
-        }
-    }
-
-    /// エミッター上でサウンドオブジェクトを再生する (FFI 用、**alloc なし**)。
-    /// `start_dsp_frame = 0` で即時再生、`f` が `Some` なら自然終了時にコールバックを呼ぶ。
-    ///
-    /// # Safety
-    /// `f` / `user_data` は `poll_notifications()` で発火 (または破棄) されるまで有効である必要がある。
-    #[must_use]
-    #[allow(clippy::too_many_arguments)]
-    pub unsafe fn play_sound_native(
-        &mut self,
-        sound: SoundId,
-        emitter: EmitterId,
-        start_dsp_frame: u64,
-        volume_scale: f32,
-        pitch_scale: f32,
-        f: Option<NativeFinishFn>,
-        user_data: *mut c_void,
-    ) -> Option<EntityId> {
-        let callback = match f {
-            Some(f) => CallbackKind::native(f, user_data),
-            None => CallbackKind::Empty,
+    ) -> Option<PlayingId> {
+        let Some(playing) = self.playings.alloc() else {
+            // Playing の上限もボイスの上限と同じく「鳴らせなかった再生」として数える。
+            self.metrics
+                .dropped_play_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return None;
         };
-        self.spawn_sound(
+        let Some(voice) = self.spawn_sound(
             sound,
             emitter,
             start_dsp_frame,
             volume_scale,
             pitch_scale,
-            callback,
-            PLAYING_NONE,
-        )
+            playing.index,
+        ) else {
+            self.playings.release_unused(playing);
+            return None;
+        };
+        self.playings.add_voice(playing.index, voice.index);
+        Some(playing)
     }
 
     /// 再生の共通本体 (`play_sound*` と Event の `Play`)。`playing` はボイスを生んだ
-    /// Playing のスロット (`PLAYING_NONE` で無し)。
+    /// Playing のスロット。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_sound(
         &mut self,
@@ -153,7 +127,6 @@ impl SoundEngine {
         start_dsp_frame: u64,
         volume_scale: f32,
         pitch_scale: f32,
-        callback: CallbackKind,
         playing: u32,
     ) -> Option<EntityId> {
         if !self.emitters.is_live(emitter) {
@@ -176,7 +149,6 @@ impl SoundEngine {
             clip.volume * volume_scale,
             clip.pitch * pitch_scale,
             spatial,
-            callback,
             |id| Command::PlaySound {
                 id,
                 emitter_slot: emitter.index,

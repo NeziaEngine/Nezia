@@ -98,10 +98,11 @@ iOS や IL2CPP のような AOT・静的リンク前提のターゲットでも�
 | `panic.rs` | `catch_unwind` ヘルパ、NULL チェックマクロ |
 | `engine.rs` | エンジン生成・破棄・グローバル制御・イベントポーリング |
 | `buffer.rs` | オーディオバッファのロード・アンロード |
-| `source.rs` | Source の生成・再生・空間パラメータ・バッチ更新 |
+| `sound_object.rs` | サウンドオブジェクト (Clip / Random) の登録と再生 (`nezia_sound_play` は Playing を返す) |
+| `playing.rs` | Playing 単位の制御・空間パラメータ・状態の取得 (`nezia_playing_*`) |
 | `bus.rs` | バスの生成・破棄・ゲイン/ミュート/ルーティング |
 | `spatial.rs` | リスナー位置・姿勢の設定 |
-| `event.rs` | コールバック関数ポインタの登録とイベント配信 |
+| `event.rs` | Event (アクションのリスト) の登録と呼び出し (`nezia_event_*`) |
 
 ## 公開 API の方針
 
@@ -110,7 +111,7 @@ iOS や IL2CPP のような AOT・静的リンク前提のターゲットでも�
 - **文字列**: `*const c_char` + `usize` 長さ。UTF-8 を要求し、FFI 側は借用のみ。
 - **配列**: `*const T` + `usize` 長さ。所有権は呼出側に残す。
 - **ベクトル**: `NeziaVec3 { x, y, z: f32 }` の値渡し。
-- **ハンドル**: `NeziaEntityId { index, generation: u32 }` の値渡し。`NeziaBufferId` は `u32`。
+- **ハンドル**: `NeziaEntityId` / `NeziaPlayingId` 等 `{ index, generation: u32 }` の値渡し。`NeziaBufferId` は `u32`。
 - **無効値**: バッファ ID は `NEZIA_BUFFER_ID_INVALID = u32::MAX` を返す。エンティティ ID は
   `generation = 0` を無効として扱う。
 

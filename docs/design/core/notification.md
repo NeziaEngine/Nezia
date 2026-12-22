@@ -6,9 +6,10 @@
 > - 済: `Notification` への改名、`VoiceEnded { reason }` への統合、ボイス終了ビットセット、
 >   低頻度通知の小リング、FFI の一括コピー (`nezia_engine_poll_notifications`)、
 >   Send 解放を Send 持ちボイスだけに絞る処理、すべての再生のスロットをメインスレッドで発行
-> - 未 (項目 10 / Event 層): 購読マスク、状態ビットセット系 (仮想化・発音開始・ループ境界)、
->   制御スレッド発の通知、コールバックのラッパー移管 (`CallbackRegistry` はボイスのスロット
->   添字の固定配列に簡素化して残している)、daemon proto の改名
+> - 済 (9d): Event 層の通知 (`EventEnded` / `UserNotify` / `EventFailed`)、`VoiceEnded` が Playing ID を
+>   運ぶ形への変更、コールバックのラッパー移管 (`CallbackRegistry` を削除)
+> - 未 (項目 10): 購読マスク、状態ビットセット系 (仮想化・発音開始・ループ境界)、
+>   制御スレッド発の通知、daemon proto の改名
 
 **Notification** は「エンジン内で起きた出来事」をゲーム側へ知らせる仕組み。
 ゲームが呼ぶ **Event** (アクションのリスト、[event.md](event.md)) とは逆向きであり、
@@ -109,7 +110,7 @@ enum EndReason { Finished, Stopped, Stolen, StopAll, EmitterReleased, Failed }
 ## Notification 型
 
 - `Copy`、**16 B** (コンパイル時に `size_of` を検査)。FFI ではこの配列を一括コピーで返す。
-- 例: `VoiceEnded { voice: u32 (index), generation: u32, playing: u32, reason: u8 }` は 13 B。
+- 例: `VoiceEnded { playing: PlayingId (8 B), reason: u8 }`。
 
 ## ゲームへの渡し方
 

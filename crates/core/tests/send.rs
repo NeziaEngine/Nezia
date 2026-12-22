@@ -3,7 +3,20 @@
 //! `SoundEngine` の公開 API レベルでサイクル検出・容量制御・stale ハンドル拒否を検証する。
 //! 音声出力までの検証は単体テスト (bus::tests::send_*) 側で行う。
 
-use nezia::{SendPosition, SoundEngine};
+use nezia::{ClipParams, PlayingId, SendPosition, SoundEngine};
+
+/// ループする無音の Clip を鳴らして Playing を得る (Playing 起点 Send の対象)。
+fn play_looping(engine: &mut SoundEngine) -> PlayingId {
+    let buf = engine.load_from_pcm(&[0.0_f32; 480], 1, 48_000);
+    let clip = engine
+        .register_clip(&ClipParams {
+            looping: true,
+            ..ClipParams::new(buf)
+        })
+        .expect("clip");
+    let g = engine.global_emitter();
+    engine.play_sound(clip, g, 1.0, 1.0).expect("play")
+}
 
 #[test]
 fn add_send_basic_then_remove() {
@@ -82,17 +95,11 @@ fn source_send_to_bus_basic() {
         Err(_) => return,
     };
     let aux = engine.create_bus(1.0).expect("create aux bus");
-    // 仮想 source EntityId (実際の spawn は audio thread 側、main 側は EntityId 発行のみ)。
-    // ここでは set_send_gain / remove が SendId に効くことだけ検査する。
-    // Source の発行は通常 play_with_callback 等で行うが、ここでは簡略化のため
-    // 任意 EntityId を渡し audio thread 側 silently drop の経路に任せる。
-    let dummy_src = nezia::EntityId {
-        index: 12345,
-        generation: 0,
-    };
+    // set_send_gain / remove が SendId に効くことだけ検査する。
+    let src = play_looping(&mut engine);
     let sid = engine
-        .add_source_send(dummy_src, aux, SendPosition::Post, 0.4)
-        .expect("add_source_send should succeed (main thread allocates)");
+        .add_playing_send(src, aux, SendPosition::Post, 0.4)
+        .expect("add_playing_send should succeed (main thread allocates)");
     assert!(engine.set_send_gain(sid, 0.25));
     assert!(engine.set_send_position(sid, SendPosition::Pre));
     assert!(engine.remove_send(sid));
@@ -109,13 +116,10 @@ fn source_send_with_invalid_dst_rejected() {
         index: 9999,
         generation: 0,
     };
-    let dummy_src = nezia::EntityId {
-        index: 1,
-        generation: 0,
-    };
+    let src = play_looping(&mut engine);
     assert!(
         engine
-            .add_source_send(dummy_src, bogus_dst, SendPosition::Post, 0.5)
+            .add_playing_send(src, bogus_dst, SendPosition::Post, 0.5)
             .is_none(),
         "invalid dst should fail at main thread before SendId allocation"
     );

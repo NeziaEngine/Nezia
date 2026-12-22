@@ -9,15 +9,18 @@ use std::time::{Duration, Instant};
 
 use nezia::{
     BufferId, ClipEffect, ClipParams, ClipSend, ClipSendTarget, EmitterOverride, EndReason,
-    EntityId, MAX_CLIP_EFFECTS, Notification, SendPosition, SoundEngine,
+    EntityId, MAX_CLIP_EFFECTS, Notification, PlayingId, SendPosition, SoundEngine,
 };
 
-fn ended(engine: &mut SoundEngine, id: EntityId, within: Duration) -> Option<EndReason> {
+fn ended(engine: &mut SoundEngine, id: PlayingId, within: Duration) -> Option<EndReason> {
     let start = Instant::now();
     while start.elapsed() < within {
         let mut r = None;
         engine.poll_notifications(|n| {
-            if let Notification::VoiceEnded { voice, reason } = n
+            if let Notification::VoiceEnded {
+                playing: voice,
+                reason,
+            } = n
                 && voice == id
             {
                 r = Some(reason);
@@ -57,7 +60,7 @@ fn clip_plays_and_looping_comes_from_definition() {
         .play_sound(looping, g, 1.0, 1.0)
         .expect("play looping");
     assert_eq!(ended(&mut engine, b, Duration::from_millis(150)), None);
-    assert!(engine.stop_source(b));
+    assert!(engine.stop_playing(b, 0.0));
     assert_eq!(
         ended(&mut engine, b, Duration::from_secs(2)),
         Some(EndReason::Stopped)
@@ -248,7 +251,7 @@ fn emitter_override_applies_to_later_plays_and_resets_on_reuse() {
     assert!(engine.set_emitter_override(em, &looping));
     let v = engine.play_sound(clip, em, 1.0, 1.0).expect("play");
     assert_eq!(ended(&mut engine, v, Duration::from_millis(150)), None);
-    assert!(engine.stop_source(v));
+    assert!(engine.stop_playing(v, 0.0));
     assert_eq!(
         ended(&mut engine, v, Duration::from_secs(2)),
         Some(EndReason::Stopped)

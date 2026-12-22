@@ -3,10 +3,10 @@ use crate::effect::{EffectId, EffectKind, EffectPosition, EffectTarget};
 use crate::entity::EntityId;
 use crate::spatial::AttenuationModel;
 
-/// `Command::StopSourceMany` 1 件あたりに詰める最大 ID 数。
+/// `Command::StopPlayingMany` 1 件あたりに詰める最大 Playing 数。
 ///
-/// `[EntityId; 32]` = 256 バイトで `UpdateProcessOrder` (`[u32; 64]`) と同等サイズに収まる。
-pub const STOP_SOURCE_BATCH_MAX: usize = 32;
+/// `[u32; 64]` = 256 バイトで `UpdateProcessOrder` (`[u32; 64]`) と同じ大きさに収まる。
+pub const STOP_PLAYING_BATCH_MAX: usize = 64;
 
 /// 発音時にボイスの 3D 設定へ書く値 (Clip 定義 + エミッターの上書きから作る)。
 #[derive(Debug, Clone, Copy)]
@@ -75,6 +75,13 @@ pub enum Command {
     },
     /// Playing を止める。そのボイスを `fade_frames` かけて止め、未実行の時刻付きアクションを捨てる。
     StopPlaying { playing: u32, fade_frames: u32 },
+    /// 複数の Playing をまとめて止める (`slots[..count]`)。`StopPlaying` を N 回送ると
+    /// コマンドリング (`COMMAND_RING_CAPACITY = 128`) が詰まるため。
+    StopPlayingMany {
+        slots: [u32; STOP_PLAYING_BATCH_MAX],
+        count: u8,
+        fade_frames: u32,
+    },
     /// エミッターを destroy する。ボイスが尽きた時点でサウンドスレッドが解放を通知する。
     /// `stop = true` なら、そのエミッターのボイスをすべて停止する。
     ReleaseEmitter { slot: u32, stop: bool },
@@ -148,18 +155,6 @@ pub enum Command {
     PauseSource { id: EntityId },
     /// ソースを再開する。
     ResumeSource { id: EntityId },
-    /// ソースを停止する（次の update で despawn される）。
-    StopSource { id: EntityId },
-    /// 複数ソースを 1 コマンドで停止する。
-    ///
-    /// ステージ終端などで pool 内 N 個の source を一括 stop するときに、
-    /// `StopSource` を N 回送ると SPSC リング (`COMMAND_RING_CAPACITY = 128`) が即詰まる。
-    /// `[EntityId; STOP_SOURCE_BATCH_MAX]` に詰めることで、N=256 でも 8 コマンドに収まる。
-    /// 配列末尾の未使用領域は無視される (`count` が有効件数)。
-    StopSourceMany {
-        ids: [EntityId; STOP_SOURCE_BATCH_MAX],
-        count: u8,
-    },
     /// ソースのループフラグを設定する（再生中の動的変更）。
     SetSourceLoop { id: EntityId, looping: bool },
     /// Voice Virtualization 用優先度を設定する。Wwise / ADX2 互換 0..255、**高いほど高優先**。

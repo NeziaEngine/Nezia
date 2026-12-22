@@ -8,7 +8,7 @@ use nezia_core::AttenuationCurveId;
 
 use crate::engine::NeziaEngine;
 use crate::panic::{guard_result, guard_value};
-use crate::types::{NeziaEntityId, NeziaResult};
+use crate::types::{NeziaPlayingId, NeziaResult};
 
 /// Custom Attenuation Curve ハンドル (`core::AttenuationCurveId` の ABI ミラー)。
 #[repr(C)]
@@ -93,31 +93,22 @@ pub unsafe extern "C" fn nezia_attenuation_curve_destroy(
     })
 }
 
-/// ソースに Custom Attenuation Curve を割り当てる。
+/// Playing に Custom Attenuation Curve を割り当てる。
 /// `curve` に `INVALID` を渡すと curve を外す (silent fallback)。
-/// 別途 `set_source_spatial_params` で `model = Custom` を設定する必要がある。
+/// 別途 `nezia_playing_set_spatial_params` で `model = Custom` を設定する必要がある。
+/// 破棄済みのカーブは `QueueFull` (送れなかった扱い)。
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nezia_source_set_attenuation_curve(
+pub unsafe extern "C" fn nezia_playing_set_attenuation_curve(
     engine: *mut NeziaEngine,
-    source: NeziaEntityId,
+    playing: NeziaPlayingId,
     curve: NeziaAttenuationCurveId,
 ) -> NeziaResult {
-    guard_result(|| {
-        let Some(engine) = (unsafe { engine.as_mut() }) else {
-            return NeziaResult::NullPointer;
-        };
-        let curve_arg = if curve.is_invalid() {
-            None
-        } else {
-            Some(curve.to_core())
-        };
-        if engine
-            .inner
-            .set_source_attenuation_curve(source.to_core(), curve_arg)
-        {
-            NeziaResult::Ok
-        } else {
-            NeziaResult::QueueFull
-        }
+    let curve_arg = if curve.is_invalid() {
+        None
+    } else {
+        Some(curve.to_core())
+    };
+    crate::playing::playing_op(engine, playing, |e, p| {
+        e.set_playing_attenuation_curve(p, curve_arg)
     })
 }

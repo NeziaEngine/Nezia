@@ -1,5 +1,5 @@
 //! サウンドスレッドからの通知を取り出し、内部処理 (スロット回収・Send 解放・
-//! 再生終了コールバック) を行ってから呼び出し側へ渡す。
+//! Playing の終了判定) を行ってから呼び出し側へ渡す。
 //!
 //! ゲームループの毎フレーム末尾で `poll_notifications()` を呼ぶ想定。順番は
 //! 1. ボイス終了ビットセット (スロット番号順) → 2. 低頻度通知の小リング →
@@ -8,17 +8,17 @@
 use ringbuf::traits::Consumer;
 
 use crate::entity::EntityId;
-use crate::notification::{EndReason, Notification};
+use crate::notification::Notification;
 
 use super::SoundEngine;
 
 impl SoundEngine {
     /// 通知を取り出して `f` に渡す。ゲームループの毎フレーム末尾で呼ぶ。
     ///
-    /// 内部処理 (ボイスのスロット回収、Source 起点 Send の解放、`play_sound_native` で
-    /// 登録したコールバックの発火) は `f` の中身に関わらず必ず行う。コールバックは
-    /// 終了理由が [`EndReason::Finished`] のときだけ呼ばれ、それ以外は呼ばれずに破棄される。
-    /// `f` とコールバックは呼び出したスレッドで同期的に実行されるので、軽い処理に留めること。
+    /// 内部処理 (ボイスのスロット回収、ボイス起点 Send の解放、Playing の終了判定) は
+    /// `f` の中身に関わらず必ず行う。`f` は呼び出したスレッドで同期的に実行されるので、
+    /// 軽い処理に留めること。再生の終わりを知るには `EventEnded { playing }` を使う
+    /// (Playing ID → 処理の振り分けは呼び出し側が持つ)。
     pub fn poll_notifications(&mut self, mut f: impl FnMut(Notification)) {
         // 0. Playing の実行済み数を先に読む。サウンドスレッドは通知を積んでから実行済み数を
         //    増やすので、ここで見えた分の `UserNotify` は後段の小リングの取り出しで必ず届き、
@@ -33,12 +33,10 @@ impl SoundEngine {
                 return;
             };
             self.release_source_sends(voice);
-            self.playings.voice_ended(slot);
-            let callback = self.callbacks.take(slot);
-            if reason == EndReason::Finished {
-                callback.invoke();
+            // ボイスは必ず Playing から生まれる (play_sound / post_event)。
+            if let Some(playing) = self.playings.voice_ended(slot) {
+                f(Notification::VoiceEnded { playing, reason });
             }
-            f(Notification::VoiceEnded { voice, reason });
         });
 
         // 1.5 解放されたエミッター (destroy 済みでボイスが尽きたもの) のスロットを回収する。

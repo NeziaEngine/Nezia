@@ -6,10 +6,10 @@
 use std::thread;
 use std::time::Duration;
 
-use nezia::{AttenuationModel, BufferId, ClipParams, ClipSpatial, EntityId, SoundEngine};
+use nezia::{AttenuationModel, BufferId, ClipParams, ClipSpatial, PlayingId, SoundEngine};
 
 /// 2D の Clip を登録してグローバルエミッターで鳴らす。
-fn play_voice(engine: &mut SoundEngine, buf: BufferId) -> EntityId {
+fn play_voice(engine: &mut SoundEngine, buf: BufferId) -> PlayingId {
     let clip = engine.register_clip(&ClipParams::new(buf)).expect("clip");
     let g = engine.global_emitter();
     engine.play_sound(clip, g, 1.0, 1.0).expect("play")
@@ -68,12 +68,12 @@ fn assigning_curve_to_unknown_source_returns_false() {
         Err(_) => return,
     };
     let curve = engine.create_attenuation_curve(&[1.0, 0.0]).unwrap();
-    let dummy = nezia::EntityId {
+    let dummy = nezia::PlayingId {
         index: 999,
         generation: 0,
     };
-    // ソースは存在しないが、コマンド送信は成功する (ringbuf push)。audio thread 側で resolve 失敗 → 無視。
-    let _ = engine.set_source_attenuation_curve(dummy, Some(curve));
+    // 存在しない Playing には何もせず false。
+    assert!(!engine.set_playing_attenuation_curve(dummy, Some(curve)));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn destroyed_curve_id_rejected_by_set() {
     let id = play_voice(&mut engine, buf);
 
     // destroy 済みカーブを set しようとすると false (resolve 失敗)。
-    assert!(!engine.set_source_attenuation_curve(id, Some(curve)));
+    assert!(!engine.set_playing_attenuation_curve(id, Some(curve)));
     let _ = engine.stop_all();
     thread::sleep(Duration::from_millis(50));
     let _ = engine.unload(buf);
@@ -113,9 +113,9 @@ fn end_to_end_custom_curve_assignment() {
     let id = play_voice(&mut engine, buf);
 
     // Custom モデルに切替 + curve を割り当て + 3D 有効化。
-    assert!(engine.set_source_spatial_params(id, AttenuationModel::Custom, 1.0, 100.0, 1.0,));
-    assert!(engine.set_source_attenuation_curve(id, Some(curve)));
-    let _ = engine.set_source_spatial_enabled(id, true);
+    assert!(engine.set_playing_spatial_params(id, AttenuationModel::Custom, 1.0, 100.0, 1.0,));
+    assert!(engine.set_playing_attenuation_curve(id, Some(curve)));
+    let _ = engine.set_playing_spatial_enabled(id, true);
 
     // 数 callback 経過してクラッシュしないことを確認 (実際のゲインはサウンドスレッドで算出)。
     thread::sleep(Duration::from_millis(100));
@@ -138,9 +138,9 @@ fn custom_curve_with_none_clears_assignment() {
     let buf = engine.load(&wav).unwrap();
     let id = play_voice(&mut engine, buf);
 
-    assert!(engine.set_source_attenuation_curve(id, Some(curve)));
+    assert!(engine.set_playing_attenuation_curve(id, Some(curve)));
     // None 渡しでクリア (CURVE_INDEX_NONE 反映)。
-    assert!(engine.set_source_attenuation_curve(id, None));
+    assert!(engine.set_playing_attenuation_curve(id, None));
     thread::sleep(Duration::from_millis(50));
 
     let _ = engine.stop_all();

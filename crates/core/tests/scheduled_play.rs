@@ -42,7 +42,7 @@ fn scheduled_play_returns_handle_and_can_be_cancelled() {
         .play_sound_at_frame(clip, g, at, 1.0, 1.0)
         .expect("handle should be returned");
     // handle 経由で stop できる (キャンセル経路)。
-    assert!(engine.stop_source(id));
+    assert!(engine.stop_playing(id, 0.0));
 
     // 即時 (0) と過去時刻も通る。
     assert!(engine.play_sound_at_frame(clip, g, 0, 1.0, 1.0).is_some());
@@ -77,18 +77,12 @@ fn dsp_time_seconds_advances_after_callbacks() {
     assert!(t1 >= t0, "dsp clock must be monotonic");
 }
 
-/// FFI 経路 (`play_sound_native`) の予約再生が、指定時刻より前には終わらず、
-/// 指定時刻のあとに自然終了してネイティブコールバックが呼ばれること。
+/// 予約再生 (`play_sound_at_frame`) が、指定時刻より前には終わらず、
+/// 指定時刻のあとに自然終了すること。
 #[test]
-fn native_at_frame_waits_until_start_frame_then_finishes_with_callback() {
-    use std::sync::atomic::{AtomicU32, Ordering};
+fn at_frame_waits_until_start_frame_then_finishes() {
     use std::thread::sleep;
     use std::time::Duration;
-
-    static HITS: AtomicU32 = AtomicU32::new(0);
-    unsafe extern "C" fn on_finish(_: *mut std::ffi::c_void) {
-        HITS.fetch_add(1, Ordering::Relaxed);
-    }
 
     let mut engine = match SoundEngine::new() {
         Ok(e) => e,
@@ -98,37 +92,30 @@ fn native_at_frame_waits_until_start_frame_then_finishes_with_callback() {
     let buf = engine.load_from_pcm(&[0.5_f32; 64], 1, 48_000);
     let clip = engine.register_clip(&ClipParams::new(buf)).expect("clip");
     let start = engine.dsp_time_samples() + (sr as u64) / 5; // 0.2 秒後
-    // SAFETY: on_finish は static 関数で user_data を使わない。
-    let id = unsafe {
-        engine.play_sound_native(
-            clip,
-            engine.global_emitter(),
-            start,
-            1.0,
-            1.0,
-            Some(on_finish),
-            std::ptr::null_mut(),
-        )
-    }
-    .expect("spawn");
+    let g = engine.global_emitter();
+    let id = engine
+        .play_sound_at_frame(clip, g, start, 1.0, 1.0)
+        .expect("spawn");
 
     // 開始前: 64 frame のバッファでも終わっていない (予約中)。
     sleep(Duration::from_millis(80));
     let mut ended_early = false;
     engine.poll_notifications(|n| {
-        if matches!(n, nezia::Notification::VoiceEnded { voice, .. } if voice == id) {
+        if matches!(n, nezia::Notification::VoiceEnded { playing: voice, .. } if voice == id) {
             ended_early = true;
         }
     });
     assert!(!ended_early, "開始時刻より前に終わってはいけない");
-    assert_eq!(HITS.load(Ordering::Relaxed), 0);
 
-    // 開始後: 自然終了してコールバックが呼ばれる。
+    // 開始後: 自然終了する。
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let mut reason = None;
     while reason.is_none() && std::time::Instant::now() < deadline {
         engine.poll_notifications(|n| {
-            if let nezia::Notification::VoiceEnded { voice, reason: r } = n
+            if let nezia::Notification::VoiceEnded {
+                playing: voice,
+                reason: r,
+            } = n
                 && voice == id
             {
                 reason = Some(r);
@@ -138,5 +125,4 @@ fn native_at_frame_waits_until_start_frame_then_finishes_with_callback() {
     }
     assert_eq!(reason, Some(nezia::EndReason::Finished));
     assert!(engine.dsp_time_samples() >= start);
-    assert_eq!(HITS.load(Ordering::Relaxed), 1);
 }

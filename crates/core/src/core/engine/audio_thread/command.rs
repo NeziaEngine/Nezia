@@ -83,7 +83,9 @@ pub(super) fn process_command(
         Command::UpdateProcessOrder { order, len } => {
             bus_world.set_process_order(&order[..len as usize]);
         }
-        Command::EventAction { .. } | Command::StopPlaying { .. } => {
+        Command::EventAction { .. }
+        | Command::StopPlaying { .. }
+        | Command::StopPlayingMany { .. } => {
             // process() 内で intercept されるためここには来ない (網羅性のため arm を置く)。
             debug_assert!(
                 false,
@@ -196,16 +198,6 @@ pub(super) fn process_command(
         }
         Command::ResumeSource { id } => {
             source_world.set_state(id, SourceState::Playing);
-        }
-        Command::StopSource { id } => {
-            source_world.set_state(id, SourceState::Stopped);
-        }
-        Command::StopSourceMany { ids, count } => {
-            // `count` で有効件数を制限。STOP_SOURCE_BATCH_MAX 内に収まる前提。
-            let n = (count as usize).min(ids.len());
-            for id in &ids[..n] {
-                source_world.set_state(*id, SourceState::Stopped);
-            }
         }
         Command::SetSourceLoop { id, looping } => {
             source_world.set_looping(id, looping);

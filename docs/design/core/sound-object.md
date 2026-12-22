@@ -24,6 +24,8 @@
 >   `NeziaSpawnSpatialInit` を削除した。発音は `play_sound` / `play_sound_at_frame`
 >   (予約再生、「N 秒後」は `dsp_frame_after`) / FFI 用の `play_sound_native` だけ。Rust の終了通知は
 >   `Notification::VoiceEnded` で受ける
+> - **9d-2 済**: `play_sound*` は Playing ID を返し、`play_sound_native` (C コールバック) は削除した。
+>   終わりは `EventEnded` で受ける ([event.md](event.md))
 >
 > 9c-1 時点の注記: ボイスの音量・ピッチ・3D 有無は、ライブパラメータ (atomic) を発音時に
 > priming する必要があるため、メインスレッドの登録簿にも持っている。

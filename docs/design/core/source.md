@@ -8,17 +8,20 @@ Entity 生成も兼ねる。
 
 | API | 戻り値 | 用途 |
 |---|---|---|
-| `play_sound(sound, emitter, …)` | `Option<EntityId>` | 登録済みのサウンドオブジェクト (Clip / Container) をエミッター上で鳴らす。音量・ピッチ・Stop を後から制御 |
-| `play_sound_at_frame(…)` | `Option<EntityId>` | 同上、絶対 DSP frame 指定の予約再生 |
+| `play_sound(sound, emitter, …)` | `Option<PlayingId>` | 登録済みのサウンドオブジェクト (Clip / Container) をエミッター上で鳴らす。音量・ピッチ・Stop を後から Playing 単位で制御 |
+| `play_sound_at_frame(…)` | `Option<PlayingId>` | 同上、絶対 DSP frame 指定の予約再生 |
 
-0.3.x で発音はこの 2 つに一本化した (鳴り方は Clip が持つ、[sound-object.md](sound-object.md))。
+0.3.x で発音はこの 2 つ (と Event の `Play`) に一本化した (鳴り方は Clip が持つ、[sound-object.md](sound-object.md))。
+ゲームはボイスを直接扱わず、`play_sound` / `post_event` が返す **Playing** を通して制御する
+([event.md](event.md))。`play_sound` の Playing はボイスが 1 つ。
 
-EntityId の寿命:
-- バッファ末尾到達 (`looping=false`) → 次の audio callback で despawn、Entity 無効化
-- `stop_source()` → 同上（コールバックは呼ばれない）
-- `looping=true` → `stop_source()` まで生存
+Playing ID の寿命:
+- バッファ末尾到達 (`looping=false`) → 次の audio callback でボイスが despawn、次の `poll_notifications` で
+  `VoiceEnded { Finished }` → `EventEnded` が届き、Playing ID は無効になる
+- `stop_playing()` → 同上 (`VoiceEnded { Stopped }`)
+- `looping=true` → `stop_playing()` まで生存
 
-**再生し直しは新しい EntityId を取り直す**。Unity の `AudioSource.Play()` のように
+**再生し直しは新しい Playing ID を取り直す**。Unity の `AudioSource.Play()` のように
 同じインスタンスで Stop→Play を繰り返すモデルではない（その層は統合層 [integration/CONCEPT.md](../integration/CONCEPT.md)
 の責務）。
 
@@ -28,7 +31,7 @@ EntityId の寿命:
   最も単純。`Idle` 状態を入れると mixing system が毎フレーム skip 判定する分岐が増え、
   キャッシュ効率を損なう。
 - 「3D パラメータを事前設定してから再生」したい場合は、Clip / エミッターの上書きに持たせるか、`play_sound()` 直後に
-  `set_source_spatial_params()` / `set_emitter_position()` (0.3.x、位置はエミッターが持つ) / `seek_source()` を
+  `set_playing_spatial_params()` / `set_emitter_position()` (0.3.x、位置はエミッターが持つ) / `seek_playing()` を
   続けて呼べば triple buffer / コマンドキュー経由で同一フレーム内に反映される
   （`threading.md` 「ミキシング順序」参照）。
 - FMOD の Channel、Wwise の playingID と同じ「短命ボイス」モデルで、サウンド

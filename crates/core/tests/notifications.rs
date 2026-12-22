@@ -1,40 +1,16 @@
-//! Notification (ボイス終了ビットセット) の結合テスト。
+//! Notification (ボイス終了ビットセット / Playing の終了) の結合テスト。
 //!
 //! - 終了理由が正しく届く (自然終了 / 停止 / StopAll)
-//! - コールバックは自然終了のときだけ呼ばれる
+//! - `EventEnded` はその Playing の `VoiceEnded` より後に届く
 //! - 全ボイスが一度に終わってもスロットが漏れない (取りこぼしがない)
 //!
 //! 実機オーディオデバイスが無い環境では `SoundEngine::new()` が失敗するため
 //! early return で skip する (既存テストと同じパターン)。
 
-use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use nezia::{ClipParams, EndReason, EngineConfig, EntityId, Notification, SoundEngine, SoundId};
-
-unsafe extern "C" fn count(user_data: *mut c_void) {
-    // SAFETY: `play_counted` に渡した &AtomicU32 はテスト終了まで生きている。
-    unsafe { &*(user_data as *const AtomicU32) }.fetch_add(1, Ordering::Relaxed);
-}
-
-/// 自然終了時に `hits` を 1 増やすコールバック付きで鳴らす。
-fn play_counted(engine: &mut SoundEngine, clip: SoundId, hits: &AtomicU32) -> Option<EntityId> {
-    let g = engine.global_emitter();
-    // SAFETY: hits は呼出側のテスト関数が poll を終えるまで保持する。
-    unsafe {
-        engine.play_sound_native(
-            clip,
-            g,
-            0,
-            1.0,
-            1.0,
-            Some(count),
-            hits as *const AtomicU32 as *mut c_void,
-        )
-    }
-}
+use nezia::{ClipParams, EndReason, EngineConfig, Notification, PlayingId, SoundEngine, SoundId};
 
 fn clip(engine: &mut SoundEngine, frames: usize, looping: bool) -> SoundId {
     let buf = engine.load_from_pcm(&vec![0.5_f32; frames], 1, 48_000);
@@ -64,39 +40,55 @@ fn poll_until(
     got
 }
 
-fn ended(got: &[Notification], id: EntityId) -> Option<EndReason> {
+fn ended(got: &[Notification], id: PlayingId) -> Option<EndReason> {
     got.iter().find_map(|n| match *n {
-        Notification::VoiceEnded { voice, reason } if voice == id => Some(reason),
+        Notification::VoiceEnded {
+            playing: voice,
+            reason,
+        } if voice == id => Some(reason),
         _ => None,
     })
 }
 
+/// `id` の `EventEnded` の位置。
+fn event_ended_at(got: &[Notification], id: PlayingId) -> Option<usize> {
+    got.iter()
+        .position(|n| matches!(*n, Notification::EventEnded { playing } if playing == id))
+}
+
+/// `id` の `VoiceEnded` の位置。
+fn voice_ended_at(got: &[Notification], id: PlayingId) -> Option<usize> {
+    got.iter()
+        .position(|n| matches!(*n, Notification::VoiceEnded { playing, .. } if playing == id))
+}
+
 #[test]
-fn natural_finish_invokes_callback_and_reports_finished() {
+fn natural_finish_reports_finished_then_event_ended() {
     let Ok(mut engine) = SoundEngine::new() else {
         return;
     };
     let c = clip(&mut engine, 64, false);
-    let hits = AtomicU32::new(0);
-    let id = play_counted(&mut engine, c, &hits).expect("spawn");
-    let got = poll_until(&mut engine, |g| ended(g, id).is_some());
+    let g = engine.global_emitter();
+    let id = engine.play_sound(c, g, 1.0, 1.0).expect("spawn");
+    assert!(engine.is_playing_alive(id));
+    let got = poll_until(&mut engine, |g| event_ended_at(g, id).is_some());
     assert_eq!(ended(&got, id), Some(EndReason::Finished));
-    assert_eq!(hits.load(Ordering::Relaxed), 1);
+    assert!(voice_ended_at(&got, id) < event_ended_at(&got, id));
+    assert!(!engine.is_playing_alive(id));
 }
 
 #[test]
-fn stop_reports_stopped_and_skips_callback() {
+fn stop_reports_stopped() {
     let Ok(mut engine) = SoundEngine::new() else {
         return;
     };
     let c = clip(&mut engine, 48_000, true);
-    let hits = AtomicU32::new(0);
-    let id = play_counted(&mut engine, c, &hits).expect("spawn");
+    let g = engine.global_emitter();
+    let id = engine.play_sound(c, g, 1.0, 1.0).expect("spawn");
     sleep(Duration::from_millis(30));
-    assert!(engine.stop_source(id));
-    let got = poll_until(&mut engine, |g| ended(g, id).is_some());
+    assert!(engine.stop_playing(id, 0.0));
+    let got = poll_until(&mut engine, |g| event_ended_at(g, id).is_some());
     assert_eq!(ended(&got, id), Some(EndReason::Stopped));
-    assert_eq!(hits.load(Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -113,7 +105,7 @@ fn stop_all_releases_every_slot() {
     let g = engine.global_emitter();
 
     // スロットを使い切る (コマンドリング容量 128 > 64 なので 1 回で送れる)。
-    let ids: Vec<EntityId> = (0..64)
+    let ids: Vec<PlayingId> = (0..64)
         .filter_map(|_| engine.play_sound(c, g, 1.0, 1.0))
         .collect();
     assert_eq!(ids.len(), 64);
@@ -121,7 +113,9 @@ fn stop_all_releases_every_slot() {
 
     sleep(Duration::from_millis(30));
     assert!(engine.stop_all());
-    let got = poll_until(&mut engine, |g| g.len() >= 64);
+    let got = poll_until(&mut engine, |g| {
+        ids.iter().all(|&id| event_ended_at(g, id).is_some())
+    });
     for &id in &ids {
         assert_eq!(ended(&got, id), Some(EndReason::StopAll));
     }
