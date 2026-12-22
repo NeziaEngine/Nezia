@@ -7,7 +7,7 @@ NEZIA ENGINE をゲームエンジン・オーサリングツールから利用�
 ## ガイド一覧
 
 1. [はじめに](getting-started.md) — インストールと最小構成での再生
-2. [基本概念](concepts.md) — `BufferId` / `SoundId` / `EntityId` / バス / ソースの関係
+2. [基本概念](concepts.md) — `BufferId` / `SoundId` / `EntityId` / `PlayingId` / バス / ソースの関係
 3. [音の再生](playback.md) — Clip の登録 / `play_sound` / 予約再生 / `stop_all` / マスター音量
 4. [バスとルーティング](bus.md) — バスの作成・ゲイン制御・親子付け替え
 5. [3D サウンド](spatial.md) — リスナー設定・距離減衰・位置の一括更新

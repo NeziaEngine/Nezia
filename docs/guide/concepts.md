@@ -30,18 +30,19 @@ let footstep: SoundId = engine.register_clip(&params).unwrap();
 - 複数の Clip から再生のたびに 1 つ選ぶ Random Container は `register_random(&[SoundId])` で登録する。
 - 不要になったら `engine.unregister_sound(id)` で登録解除する。鳴っている音には影響しない。
 
-## EntityId — バス・ソースの実行時ハンドル
+## EntityId / PlayingId — 実行時ハンドル
 
-ランタイムで生成されるバスや 3D ソースは `EntityId` で識別する。
+ランタイムで生成されるバスは `EntityId`、再生（`play_sound` 1 回分 = **Playing**）は `PlayingId` で識別する。
 
 ```rust
 let bus: EntityId = engine.create_bus(1.0).unwrap();
-let src: EntityId = engine.play_sound(footstep, engine.global_emitter(), 1.0, 1.0).unwrap();
+let playing: PlayingId = engine.play_sound(footstep, engine.global_emitter(), 1.0, 1.0).unwrap();
 ```
 
-- 解放されたあとの `EntityId` を使って操作しても `false` が返るだけで安全。
+- 解放されたあとのハンドルを使って操作しても `false` が返るだけで安全。
 
-`BufferId` は「どの音データか」、`SoundId` は「どう鳴らすか」、`EntityId` は「実行中のどのオブジェクトか」を表す。
+`BufferId` は「どの音データか」、`SoundId` は「どう鳴らすか」、`EntityId` は「実行中のどのバスか」、
+`PlayingId` は「実行中のどの再生か」を表す。
 
 ## バス（Bus）
 
@@ -66,7 +67,8 @@ let src: EntityId = engine.play_sound(footstep, engine.global_emitter(), 1.0, 1.
 ## ソース（Source）— 鳴っている音 1 つ
 
 実際に音を出している実体を「ソース」と呼ぶ。
-ソースは `play_sound(sound, emitter, volume_scale, pitch_scale)` で作る。音は必ず
+ソースは `play_sound(sound, emitter, volume_scale, pitch_scale)` で作る。ゲームはソース（ボイス）を
+直接扱わず、`play_sound` が返す Playing を通して操作する（`play_sound` の Playing はボイスが 1 つ）。音は必ず
 **エミッター**（音を出す主体、位置を持つ）の上で鳴る。
 
 ### 位置を持たない音
@@ -80,18 +82,18 @@ let _ = engine.play_sound(footstep, engine.global_emitter(), 1.0, 1.0);
 
 ### ハンドルを使った制御
 
-`play_sound` は `EntityId` を返し、音量・ピッチなどを後から更新できる。
+`play_sound` は `PlayingId` を返し、音量・ピッチなどを後から更新できる。
 位置はエミッター側で更新する。プレイヤーや敵の足音など、空間内を動く音に使う。
 
 ```rust
 let enemy = engine.create_emitter().unwrap();          // 音を出す主体 (位置を持つ)
-let src = engine.play_sound(footstep, enemy, 1.0, 1.0).unwrap();
-engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 50.0, 1.0);
+let playing = engine.play_sound(footstep, enemy, 1.0, 1.0).unwrap();
+let _ = engine.set_playing_spatial_params(playing, AttenuationModel::InverseDistance, 1.0, 50.0, 1.0);
 engine.set_emitter_position(enemy, [10.0, 0.0, 5.0]);
 ```
 
-Source は 1 回の発音インスタンスを表す。バッファ末尾到達 (`looping = false`) または
-`stop_source()` で despawn され、その時点で `EntityId` は無効化される。
+Playing は 1 回の再生を表す。バッファ末尾到達 (`looping = false`) または
+`stop_playing()` で終わり、`EventEnded` が届いた時点で `PlayingId` は無効化される。
 再生し直したい場合は再度 `play_sound` を呼んで新しいハンドルを取り直す
 （Unity の `AudioSource.Play()` のように同じインスタンスを再利用するモデルではない）。
 

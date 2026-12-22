@@ -1,14 +1,13 @@
 //! サウンドオブジェクト (Clip / Random Container) の登録と再生。
 //! 設計は `docs/design/core/sound-object.md`。
 
-use core::ffi::c_void;
 use core::slice;
 
 use crate::attenuation_curve::NeziaAttenuationCurveId;
 use crate::engine::NeziaEngine;
 use crate::panic::{guard_result, guard_value};
 use crate::types::{
-    NeziaAttenuationModel, NeziaBufferId, NeziaEmitterId, NeziaEntityId, NeziaFinishCallback,
+    NeziaAttenuationModel, NeziaBufferId, NeziaEmitterId, NeziaEntityId, NeziaPlayingId,
     NeziaResult,
 };
 use nezia_core::{
@@ -37,7 +36,7 @@ impl NeziaSoundId {
         }
     }
 
-    fn to_core(self) -> SoundId {
+    pub(crate) fn to_core(self) -> SoundId {
         SoundId {
             index: self.index,
             generation: self.generation,
@@ -324,13 +323,13 @@ pub unsafe extern "C" fn nezia_sound_unregister(
     })
 }
 
-/// エミッター上でサウンドオブジェクトを再生し、ボイスのハンドルを返す。失敗時は INVALID。
+/// エミッター上でサウンドオブジェクトを再生し、Playing のハンドルを返す。失敗時は INVALID。
 ///
 /// 鳴り方 (音量・ピッチ・ループ・優先度・バス・3D) は Clip の定義に従い、
 /// `volume_scale` / `pitch_scale` を掛ける。`start_dsp_frame = 0` で即時再生。
-/// `callback` が `Some` なら自然終了時に `nezia_engine_poll_notifications()` 経由で 1 度だけ呼ばれる。
+/// 終わりは `nezia_engine_poll_notifications()` の `EVENT_ENDED` で届く (終わり方の理由は
+/// その前に届く `VOICE_ENDED` の `reason`)。
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn nezia_sound_play(
     engine: *mut NeziaEngine,
     sound: NeziaSoundId,
@@ -338,27 +337,22 @@ pub unsafe extern "C" fn nezia_sound_play(
     start_dsp_frame: u64,
     volume_scale: f32,
     pitch_scale: f32,
-    callback: NeziaFinishCallback,
-    user_data: *mut c_void,
-) -> NeziaEntityId {
-    guard_value(NeziaEntityId::INVALID, || {
+) -> NeziaPlayingId {
+    guard_value(NeziaPlayingId::INVALID, || {
         let Some(engine) = (unsafe { engine.as_mut() }) else {
-            return NeziaEntityId::INVALID;
+            return NeziaPlayingId::INVALID;
         };
-        // SAFETY: 呼出側契約により callback / user_data は発火時まで有効。
-        unsafe {
-            engine.inner.play_sound_native(
+        engine
+            .inner
+            .play_sound_at_frame(
                 sound.to_core(),
                 emitter.to_core(),
                 start_dsp_frame,
                 volume_scale,
                 pitch_scale,
-                callback,
-                user_data,
             )
-        }
-        .map(NeziaEntityId::from_core)
-        .unwrap_or(NeziaEntityId::INVALID)
+            .map(NeziaPlayingId::from_core)
+            .unwrap_or(NeziaPlayingId::INVALID)
     })
 }
 

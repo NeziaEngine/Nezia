@@ -9,7 +9,6 @@ use crate::emitter::EmitterId;
 use crate::event::{ActionDef, EventAction, EventId, PlayingId, SoundAction};
 
 use super::SoundEngine;
-use super::callback_registry::CallbackKind;
 
 /// `ActionDef` の `SoundId` を、サウンドスレッドのスロット番号に直す (`ANY_SOUND` は `u32::MAX`)。
 #[inline]
@@ -76,7 +75,7 @@ impl SoundEngine {
     }
 
     /// 秒をデバイスのフレーム数にする (負・非有限は 0、`u32` で飽和)。
-    fn seconds_to_frames(&self, seconds: f32) -> u32 {
+    pub(super) fn seconds_to_frames(&self, seconds: f32) -> u32 {
         if !(seconds.is_finite() && seconds > 0.0) {
             return 0;
         }
@@ -110,15 +109,9 @@ impl SoundEngine {
             };
             let sound_action = match action {
                 ActionDef::Play { sound } => {
-                    if let Some(voice) = self.spawn_sound(
-                        sound,
-                        emitter,
-                        frame,
-                        1.0,
-                        1.0,
-                        CallbackKind::Empty,
-                        playing.index,
-                    ) {
+                    if let Some(voice) =
+                        self.spawn_sound(sound, emitter, frame, 1.0, 1.0, playing.index)
+                    {
                         self.playings.add_voice(playing.index, voice.index);
                     }
                     continue;

@@ -9,9 +9,16 @@
 >   (FFI の通知の種類 3〜5 も追加)。制御スレッド (9a) はまだ無いので、制御スレッドの処理は
 >   メインスレッドが `post_event` / `poll_notifications` の中で行う (同期モード)。
 >   設計から変えた点は末尾の「9d-1 の実装メモ」
-> - 9d-2 (core + FFI): `play_sound` を暗黙の Play として同じ経路に乗せて Playing ID を返す、
->   Playing 単位の制御、`CallbackRegistry` の廃止、FFI の Event API
-> - 9d-3: Unity / daemon の移行
+> - **9d-2 済 (core + FFI)**: `play_sound` / `play_sound_at_frame` は暗黙の Play として Playing ID を返す。
+>   ボイス単位の公開 API (`set_source_*` / `seek_source` / `pause_source` / `stop_source` /
+>   `is_source_alive` / `source_position` / `add_source_send` など) を Playing 単位 (`set_playing_*` /
+>   `seek_playing` / `pause_playing` / `stop_playing` / `stop_playing_many` / `playing_position` /
+>   `add_playing_send` など) に置き換えた。`VoiceEnded` はボイスではなく Playing ID を運ぶ。
+>   `CallbackRegistry` と `play_sound_native` を削除した。FFI は `nezia_source_*` → `nezia_playing_*`、
+>   `nezia_sound_play` が Playing を返す (コールバック引数なし)、Event API (`nezia_event_register` /
+>   `nezia_event_unregister` / `nezia_event_post`)、`NeziaEngineConfig` に `max_emitters` / `max_playing`。
+>   daemon は proto を変えず、`SourceHandle` に Playing ID を載せる。末尾の「9d-2 の実装メモ」
+> - 9d-3: Unity / daemon の移行 (proto の改名・Event の通知)
 
 **Event** はゲームが呼ぶ **アクションのリスト**。ゲームはエミッター上で Event を呼び、
 Event が決められた種類のアクションを実行する (Wwise 型、
@@ -172,3 +179,23 @@ core は Playing 単位で「終了ビット」と「通知の小リング」を
   捨てる** (スロットが再利用されたとき別のエミッターに効かないように)。
 - **Seek** はバッファの時間軸の秒で指定する。ストリーミングのボイスは位置をワーカが持つので、
   9d-1 では動かさない。
+
+## 9d-2 の実装メモ
+
+- **Playing のボイスの一覧**: `PlayingWorld` に「Playing の最初のボイス」(Playing ごと u32) と
+  「同じ Playing の次のボイス」(ボイスのスロットごと u32) を足し、片方向リストでつなぐ
+  (4 B × 4096 × 2 = 32 KB)。ボイスが終わるとリストから外す (1 つの Playing のボイスは少ないので
+  先頭からたどる)。Playing 単位の制御は、このリストをたどってボイスごとに既存の内部処理を呼ぶ。
+- **暗黙の Play**: `play_sound` は Playing を 1 件確保してボイスを 1 つ結び付ける。発音に失敗したら
+  Playing をその場で返し、通知は出さない (`None` を返した ID の `EventEnded` は届かない)。
+- **`VoiceEnded { playing, reason }`**: ゲームはボイスの ID を持たないので、ボイスを生んだ Playing を
+  載せる。暗黙の Play ではボイスが 1 つなので、終わり方の理由 (自然終了 / 停止 / StopAll / 発音失敗) は
+  これで分かる。同じ Playing の `EventEnded` より先に届く。
+- **終わった Playing への操作** は何もせず `false` (FFI は `InvalidHandle`)。`playing_position` は
+  `poll_notifications` で取り込んだ状態から返すので、再生直後 (まだ取り込まれていない) は `None`。
+- **`set_playing_volume` / `set_playing_pitch`** はボイスの最終値を書く (Clip の値を含む)。0.2.x の
+  `set_source_volume` と同じ意味で、Unity のドロップイン互換 (`useClipDefaults=false`) はこれに乗る。
+- **Playing 起点の Send** は Playing の最初のボイスに付く (暗黙の Play ではボイスが 1 つ)。
+- **一括停止** (`stop_playing_many`) は 1 コマンドに最大 64 件の Playing を詰める (`[u32; 64]`)。
+  旧 `StopSourceMany` / `StopSource` コマンドは削除した (停止は Playing 単位の `StopPlaying` だけ)。
+

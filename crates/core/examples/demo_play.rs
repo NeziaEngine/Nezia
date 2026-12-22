@@ -151,7 +151,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// `voice` の終了通知を待って理由を返す。
 fn wait_end(
     engine: &mut SoundEngine,
-    voice: nezia::EntityId,
+    voice: nezia::PlayingId,
     within: Duration,
 ) -> Option<EndReason> {
     let deadline = std::time::Instant::now() + within;
@@ -159,7 +159,7 @@ fn wait_end(
         let mut reason = None;
         engine.poll_notifications(|n| {
             if let Notification::VoiceEnded {
-                voice: v,
+                playing: v,
                 reason: r,
             } = n
                 && v == voice

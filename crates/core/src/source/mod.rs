@@ -6,7 +6,6 @@ mod world;
 pub use lifecycle::SourceLifecycleSystem;
 pub use mixing::SourceMixingSystem;
 pub use virtualizer::VoiceVirtualizer;
-pub(crate) use world::PLAYING_NONE;
 pub use world::{SourceComponent, SourceState, SourceWorld};
 
 /// 最大論理ソース数のデフォルト値 (`EngineConfig::default().max_sources`)。

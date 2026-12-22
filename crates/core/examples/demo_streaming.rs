@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     thread::sleep(Duration::from_secs(3));
 
     println!("\n━━━ ループ有効化 + 続けて再生 (3 秒)");
-    let _ = engine.stop_source(id);
+    let _ = engine.stop_playing(id, 0.0);
     thread::sleep(Duration::from_millis(100));
     engine.set_streaming_loop(bgm, true);
     let id = engine
@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     thread::sleep(Duration::from_secs(3));
 
     println!("\n━━━ クリーンアップ");
-    let _ = engine.stop_source(id);
+    let _ = engine.stop_playing(id, 0.0);
     thread::sleep(Duration::from_millis(200));
     engine.unload(bgm);
     println!("  [OK] unload (worker join 完了)");

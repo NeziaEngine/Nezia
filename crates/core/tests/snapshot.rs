@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use nezia::{
-    BufferId, ClipParams, EffectKind, EffectPosition, EffectTarget, EntityId, LpfParam,
+    BufferId, ClipParams, EffectKind, EffectPosition, EffectTarget, LpfParam, PlayingId,
     ReverbParam, SoundEngine,
 };
 
@@ -16,7 +16,7 @@ fn play_clip(
     buf: BufferId,
     volume: f32,
     looping: bool,
-) -> Option<EntityId> {
+) -> Option<PlayingId> {
     let clip = engine.register_clip(&ClipParams {
         volume,
         looping,
@@ -273,12 +273,10 @@ fn snapshot_with_source_send_gain_compiles() {
         Err(_) => return,
     };
     let aux = engine.create_bus(1.0).expect("create aux");
-    let dummy_src = nezia::EntityId {
-        index: 1,
-        generation: 0,
-    };
+    let buf = engine.load_from_pcm(&[0.0_f32; 480], 1, 48_000);
+    let src = play_clip(&mut engine, buf, 1.0, true).expect("play");
     let sid = engine
-        .add_source_send(dummy_src, aux, SendPosition::Post, 0.5)
+        .add_playing_send(src, aux, SendPosition::Post, 0.5)
         .expect("source send");
     let snap = engine
         .snapshot_builder()

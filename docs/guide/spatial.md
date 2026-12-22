@@ -56,14 +56,14 @@ loop {
 ## ハンドル付き再生 — `play_sound`
 
 ```rust
-let src: EntityId = engine
+let playing: PlayingId = engine
     .play_sound(growl, enemy, vol, pitch)
     .ok_or("play_sound 失敗")?;
 ```
 
-`play_sound` はハンドル（`EntityId`）を返すので、後から音量・空間演算の有効/無効などを変更できる
+`play_sound` はハンドル（`PlayingId`）を返すので、後から音量・空間演算の有効/無効などを変更できる
 (位置はエミッター側で変える)。位置を持たない音は `global_emitter()` 上で再生する。
-Source は 1 回の発音インスタンスを表し、鳴り終わると（または `stop_source()` で）内部で自動的に解放される。
+Playing は 1 回の再生を表し、鳴り終わると（または `stop_playing()` で）内部で自動的に解放される。
 再生し直したい場合は再度 `play_sound` を呼んで新しいハンドルを取り直す。
 
 ## リスナー — `set_listener`
@@ -98,7 +98,7 @@ engine.set_listener(
 - `rolloff`: 減衰の強さ。1.0 を基準に調整。
 
 通常は Clip の `spatial` (`ClipSpatial`) で設定する。鳴っている音の特性を変えたい場合は
-`set_source_spatial_params(src, model, min, max, rolloff)` でソースごとに変更できる。
+`set_playing_spatial_params(playing, model, min, max, rolloff)` で再生ごとに変更できる。
 
 ## 位置の更新 — `batch_set_emitter_transforms`
 
@@ -126,8 +126,8 @@ engine.batch_set_emitter_transforms(&transforms);
 出したいときなど）。
 
 ```rust
-engine.set_source_spatial_enabled(src, false); // 距離減衰・パンを無効化
-engine.set_source_spatial_enabled(src, true);  // 戻す
+let _ = engine.set_playing_spatial_enabled(playing, false); // 距離減衰・パンを無効化
+let _ = engine.set_playing_spatial_enabled(playing, true);  // 戻す
 ```
 
 無効時は `vol` * バスゲインのみが適用される（センター定位）。

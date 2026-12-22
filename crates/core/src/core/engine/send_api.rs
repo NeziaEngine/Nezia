@@ -175,7 +175,7 @@ impl SoundEngine {
     /// `src` の有効性 (= 現在も spawn 中か) は audio thread 側で resolve するため、
     /// メインスレッドでは早期チェックしない。已に despawn 済みの source に貼った場合は
     /// audio thread が無視し、`Event::SourceDespawned` 経路で自動解放される。
-    pub fn add_source_send(
+    pub(crate) fn add_source_send(
         &mut self,
         src: EntityId,
         dst: EntityId,
@@ -208,7 +208,7 @@ impl SoundEngine {
     /// に絡まない (source は DAG 内ノードではなく leaf 入力なので)。
     ///
     /// 失敗ケース: `compressor` が `EffectKind::Compressor` でない、プール枯渇、コマンド満杯。
-    pub fn add_source_send_to_compressor(
+    pub(crate) fn add_source_send_to_compressor(
         &mut self,
         src: EntityId,
         compressor: EffectId,

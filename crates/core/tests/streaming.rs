@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 
-use nezia::{BufferId, ClipParams, EntityId, SoundEngine, StreamingOpts};
+use nezia::{BufferId, ClipParams, PlayingId, SoundEngine, StreamingOpts};
 
 /// Clip を登録してグローバルエミッターで鳴らす。
 fn play_clip(
@@ -17,7 +17,7 @@ fn play_clip(
     buf: BufferId,
     volume: f32,
     looping: bool,
-) -> Option<EntityId> {
+) -> Option<PlayingId> {
     let clip = engine.register_clip(&ClipParams {
         volume,
         looping,
@@ -144,7 +144,7 @@ fn streaming_loop_keeps_supplying_after_eof() {
     }
     engine.poll_notifications(|_| {});
     assert!(
-        engine.is_source_alive(id.unwrap()),
+        engine.is_playing_alive(id.unwrap()),
         "looping streaming source should still be alive after wav duration"
     );
 

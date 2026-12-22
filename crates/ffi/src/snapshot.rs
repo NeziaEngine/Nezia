@@ -37,7 +37,7 @@ impl NeziaSnapshotId {
     }
 
     #[inline]
-    fn to_core(self) -> SnapshotId {
+    pub(crate) fn to_core(self) -> SnapshotId {
         SnapshotId {
             index: self.index,
             generation: self.generation,

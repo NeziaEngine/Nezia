@@ -33,7 +33,8 @@ pub extern "C" fn nezia_engine_new() -> *mut NeziaEngine {
 /// `EngineConfig` を指定してエンジンを生成する。失敗時は NULL を返す。
 ///
 /// `config` が NULL、または `validate()` を通らなかった場合 (`max_sources == 0` /
-/// `max_physical_voices == 0` / `max_physical_voices > max_sources`) は NULL を
+/// `max_physical_voices == 0` / `max_physical_voices > max_sources` / `max_emitters < 2` /
+/// `max_playing == 0`) は NULL を
 /// 返す。`nezia_engine_new` と同様に成功時は `nezia_engine_free` で解放すること。
 ///
 /// # 安全性

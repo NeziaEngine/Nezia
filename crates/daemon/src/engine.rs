@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{RecvTimeoutError, Sender, unbounded};
 use nezia_core::{
-    AttenuationCurveId, BufferId, ClipSpatial, EmitterOverride, EntityId, Notification,
+    AttenuationCurveId, BufferId, ClipSpatial, EmitterOverride, EntityId, Notification, PlayingId,
     SoundEngine, SoundId,
 };
 use tokio::sync::{broadcast, oneshot};
@@ -56,7 +56,7 @@ enum EngineRequest {
         reply: oneshot::Sender<PlayReply>,
     },
     Stop {
-        source: EntityId,
+        source: PlayingId,
         reply: oneshot::Sender<bool>,
     },
     StopAll {
@@ -87,7 +87,7 @@ enum EngineRequest {
 /// Play の結果。バス名解決の失敗を spawn 失敗と区別する。
 pub enum PlayReply {
     /// spawn 結果 (`None` = 無効バッファ / ボイス上限)。
-    Source(Option<EntityId>),
+    Source(Option<PlayingId>),
     /// 指定されたバス名が現在のミキサーに存在しない。
     UnknownBus,
     /// ClipParams の適用に失敗した (不正なエフェクト種別 / 未知の send 先など)。
@@ -228,8 +228,8 @@ impl EngineHandle {
         rx.await.map_err(|_| EngineError::Disconnected)
     }
 
-    /// 指定ハンドルのボイスを停止する。戻り値はコマンド受理可否。
-    pub async fn stop(&self, source: EntityId) -> Result<bool, EngineError> {
+    /// 指定ハンドルの再生 (Playing) を停止する。戻り値はコマンド受理可否。
+    pub async fn stop(&self, source: PlayingId) -> Result<bool, EngineError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(EngineRequest::Stop { source, reply })
@@ -325,7 +325,7 @@ fn run_loop(
 #[derive(Default)]
 struct Resources {
     /// Play が 1 回ごとに登録した Clip (と Custom Curve)。ボイスの終了で解除する。
-    play_clips: HashMap<EntityId, (SoundId, Option<AttenuationCurveId>)>,
+    play_clips: HashMap<PlayingId, (SoundId, Option<AttenuationCurveId>)>,
     /// CreateContainer が登録した Random Container と、その子の Clip。
     containers: HashMap<SoundId, Vec<SoundId>>,
     /// streaming としてロードした BufferId の集合。Play 時に先頭シークと
@@ -396,7 +396,7 @@ fn clip_params(
 
 /// 終了したボイスのために登録した Clip とカーブを解除する。
 ///
-/// 通知 → broadcast 経由で `VoiceEnded` を受け取る。broadcast が Lagged した場合
+/// 通知 → broadcast 経由で `EventEnded` を受け取る。broadcast が Lagged した場合
 /// (容量 256 超のバースト) は取りこぼす可能性があるが、preview 用途の
 /// イベントレートでは実質発生しない。
 fn reap_clip_resources(
@@ -406,8 +406,8 @@ fn reap_clip_resources(
 ) {
     loop {
         match despawn_rx.try_recv() {
-            Ok(Notification::VoiceEnded { voice, .. }) => {
-                if let Some((sound, curve)) = res.play_clips.remove(&voice) {
+            Ok(Notification::EventEnded { playing }) => {
+                if let Some((sound, curve)) = res.play_clips.remove(&playing) {
                     release_clip(engine, sound, curve);
                 }
             }
@@ -521,7 +521,7 @@ fn handle(
             let _ = reply.send(PlayReply::Source(handle));
         }
         EngineRequest::Stop { source, reply } => {
-            let _ = reply.send(engine.stop_source(source));
+            let _ = reply.send(engine.stop_playing(source, 0.0));
         }
         EngineRequest::StopAll { reply } => {
             let _ = reply.send(engine.stop_all());

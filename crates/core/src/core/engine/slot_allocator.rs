@@ -79,6 +79,18 @@ impl SourceSlotAllocator {
         self.free_list.push(id.index);
     }
 
+    /// 使用中のスロットの `EntityId` (使用中でなければ `None`)。
+    pub(crate) fn id_at(&self, index: u32) -> Option<EntityId> {
+        let i = index as usize;
+        if !*self.in_use.get(i)? {
+            return None;
+        }
+        Some(EntityId {
+            index,
+            generation: self.generation[i],
+        })
+    }
+
     /// スロット index で解放し、解放したボイスの `EntityId` を返す
     /// (ボイス終了ビットセットからの回収用)。使用中でなければ `None`。
     pub(crate) fn free_slot(&mut self, index: u32) -> Option<EntityId> {

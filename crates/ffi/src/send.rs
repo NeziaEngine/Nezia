@@ -7,7 +7,7 @@ use nezia_core::{SendId, SendPosition};
 
 use crate::engine::NeziaEngine;
 use crate::panic::{guard_result, guard_value};
-use crate::types::{NeziaEntityId, NeziaResult};
+use crate::types::{NeziaEntityId, NeziaPlayingId, NeziaResult};
 
 /// Send 識別ハンドル (`core::SendId` の ABI ミラー)。
 #[repr(C)]
@@ -80,17 +80,17 @@ pub unsafe extern "C" fn nezia_send_add_bus_to_bus(
     })
 }
 
-/// ソース → バスの Send を作成する (User-Defined Aux Send)。
-/// 失敗時は `INVALID`。
+/// Playing → バスの Send を作成する (User-Defined Aux Send)。
+/// 失敗時 (Playing が終わっている・`dst` が無効・プール枯渇・キュー満杯) は `INVALID`。
 ///
 /// Wwise / FMOD の per-event aux send 互換。同じ Reverb Bus を共有しつつ、音ごとに
 /// reverb 量を独立に持たせるのに使う (`add_send_bus_to_bus` がバス全体に同一量を
-/// かけるのと対比)。`src` が現在 spawn 中でない場合、audio thread 側で silently drop され、
-/// `Event::SourceDespawned` 経路で SendId 自体は解放される。
+/// かけるのと対比)。Send は Playing の最初のボイスに付き、そのボイスが終わると自動で
+/// 解放される (`nezia_sound_play` の Playing はボイスが 1 つ)。
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nezia_send_add_source_to_bus(
+pub unsafe extern "C" fn nezia_send_add_playing_to_bus(
     engine: *mut NeziaEngine,
-    src: NeziaEntityId,
+    src: NeziaPlayingId,
     dst: NeziaEntityId,
     position: NeziaSendPosition,
     gain: f32,
@@ -101,18 +101,18 @@ pub unsafe extern "C" fn nezia_send_add_source_to_bus(
         };
         engine
             .inner
-            .add_source_send(src.to_core(), dst.to_core(), position.to_core(), gain)
+            .add_playing_send(src.to_core(), dst.to_core(), position.to_core(), gain)
             .map(NeziaSendId::from_core)
             .unwrap_or(NeziaSendId::INVALID)
     })
 }
 
-/// ソース → Compressor sidechain 入力の Send を作成する。
+/// Playing → Compressor sidechain 入力の Send を作成する (最初のボイスに付く)。
 /// `compressor` は `nezia_effect_add` で生成した Compressor の EffectId。
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nezia_send_add_source_to_compressor(
+pub unsafe extern "C" fn nezia_send_add_playing_to_compressor(
     engine: *mut NeziaEngine,
-    src: NeziaEntityId,
+    src: NeziaPlayingId,
     compressor: NeziaEntityId,
     position: NeziaSendPosition,
     gain: f32,
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn nezia_send_add_source_to_compressor(
         };
         engine
             .inner
-            .add_source_send_to_compressor(
+            .add_playing_send_to_compressor(
                 src.to_core(),
                 compressor.to_core(),
                 position.to_core(),

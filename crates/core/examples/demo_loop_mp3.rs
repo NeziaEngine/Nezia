@@ -127,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         thread::sleep(Duration::from_millis(20));
     }
 
-    let _ = engine.stop_source(id);
+    let _ = engine.stop_playing(id, 0.0);
     thread::sleep(Duration::from_millis(200));
     let _ = engine.unload(buf);
 

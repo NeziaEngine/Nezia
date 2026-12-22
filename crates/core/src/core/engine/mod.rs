@@ -2,7 +2,6 @@ mod audio_thread;
 mod buffer_api;
 mod buffer_reader;
 mod bus_api;
-mod callback_registry;
 mod capture_api;
 mod effect_alloc;
 mod effect_api;
@@ -11,9 +10,9 @@ mod event_api;
 mod live_params;
 mod metrics_api;
 mod notification_dispatch;
+mod playing_api;
 mod profiler;
 mod profiler_api;
-mod query_api;
 mod send_alloc;
 mod send_api;
 mod slot_allocator;
@@ -51,7 +50,6 @@ use crate::source::SourceWorld;
 use crate::spatial::{AttenuationCurve, CurveRegistry, ListenerState, SpatialWorld};
 
 use audio_thread::AudioThread;
-use callback_registry::CallbackRegistry;
 use effect_alloc::EffectIdAllocator;
 pub(crate) use live_params::SourceLiveParams;
 pub use profiler::{ProfilerBus, ProfilerFrame, ProfilerSource};
@@ -83,8 +81,9 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`container_api`] — Container (Random / Switch / Sequence)
 /// - [`capture_api`] — マスター出力キャプチャと出力フォーマット
 /// - [`metrics_api`] — ベンチマーク用メトリクスの読み出し
-/// - [`query_api`] — 生存判定 / 再生位置クエリ
-/// - [`notification_dispatch`] — `poll_notifications()` での通知の取り出しとコールバック dispatch
+/// - [`playing_api`] — Playing 単位の制御 (音量・ピッチ・位置・一時停止・3D・Send・状態の取得)
+/// - [`event_api`] — Event の登録・`post_event`・`stop_playing`
+/// - [`notification_dispatch`] — `poll_notifications()` での通知の取り出し
 pub struct SoundEngine {
     /// コマンドリングバッファのプロデューサ側（メインスレッドが所有）。
     pub(super) command_producer: ringbuf::HeapProd<Command>,
@@ -142,8 +141,6 @@ pub struct SoundEngine {
     /// メイン⇄サウンド両スレッドで共有する SoA ライブパラメータ。
     /// `set_source_volume` 等は SPSC コマンドではなくこちらに直接 atomic store する。
     pub(super) live_params: Arc<SourceLiveParams>,
-    /// コールバック登録テーブル。
-    pub(super) callbacks: CallbackRegistry,
     /// サウンドスレッドが publish する生存ソースのスナップショット出力側。
     /// `poll_notifications()` で update し、`source_state_cache` にコピーされる。
     pub(super) source_snapshots_output: triple_buffer::Output<Vec<SourceSnapshot>>,
@@ -153,7 +150,7 @@ pub struct SoundEngine {
     pub(super) profiler_host: std::sync::Mutex<profiler::ProfilerHost>,
     pub(super) profiler_enabled: profiler::ProfilerEnabled,
     /// メインスレッド側の最新スナップショット（SoA）。
-    /// `is_source_alive()` / `source_position()` / `batch_*` 系がここを参照する。
+    /// `playing_position()` / `batch_playing_positions()` がここを参照する。
     /// SoA レイアウトにより、batch query の hot path（`indices` だけ舐める）で
     /// L1 キャッシュ親和性が高い。
     pub(super) source_state_cache: SourceStateCache,
@@ -373,7 +370,6 @@ impl SoundEngine {
             pending_notifications: Vec::new(),
             compressor_owners: HashMap::new(),
             live_params,
-            callbacks: CallbackRegistry::with_capacity(config.max_sources),
             source_snapshots_output,
             profiler_host: std::sync::Mutex::new(profiler_host),
             profiler_enabled,

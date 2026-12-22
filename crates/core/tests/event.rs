@@ -430,3 +430,96 @@ fn destroying_the_emitter_drops_its_pending_actions() {
         "破棄したエミッターのアクションは実行しない"
     );
 }
+
+#[test]
+fn playing_controls_reach_every_voice_of_the_playing() {
+    let Some(mut f) = fixture() else { return };
+    // ボイスが 2 つの Playing (別々のサウンド)。
+    let two = f
+        .engine
+        .register_event(&[
+            EventAction::Play {
+                sound: f.short,
+                delay: 0.0,
+            },
+            EventAction::Play {
+                sound: f.looping,
+                delay: 0.0,
+            },
+        ])
+        .unwrap();
+    let g = f.engine.global_emitter();
+    let p = post(&mut f.engine, two, g);
+    // 一時停止はどちらのボイスにも効く: 20 ms の音も終わらない。
+    assert!(f.engine.pause_playing(p));
+    let log = collect(
+        &mut f.engine,
+        Instant::now(),
+        Duration::from_millis(200),
+        |_| false,
+    );
+    assert!(voice_end_reasons(&log).is_empty(), "一時停止中に終わった");
+    assert!(f.engine.set_playing_volume(p, 0.5));
+    assert!(f.engine.resume_playing(p));
+
+    // 停止もどちらのボイスにも効き、Playing が終わる。
+    sleep(Duration::from_millis(100));
+    assert!(f.engine.stop_playing(p, 0.0));
+    let log = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+        ended(l, p).is_some()
+    });
+    let mut reasons = voice_end_reasons(&log);
+    reasons.sort_by_key(|r| *r as u8);
+    assert_eq!(reasons, vec![EndReason::Finished, EndReason::Stopped]);
+    assert!(log.iter().all(|(_, n)| match *n {
+        Notification::VoiceEnded { playing, .. } => playing == p,
+        _ => true,
+    }));
+
+    // 終わった Playing への操作は何もしない。
+    assert!(!f.engine.set_playing_volume(p, 1.0));
+    assert!(!f.engine.pause_playing(p));
+    assert!(!f.engine.stop_playing(p, 0.0));
+}
+
+#[test]
+fn play_sound_fails_cleanly_at_the_playing_limit() {
+    let config = nezia::EngineConfig {
+        max_playing: 2,
+        ..nezia::EngineConfig::default()
+    };
+    let Ok(mut engine) = SoundEngine::with_config(config) else {
+        return;
+    };
+    let buf = engine.load_from_pcm(&vec![0.0_f32; 48_000], 1, 48_000);
+    let clip = engine
+        .register_clip(&ClipParams {
+            looping: true,
+            ..ClipParams::new(buf)
+        })
+        .unwrap();
+    let g = engine.global_emitter();
+    let a = engine.play_sound(clip, g, 1.0, 1.0).expect("1");
+    let b = engine.play_sound(clip, g, 1.0, 1.0).expect("2");
+    let before = engine.dropouts().dropped_play_calls;
+    assert!(engine.play_sound(clip, g, 1.0, 1.0).is_none(), "上限");
+    assert_eq!(engine.dropouts().dropped_play_calls, before + 1);
+
+    // 発音に失敗した再生は Playing を残さない (無効なサウンドでも上限を食わない)。
+    // 解除前に送った再生がサウンドスレッドに届くまで待つ (届く前に解除すると発音失敗になる)。
+    sleep(Duration::from_millis(50));
+    assert!(engine.unregister_sound(clip));
+    assert!(engine.stop_playing(a, 0.0));
+    let log = collect(&mut engine, Instant::now(), Duration::from_secs(2), |l| {
+        ended(l, a).is_some()
+    });
+    assert!(ended(&log, a).is_some());
+    assert!(engine.play_sound(clip, g, 1.0, 1.0).is_none(), "解除済み");
+    let buf2 = engine.load_from_pcm(&[0.0_f32; 480], 1, 48_000);
+    let short = engine.register_clip(&ClipParams::new(buf2)).unwrap();
+    assert!(
+        engine.play_sound(short, g, 1.0, 1.0).is_some(),
+        "失敗した再生がスロットを残していない"
+    );
+    assert!(engine.stop_playing(b, 0.0));
+}

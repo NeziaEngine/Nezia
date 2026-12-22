@@ -5,8 +5,8 @@
 //! ヘッドフォン推奨。
 //!
 //! カバー範囲:
-//!   - create_emitter / register_clip + play_sound / set_source_spatial_enabled
-//!   - set_source_spatial_params: 全4減衰モデル
+//!   - create_emitter / register_clip + play_sound / set_playing_spatial_enabled
+//!   - set_playing_spatial_params: 全4減衰モデル
 //!   - set_listener: 位置・向き
 //!   - set_emitter_position / set_emitter_velocity: フレームごとの移動 (位置はエミッターが持つ)
 //!   - シナリオ1: 音源がリスナーの左→右を横断 (パンニング確認)
@@ -50,8 +50,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
-        engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
-    let _ = engine.set_source_spatial_enabled(src, true);
+        engine.set_playing_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
+    let _ = engine.set_playing_spatial_enabled(src, true);
 
     for step in 0..=20 {
         let x = step as f32 * 1.2 - 12.0;
@@ -76,8 +76,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
-        engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 40.0, 1.0);
-    let _ = engine.set_source_spatial_enabled(src, true);
+        engine.set_playing_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 40.0, 1.0);
+    let _ = engine.set_playing_spatial_enabled(src, true);
 
     for step in 0..=18 {
         let z = 40.0 - step as f32 * 2.5;
@@ -130,8 +130,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (label, model, min, max, rolloff) in models {
         let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
-        let _ = engine.set_source_spatial_params(src, model, min, max, rolloff);
-        let _ = engine.set_source_spatial_enabled(src, true);
+        let _ = engine.set_playing_spatial_params(src, model, min, max, rolloff);
+        let _ = engine.set_playing_spatial_enabled(src, true);
         engine.set_emitter_position(em, [0.0, 0.0, 10.0]);
         println!("\n  ▶ {label}");
         thread::sleep(Duration::from_millis(2400));
@@ -146,8 +146,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
-        engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
-    let _ = engine.set_source_spatial_enabled(src, true);
+        engine.set_playing_spatial_params(src, AttenuationModel::InverseDistance, 1.0, 30.0, 1.0);
+    let _ = engine.set_playing_spatial_enabled(src, true);
     engine.set_emitter_position(em, [8.0, 0.0, 0.0]);
 
     // リスナーが +Z → +X へ 90° 回転
@@ -193,15 +193,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (label, level) in [("1/2 Doppler OFF", 0.0_f32), ("2/2 Doppler ON ", 1.0_f32)] {
         println!("  ▶ {label}");
         let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
-        let _ = engine.set_source_spatial_params(
+        let _ = engine.set_playing_spatial_params(
             src,
             AttenuationModel::InverseDistance,
             2.0,
             80.0,
             1.0,
         );
-        let _ = engine.set_source_spatial_enabled(src, true);
-        let _ = engine.set_source_doppler_level(src, level);
+        let _ = engine.set_playing_spatial_enabled(src, true);
+        let _ = engine.set_playing_doppler_level(src, level);
 
         for step in 0..=pass_steps {
             let t = step as f32 * pass_dt;
@@ -256,15 +256,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         println!("  ▶ {label}");
         let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
-        let _ = engine.set_source_spatial_params(
+        let _ = engine.set_playing_spatial_params(
             src,
             AttenuationModel::InverseDistance,
             2.0,
             80.0,
             1.0,
         );
-        let _ = engine.set_source_spatial_enabled(src, true);
-        let _ = engine.set_source_doppler_level(src, level);
+        let _ = engine.set_playing_spatial_enabled(src, true);
+        let _ = engine.set_playing_doppler_level(src, level);
 
         for step in 0..=pass_steps {
             let t = step as f32 * pass_dt;
@@ -286,9 +286,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let src = engine.play_sound(clip, em, 1.0, 1.0).expect("play_sound");
     let _ =
-        engine.set_source_spatial_params(src, AttenuationModel::InverseDistance, 2.0, 80.0, 1.0);
-    let _ = engine.set_source_spatial_enabled(src, true);
-    let _ = engine.set_source_doppler_level(src, 1.0);
+        engine.set_playing_spatial_params(src, AttenuationModel::InverseDistance, 2.0, 80.0, 1.0);
+    let _ = engine.set_playing_spatial_enabled(src, true);
+    let _ = engine.set_playing_doppler_level(src, 1.0);
     engine.set_emitter_position(em, [8.0, 0.0, 15.0]);
     engine.set_emitter_velocity(em, [0.0, 0.0, 0.0]);
 

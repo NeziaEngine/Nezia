@@ -9,14 +9,17 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use nezia::{ClipParams, EndReason, EngineConfig, EntityId, Notification, SoundEngine};
+use nezia::{ClipParams, EndReason, EngineConfig, Notification, PlayingId, SoundEngine};
 
-fn wait_end(engine: &mut SoundEngine, id: EntityId) -> Option<EndReason> {
+fn wait_end(engine: &mut SoundEngine, id: PlayingId) -> Option<EndReason> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(2) {
         let mut r = None;
         engine.poll_notifications(|n| {
-            if let Notification::VoiceEnded { voice, reason } = n
+            if let Notification::VoiceEnded {
+                playing: voice,
+                reason,
+            } = n
                 && voice == id
             {
                 r = Some(reason);
@@ -95,7 +98,11 @@ fn destroy_with_stop_stops_voices() {
     let start = Instant::now();
     while ended.len() < 2 && start.elapsed() < Duration::from_secs(2) {
         engine.poll_notifications(|n| {
-            if let Notification::VoiceEnded { voice, reason } = n {
+            if let Notification::VoiceEnded {
+                playing: voice,
+                reason,
+            } = n
+            {
                 ended.push((voice, reason));
             }
         });
@@ -103,7 +110,7 @@ fn destroy_with_stop_stops_voices() {
     }
     assert!(ended.contains(&(a, EndReason::Stopped)));
     assert!(ended.contains(&(b, EndReason::Stopped)));
-    assert!(engine.is_source_alive(other));
+    assert!(engine.is_playing_alive(other));
     assert!(
         !engine.destroy_emitter(engine.global_emitter(), true),
         "グローバルは破棄できない"

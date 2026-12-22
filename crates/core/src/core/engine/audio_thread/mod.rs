@@ -237,15 +237,17 @@ impl AudioThread {
                     playing,
                     fade_frames,
                 } => {
-                    event::stop_playing_voices(
-                        &mut self.source_world,
-                        playing,
-                        clock_at_callback_start,
-                        fade_frames,
-                    );
-                    let shared = &self.playing_shared;
-                    self.timed_actions
-                        .cancel_playing(playing, |a| shared.mark_done(a.playing));
+                    self.stop_playing(playing, clock_at_callback_start, fade_frames);
+                    continue;
+                }
+                Command::StopPlayingMany {
+                    slots,
+                    count,
+                    fade_frames,
+                } => {
+                    for &playing in &slots[..(count as usize).min(slots.len())] {
+                        self.stop_playing(playing, clock_at_callback_start, fade_frames);
+                    }
                     continue;
                 }
                 Command::ReleaseEmitter { slot, .. } => {
@@ -613,6 +615,14 @@ impl AudioThread {
                 },
             );
         }
+    }
+
+    /// Playing `slot` のボイスを `frame` から止め、未実行の時刻付きアクションを捨てる。
+    fn stop_playing(&mut self, slot: u32, frame: u64, fade_frames: u32) {
+        event::stop_playing_voices(&mut self.source_world, slot, frame, fade_frames);
+        let shared = &self.playing_shared;
+        self.timed_actions
+            .cancel_playing(slot, |a| shared.mark_done(a.playing));
     }
 
     /// 時刻付きアクションのうち `frame < until` のものを時刻順に実行する。

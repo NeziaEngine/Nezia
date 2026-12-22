@@ -9,13 +9,15 @@
 |---|---|
 | `SoundEngine` | サウンドエンジン本体。アプリで 1 個保持する |
 | `BufferId` | ロード済みオーディオへのハンドル |
-| `EntityId` | バス・3D ソースの実行時ハンドル |
+| `EntityId` | バスの実行時ハンドル |
+| `PlayingId` | 再生（`play_sound` / `post_event` 1 回分 = Playing）のハンドル |
 | `SoundId` | 登録済みサウンドオブジェクト（Clip / Random Container）のハンドル |
 | `ClipParams` | Clip（鳴り方の定義）の登録用パラメータ。`ClipParams::new(buf)` で既定値（2D・音量 1・ピッチ 1・ループなし・優先度 128・マスター出力）|
 | `ClipSpatial` | Clip の 3D 設定（`model` / `min_distance` / `max_distance` / `rolloff` / `doppler_level` / `curve`）|
 | `EmitterId` | エミッター（音を出す主体）のハンドル |
 | `EmitterOverride` | エミッター単位で Clip の値を上書きする設定 |
 | `Notification` / `EndReason` | `poll_notifications` で届く通知と、ボイスの終了理由 |
+| `EventId` / `EventAction` | 登録済み Event（アクションのリスト）のハンドルと、そのアクション |
 | `AttenuationModel` | 距離減衰モデルの列挙体（`None` / `Linear` / `InverseDistance` / `Exponential`）|
 
 ## SoundEngine の主要メソッド
@@ -25,7 +27,7 @@
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `new()` | `Result<Self, _>` | エンジンを起動する |
-| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (ボイス終了など) を取り出して `f` に渡す |
+| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (再生終了など) を取り出して `f` に渡す |
 
 ### バッファ
 
@@ -42,11 +44,31 @@
 | `register_clips(&[ClipParams])` | `Vec<Option<SoundId>>` | Clip をまとめて登録（入力と同じ順、無効な要素は `None`）|
 | `register_random(&[SoundId])` | `Option<SoundId>` | 登録済みの子（1 個以上）から再生のたびに 1 つ選ぶ Random Container を登録 |
 | `unregister_sound(SoundId)` | `bool` | 登録を解除（鳴っている音には影響しない）|
-| `play_sound(sound, emitter, volume_scale, pitch_scale)` | `Option<EntityId>` | エミッター上で即時再生。音量・ピッチは Clip の値への倍率。戻り値はボイスのハンドル |
-| `play_sound_at_frame(sound, emitter, start_dsp_frame, volume_scale, pitch_scale)` | `Option<EntityId>` | DSP frame 指定のサンプル精度予約再生（`0` または過去なら即時）|
+| `play_sound(sound, emitter, volume_scale, pitch_scale)` | `Option<PlayingId>` | エミッター上で即時再生（暗黙の Play = `Play` 1 つだけの Event）。音量・ピッチは Clip の値への倍率。終わりは `EventEnded` で届く |
+| `play_sound_at_frame(sound, emitter, start_dsp_frame, volume_scale, pitch_scale)` | `Option<PlayingId>` | DSP frame 指定のサンプル精度予約再生（`0` または過去なら即時）|
 | `dsp_frame_after(delay_seconds)` | `u64` | 「今から N 秒後」の DSP frame（`play_sound_at_frame` 用。`<= 0` は `0`）|
 | `set_volume(v)` | `bool` | マスターバスのゲインを変更 |
 | `stop_all()` | `bool` | 全ソースを停止（`reason = StopAll` の `VoiceEnded` が届く）|
+| `register_event(&[EventAction])` / `unregister_event(id)` | `Option<EventId>` / `bool` | Event（アクションのリスト）の登録・解除。詳細は [Event 層](../design/core/event.md) |
+| `post_event(event, emitter)` | `Option<PlayingId>` | Event を発火する |
+
+### Playing の制御
+
+いずれも Playing のボイスすべてに効く（`play_sound` の Playing はボイスが 1 つ）。
+Playing が終わっていれば何もせず `false`。
+
+| メソッド | 戻り値 | 説明 |
+|---|---|---|
+| `set_playing_volume / pitch(p, v)` | `bool` | 音量・ピッチ（Clip の値を含めた最終値）|
+| `set_playing_loop(p, looping)` / `set_playing_priority(p, priority)` | `bool` | ループ・優先度 |
+| `seek_playing(p, frame_offset)` | `bool` | 再生位置を移す（バッファのフレーム単位）|
+| `pause_playing(p)` / `resume_playing(p)` | `bool` | 一時停止・再開 |
+| `stop_playing(p, fade_seconds)` | `bool` | フェードアウトして停止（`0.0` で即時）。未実行の遅延付きアクションも捨てる |
+| `stop_playing_many(&[PlayingId], fade_seconds)` | `usize` | まとめて停止。処理した件数を返す |
+| `is_playing_alive(p)` | `bool` | 再生直後から `true`、`EventEnded` が届いた後は `false` |
+| `playing_position(p)` | `Option<f32>` | 再生位置（最初のボイス、直近の `poll_notifications` 時点）|
+| `batch_is_playing_alive(&ps, &mut out)` / `batch_playing_positions(&ps, &mut pos, &mut alive)` | `()` | 生存・位置の一括取得 |
+| `add_playing_send(p, dst, position, gain)` / `add_playing_send_to_compressor(p, comp, position, gain)` | `Option<SendId>` | Playing の最初のボイスから Send を作る |
 
 ### バス
 
@@ -65,8 +87,9 @@
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `set_listener(pos, fwd, up)` | `()` | リスナーの位置・向きを更新（毎フレーム）|
-| `set_source_spatial_params(id, model, min, max, rolloff)` | `bool` | 距離減衰の特性を設定 |
-| `set_source_spatial_enabled(id, enabled)` | `bool` | 空間演算を有効/無効化 |
+| `set_playing_spatial_params(p, model, min, max, rolloff)` | `bool` | 距離減衰の特性を設定 |
+| `set_playing_spatial_enabled(p, enabled)` | `bool` | 空間演算を有効/無効化 |
+| `set_playing_doppler_level(p, level)` / `set_playing_attenuation_curve(p, curve)` | `bool` | ドップラー・Custom Attenuation Curve |
 | `create_emitter()` / `destroy_emitter(id, stop)` | `Option<EmitterId>` / `bool` | 音を出す主体 (位置を持つ) の生成・破棄 |
 | `global_emitter()` | `EmitterId` | 位置を持たない音 (UI・BGM) のためのエミッター |
 | `set_emitter_override(id, &EmitterOverride)` | `bool` | Clip の出力バス・ループ・優先度・3D 設定・ドップラー・カーブをエミッター単位で上書き |
@@ -76,7 +99,7 @@
 ## 戻り値の意味
 
 - `bool`: `false` は無効ハンドルや一時的な失敗。panic はしない。
-- `Option<EntityId>` / `Result<_, _>`: 容量上限や I/O 失敗を表す。
+- `Option<PlayingId>` / `Option<EntityId>` / `Result<_, _>`: 容量上限や I/O 失敗を表す。
 
 `#[must_use]` が付いている API は捨てる場合 `let _ = ...` を明示する。
 

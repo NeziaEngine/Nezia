@@ -27,8 +27,7 @@ impl SoundEngine {
     }
 
     /// ソースの距離減衰パラメータを設定する（初期化・変更時のみ）。
-    #[must_use]
-    pub fn set_source_spatial_params(
+    pub(crate) fn set_source_spatial_params(
         &mut self,
         id: EntityId,
         model: AttenuationModel,
@@ -49,8 +48,7 @@ impl SoundEngine {
     ///
     /// 共有 atomic スロットへ直接書き込む（コマンドキュー非経由・キュー満杯失敗なし）。
     /// 反映は次のオーディオコールバックで（典型 5〜10 ms）。
-    #[must_use]
-    pub fn set_source_spatial_enabled(&mut self, id: EntityId, enabled: bool) -> bool {
+    pub(crate) fn set_source_spatial_enabled(&mut self, id: EntityId, enabled: bool) -> bool {
         self.live_params.store_spatial_enabled(id, enabled);
         true
     }
@@ -84,8 +82,7 @@ impl SoundEngine {
     ///
     /// 0.0 で Doppler 完全無効、1.0 で物理計算をそのまま適用（Unity 既定値）。
     /// 中間値は速度成分を線形スケールする。値域外は内部でクランプされる。
-    #[must_use]
-    pub fn set_source_doppler_level(&mut self, id: EntityId, level: f32) -> bool {
+    pub(crate) fn set_source_doppler_level(&mut self, id: EntityId, level: f32) -> bool {
         self.try_send_command(Command::SetSourceDopplerLevel { id, level })
     }
 
@@ -124,8 +121,7 @@ impl SoundEngine {
     /// ソースに Custom Attenuation Curve を割り当てる。
     /// `model = AttenuationModel::Custom` を併せて設定する必要がある (`set_source_spatial_params`)。
     /// `curve = None` で curve を外す (再び `set_source_spatial_params` で別モデルに切替を想定)。
-    #[must_use]
-    pub fn set_source_attenuation_curve(
+    pub(crate) fn set_source_attenuation_curve(
         &mut self,
         id: EntityId,
         curve: Option<crate::spatial::AttenuationCurveId>,

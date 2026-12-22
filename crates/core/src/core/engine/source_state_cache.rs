@@ -2,7 +2,7 @@
 //!
 //! サウンドスレッドが各オーディオコールバック末尾で `SourceSnapshot` を triple buffer
 //! 経由で publish し、メインスレッドが `poll_notifications()` で `SourceStateCache` に詰め替える。
-//! `is_source_alive` / `source_position` / `batch_*` 系のクエリはこのキャッシュを線形
+//! `playing_position` / `batch_playing_positions`のクエリはこのキャッシュを線形
 //! スキャンする。`SourceWorld` の所有自体はサウンドスレッド側に残し、クエリだけが
 //! 同期される構造。
 
@@ -21,7 +21,7 @@ pub(crate) struct SourceSnapshot {
 
 /// メインスレッド側のクエリキャッシュ（SoA）。
 ///
-/// `is_source_alive` / `source_position` の単発検索でも、`batch_*` の一括検索でも
+/// `playing_position` の単発検索でも、`batch_*` の一括検索でも
 /// 共通でこの構造を線形スキャンする。`indices` 配列だけ触れば generation 一致を
 /// 確認するときまで他の配列にアクセスしないので、L1 効率が高い。
 #[derive(Default)]
