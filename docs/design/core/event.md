@@ -18,7 +18,11 @@
 >   `nezia_sound_play` が Playing を返す (コールバック引数なし)、Event API (`nezia_event_register` /
 >   `nezia_event_unregister` / `nezia_event_post`)、`NeziaEngineConfig` に `max_emitters` / `max_playing`。
 >   daemon は proto を変えず、`SourceHandle` に Playing ID を載せる。末尾の「9d-2 の実装メモ」
-> - 9d-3: Unity / daemon の移行 (proto の改名・Event の通知)
+> - **9d-3 済 (Unity)**: `NeziaAudioSource` は Playing を保持して `nezia_playing_*` で制御し、終了は
+>   ラッパーが通知 (`EVENT_ENDED`) を Playing → Source の表で振り分けて受け取る (終了コールバックを廃止)。
+>   あわせて core 側の漏れを直した: エフェクトの取り付け先 `EffectTarget::Playing`、プロファイラの行に
+>   Playing の index。daemon は 9d-2 で新 API に追従済みで、proto の改名 (`SourceHandle` →
+>   Playing、`SubscribeEvents` → `SubscribeNotifications`) と Event 系の通知の配信は項目 10 で行う
 
 **Event** はゲームが呼ぶ **アクションのリスト**。ゲームはエミッター上で Event を呼び、
 Event が決められた種類のアクションを実行する (Wwise 型、
