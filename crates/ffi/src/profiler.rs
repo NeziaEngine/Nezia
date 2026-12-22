@@ -53,13 +53,15 @@ pub struct NeziaProfilerSource {
     pub position_x: f32,
     pub position_y: f32,
     pub position_z: f32,
+    /// このボイスを生んだ Playing の index (`NeziaPlayingId::index`)。行 → 呼び出し元の逆引き用。
+    pub playing_index: u32,
 }
 
 // C# 側 (Nezia.Unity) の StructLayout と一致させるためサイズを固定する。
 // フィールドを追加したら Unity 側の構造体定義も合わせて更新すること。
 const _: () = {
     assert!(size_of::<NeziaProfilerBus>() == 24);
-    assert!(size_of::<NeziaProfilerSource>() == 48);
+    assert!(size_of::<NeziaProfilerSource>() == 52);
 };
 
 /// プロファイラ publish の有効/無効を切り替える。
@@ -236,6 +238,7 @@ pub unsafe extern "C" fn nezia_profiler_copy_sources(
                 position_x: src.position[0],
                 position_y: src.position[1],
                 position_z: src.position[2],
+                playing_index: src.playing,
             };
         }
         count

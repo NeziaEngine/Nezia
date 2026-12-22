@@ -64,6 +64,9 @@ pub struct ProfilerSource {
     pub spatial: bool,
     /// ワールド座標 (最後に適用された位置更新)。
     pub position: [f32; 3],
+    /// このボイスを生んだ Playing のスロット (`PlayingId::index`)。ゲームは Playing しか
+    /// 持たないので、行 → 呼び出し元の逆引きに使う (生きている間はスロットが再利用されない)。
+    pub playing: u32,
 }
 
 /// サウンドスレッドが publish する 1 フレームぶんの一貫スナップショット。
@@ -312,6 +315,7 @@ pub(crate) fn publish_profiler_frame(
     // 位置はボイスではなくエミッターが持つので、ボイスのエミッタースロットから引く。
     let emitter_slots = spatial_world.emitter_slots();
     let spatial_enableds = spatial_world.spatial_enableds();
+    let playings = source_world.playings();
     for dense in 0..source_world.len() {
         let Some(id) = source_world.entity_at_dense(dense) else {
             continue;
@@ -340,6 +344,7 @@ pub(crate) fn publish_profiler_frame(
             position: emitter_slots
                 .get(dense)
                 .map_or([0.0; 3], |&slot| emitter_shared.position(slot)),
+            playing: playings[dense],
         });
     }
 
