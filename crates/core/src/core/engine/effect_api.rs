@@ -1,5 +1,7 @@
 use crate::command::Command;
-use crate::effect::{EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget};
+use crate::effect::{
+    EffectHost, EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget,
+};
 
 use super::SoundEngine;
 
@@ -7,18 +9,19 @@ impl SoundEngine {
     /// 対象の指定チェーン末尾にエフェクトを追加する。
     ///
     /// 拒否されるケース (戻り値 `None`):
+    /// - `EffectTarget::Playing` の Playing が終わっている (またはボイスが無い)
     /// - `EffectId` プール (`MAX_EFFECTS`) 枯渇
     /// - コマンドキュー満杯
     /// - サウンドスレッド側で対象が解決できない / チェーン満杯 / 種別 World 上限
     ///   (sound thread で発生した時点で silently drop され、main 視点では成功として返る)
     ///
-    /// Source 対象 + `EffectKind::Reverb` は Phase 2-3 時点での暫定制約として拒否される。
+    /// Playing 対象 (ボイスに付く) + `EffectKind::Reverb` は Phase 2-3 時点での暫定制約として拒否される。
     /// Wwise / FMOD / Unity いずれも per-voice Reverb は技術的には可能だが、業界標準の運用は
     /// **Aux Bus + Send/Return で 1 個の Reverb を全ソースで共有**する形であり、per-voice は
     /// ほぼ使われない。NEZIA も Phase 3-3 で Send/Return が入った時点で同じ標準パターンが
     /// 組めるようになり、Source 単位 Reverb の直接挿入機能を別途追加する必要はない。
     ///
-    /// `EffectPosition::Post` は Source 対象では Phase 2-3 (PR 1) では未実装 (Post-Spatial chain
+    /// `EffectPosition::Post` は Playing 対象では Phase 2-3 (PR 1) では未実装 (Post-Spatial chain
     /// の信号フロー統合は PR 2 で対応)。
     #[must_use]
     pub fn add_effect(
@@ -40,10 +43,14 @@ impl SoundEngine {
         algo: u8,
         position: EffectPosition,
     ) -> Option<EffectId> {
+        let host = match target {
+            EffectTarget::Bus(bus) => EffectHost::Bus(bus),
+            EffectTarget::Playing(p) => EffectHost::Source(self.first_voice_id(p)?),
+        };
         let id = self.effect_slots.alloc()?;
         let cmd = Command::SpawnEffect {
             id,
-            target,
+            target: host,
             kind,
             algo,
             position,

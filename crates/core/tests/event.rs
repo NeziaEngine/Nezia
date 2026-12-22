@@ -523,3 +523,26 @@ fn play_sound_fails_cleanly_at_the_playing_limit() {
     );
     assert!(engine.stop_playing(b, 0.0));
 }
+
+#[test]
+fn effects_attach_to_a_live_playing_only() {
+    let Some(mut f) = fixture() else { return };
+    let g = f.engine.global_emitter();
+    let p = f.engine.play_sound(f.looping, g, 1.0, 1.0).unwrap();
+    let eff = f.engine.add_effect(
+        nezia::EffectTarget::Playing(p),
+        nezia::EffectKind::Lpf,
+        nezia::EffectPosition::Pre,
+    );
+    assert!(eff.is_some(), "鳴っている Playing には付く");
+    assert!(f.engine.stop_playing(p, 0.0));
+    let _ = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+        ended(l, p).is_some()
+    });
+    let late = f.engine.add_effect(
+        nezia::EffectTarget::Playing(p),
+        nezia::EffectKind::Lpf,
+        nezia::EffectPosition::Pre,
+    );
+    assert!(late.is_none(), "終わった Playing には付かない");
+}

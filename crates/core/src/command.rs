@@ -1,5 +1,5 @@
 use crate::bus::{MAX_BUSES, SendId, SendPosition};
-use crate::effect::{EffectId, EffectKind, EffectPosition, EffectTarget};
+use crate::effect::{EffectHost, EffectId, EffectKind, EffectPosition};
 use crate::entity::EntityId;
 use crate::spatial::AttenuationModel;
 
@@ -166,7 +166,7 @@ pub enum Command {
     /// 初期パラメータは種別ごとに設定後 `SetEffectParam` を発行する。
     SpawnEffect {
         id: EffectId,
-        target: EffectTarget,
+        target: EffectHost,
         kind: EffectKind,
         algo: u8,
         position: EffectPosition,

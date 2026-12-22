@@ -39,21 +39,17 @@ fn limiter_rejected_on_source_target() {
         Ok(e) => e,
         Err(_) => return,
     };
-    // Source なしでもこのテストは「API 経路が落ちないこと」を確認するだけなので、
-    // 適当な EntityId で叩いて拒否されないこと (戻り値は EffectId 発行) を見る。
-    let dummy_source = nezia::EntityId {
+    // 存在しない Playing にはエフェクトを付けられない (EffectId を発行しない)。
+    let dummy = nezia::PlayingId {
         index: u32::MAX,
         generation: 0,
     };
-    // メインスレッド側 alloc は通る (sound thread 側で resolve 失敗 → 何も起きない)。
     let eff = engine.add_effect(
-        EffectTarget::Source(dummy_source),
+        EffectTarget::Playing(dummy),
         EffectKind::Limiter,
         EffectPosition::Pre,
     );
-    if let Some(id) = eff {
-        assert!(engine.remove_effect(id));
-    }
+    assert!(eff.is_none());
 }
 
 #[test]

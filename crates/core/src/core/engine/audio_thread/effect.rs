@@ -7,7 +7,7 @@
 use crate::bus::BusWorld;
 use crate::bus::SendDestKind;
 use crate::effect::{
-    CompressorParam, EffectKind, EffectPosition, EffectTarget, EffectWorld, EffectWorlds, HpfParam,
+    CompressorParam, EffectHost, EffectKind, EffectPosition, EffectWorld, EffectWorlds, HpfParam,
     LimiterParam, LpfParam, Owner, PeakingEqParam, ReverbParam,
 };
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE, VoiceEffectPool};
@@ -19,7 +19,7 @@ use crate::source::SourceWorld;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_effect(
     id: crate::effect::EffectId,
-    target: EffectTarget,
+    target: EffectHost,
     kind: EffectKind,
     algo: u8,
     position: EffectPosition,
@@ -30,11 +30,11 @@ pub(super) fn spawn_effect(
 ) {
     // 1. owner dense を解決。
     let owner = match target {
-        EffectTarget::Bus(bus_id) => match bus_world.resolve(bus_id) {
+        EffectHost::Bus(bus_id) => match bus_world.resolve(bus_id) {
             Some(d) => Owner::Bus(d as u32),
             None => return,
         },
-        EffectTarget::Source(src_id) => {
+        EffectHost::Source(src_id) => {
             // Source 対象 + Reverb / Compressor / Limiter は Bus 専用 (Aux Bus + Send 経由で利用)。
             if matches!(
                 kind,
@@ -517,7 +517,7 @@ mod tests {
         };
         spawn_effect(
             comp,
-            crate::effect::EffectTarget::Bus(bus),
+            crate::effect::EffectHost::Bus(bus),
             EffectKind::Compressor,
             0,
             EffectPosition::Pre,
