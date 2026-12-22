@@ -18,6 +18,7 @@ pub use peq::PeakingEqWorld;
 pub use reverb::ReverbWorld;
 pub use system::EffectSystem;
 pub(crate) use voice_pool::VoiceEffectPool;
+pub(crate) use world::EffectHost;
 pub use world::{EffectKind, EffectPosition, EffectTarget, EffectWorld, Owner};
 pub use worlds::EffectWorlds;
 

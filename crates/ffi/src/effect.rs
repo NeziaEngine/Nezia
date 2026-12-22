@@ -33,7 +33,7 @@ impl NeziaEffectKind {
 }
 
 /// エフェクト挿入位置 (`core::EffectPosition` の ABI ミラー)。
-/// Bus: 0=Pre-Fader, 1=Post-Fader / Source: 0=Pre-Spatial, 1=Post-Spatial
+/// Bus: 0=Pre-Fader, 1=Post-Fader / Playing: 0=Pre-Spatial, 1=Post-Spatial
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeziaEffectPosition {
@@ -50,22 +50,24 @@ impl NeziaEffectPosition {
     }
 }
 
-/// エフェクト対象種別。`bus_or_source` の解釈を切り替える。
+/// エフェクト対象種別。`target` の解釈を切り替える。
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeziaEffectTargetKind {
+    /// `target` はバスの `NeziaEntityId`。
     Bus = 0,
-    Source = 1,
+    /// `target` は Playing (`NeziaPlayingId` の index / generation)。Playing の最初のボイスに付く。
+    Playing = 1,
 }
 
-/// バス / ソースのチェーン末尾にエフェクトを追加する。
+/// バス / Playing のチェーン末尾にエフェクトを追加する。
 ///
-/// 戻り値: 有効な `NeziaEntityId` (= EffectId) または `INVALID`。
+/// 戻り値: 有効な `NeziaEntityId` (= EffectId) または `INVALID` (終わった Playing を含む)。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nezia_effect_add(
     engine: *mut NeziaEngine,
     target_kind: NeziaEffectTargetKind,
-    bus_or_source: NeziaEntityId,
+    target: NeziaEntityId,
     kind: NeziaEffectKind,
     position: NeziaEffectPosition,
 ) -> NeziaEntityId {
@@ -74,8 +76,11 @@ pub unsafe extern "C" fn nezia_effect_add(
             return NeziaEntityId::INVALID;
         };
         let target = match target_kind {
-            NeziaEffectTargetKind::Bus => EffectTarget::Bus(bus_or_source.to_core()),
-            NeziaEffectTargetKind::Source => EffectTarget::Source(bus_or_source.to_core()),
+            NeziaEffectTargetKind::Bus => EffectTarget::Bus(target.to_core()),
+            NeziaEffectTargetKind::Playing => EffectTarget::Playing(nezia_core::PlayingId {
+                index: target.index,
+                generation: target.generation,
+            }),
         };
         engine
             .inner

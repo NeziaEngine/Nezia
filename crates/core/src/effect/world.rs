@@ -1,5 +1,6 @@
 use crate::core::sparse_set::SparseSet;
 use crate::entity::EntityId;
+use crate::event::PlayingId;
 
 use super::{EffectId, MAX_EFFECTS, MAX_VOICE_EFFECTS};
 
@@ -28,6 +29,15 @@ pub enum EffectKind {
 /// エフェクトを取り付ける対象。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectTarget {
+    Bus(EntityId),
+    /// 再生 (`play_sound` / `post_event` の Playing)。Playing の最初のボイスに付き、
+    /// そのボイスが終わると一緒に解放される (暗黙の Play の Playing はボイスが 1 つ)。
+    Playing(PlayingId),
+}
+
+/// サウンドスレッドに送るエフェクトの取り付け先 (Playing はボイスに解決済み)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EffectHost {
     Bus(EntityId),
     Source(EntityId),
 }

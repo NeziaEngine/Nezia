@@ -40,7 +40,7 @@ impl SoundEngine {
     }
 
     /// Playing の最初のボイス (位置の取得・Send の作成に使う)。
-    fn first_voice_id(&self, playing: PlayingId) -> Option<EntityId> {
+    pub(super) fn first_voice_id(&self, playing: PlayingId) -> Option<EntityId> {
         self.source_slots.id_at(self.playings.first_voice(playing)?)
     }
 

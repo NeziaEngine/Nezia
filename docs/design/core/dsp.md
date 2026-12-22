@@ -379,12 +379,14 @@ pub enum EffectKind {
 
 pub enum EffectTarget {
     Bus(EntityId),
-    Source(EntityId),
+    /// 0.3.x (9d): ゲームはボイスを持たないので Playing を指定する。
+    /// Playing の最初のボイスに付き、ボイスの終了で解放される。
+    Playing(PlayingId),
 }
 
 /// エフェクトの挿入位置。意味は target によって変わる:
 /// - Bus: Pre = Pre-Fader（gain 適用前）, Post = Post-Fader（gain 適用後）
-/// - Source: Pre = Pre-Spatial（モノラル）, Post = Post-Spatial（ステレオ）
+/// - Playing (ボイス): Pre = Pre-Spatial（モノラル）, Post = Post-Spatial（ステレオ）
 pub enum EffectPosition {
     Pre,
     Post,
