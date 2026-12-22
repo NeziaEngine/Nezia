@@ -70,6 +70,9 @@ impl NeziaEntityId {
 pub const NEZIA_NOTIFICATION_VOICE_ENDED: u8 = 0;
 pub const NEZIA_NOTIFICATION_STREAMING_UNDERRUN: u8 = 1;
 pub const NEZIA_NOTIFICATION_CAPTURE_OVERFLOW: u8 = 2;
+pub const NEZIA_NOTIFICATION_EVENT_ENDED: u8 = 3;
+pub const NEZIA_NOTIFICATION_USER_NOTIFY: u8 = 4;
+pub const NEZIA_NOTIFICATION_EVENT_FAILED: u8 = 5;
 
 /// ボイスの終了理由 (`NeziaNotification::reason`、`kind == VOICE_ENDED` のとき有効)。
 /// 0 = 自然終了 / 1 = 停止 / 2 = StopAll / 3 = 発音失敗。
@@ -82,6 +85,9 @@ pub type NeziaEndReason = u8;
 /// | `VOICE_ENDED` | ボイスの index | generation | — |
 /// | `STREAMING_UNDERRUN` | バッファの index | generation | — |
 /// | `CAPTURE_OVERFLOW` | 捨てたサンプル数 | — | — |
+/// | `EVENT_ENDED` | Playing の index | generation | — |
+/// | `USER_NOTIFY` | Playing の index | generation | タグ |
+/// | `EVENT_FAILED` | Playing の index | generation | — (`reason` = 失敗理由、0 = 時刻付きアクションの表が満杯) |
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NeziaNotification {
@@ -115,6 +121,26 @@ impl NeziaNotification {
             N::CaptureOverflow { dropped_samples } => Self {
                 kind: NEZIA_NOTIFICATION_CAPTURE_OVERFLOW,
                 a: dropped_samples,
+                ..Self::default()
+            },
+            N::EventEnded { playing } => Self {
+                kind: NEZIA_NOTIFICATION_EVENT_ENDED,
+                a: playing.index,
+                b: playing.generation,
+                ..Self::default()
+            },
+            N::UserNotify { playing, tag } => Self {
+                kind: NEZIA_NOTIFICATION_USER_NOTIFY,
+                a: playing.index,
+                b: playing.generation,
+                c: tag,
+                ..Self::default()
+            },
+            N::EventFailed { playing, reason } => Self {
+                kind: NEZIA_NOTIFICATION_EVENT_FAILED,
+                reason: reason as u8,
+                a: playing.index,
+                b: playing.generation,
                 ..Self::default()
             },
         }

@@ -396,6 +396,7 @@ mod tests {
             looping: false,
             priority: 128,
             start_dsp_frame: 0,
+            ..SourceComponent::default()
         })
         .unwrap();
         w.len() - 1

@@ -8,6 +8,7 @@ mod core;
 mod effect;
 mod emitter;
 mod entity;
+mod event;
 mod limiter;
 mod memory;
 mod metrics;
@@ -64,6 +65,12 @@ pub use metrics::{DropoutStats, DspStats};
 /// `TrackingAllocator` を `#[global_allocator]` として登録した cdylib (`nezia-ffi`) で
 /// グローバル統計が有効になる。breakdown は常時取得可能。
 pub use memory::{NeziaMemoryStats, TrackingAllocator};
+
+/// Event 層 (Event / Playing)。設計は `docs/design/core/event.md`。
+pub use event::{
+    ActionScope, EventAction, EventFailReason, EventId, MAX_EVENT_DEPTH, MAX_TIMED_ACTIONS,
+    PlayingId,
+};
 
 /// サウンドオブジェクト (Clip / Random Container) のハンドルと登録用の定義。
 pub use sound_object::{

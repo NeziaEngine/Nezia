@@ -99,7 +99,10 @@ fn to_proto_event(n: nezia_core::Notification) -> Option<engine_event::Event> {
             Some(engine_event::Event::CaptureOverflow(CaptureOverflowEvent {
                 dropped_samples,
             }))
-        }
+        } // daemon はまだ Event を呼ばない (9d-3 で proto に載せる)。
+        Notification::EventEnded { .. }
+        | Notification::UserNotify { .. }
+        | Notification::EventFailed { .. } => None,
     }
 }
 

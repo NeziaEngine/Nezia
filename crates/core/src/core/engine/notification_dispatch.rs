@@ -20,6 +20,12 @@ impl SoundEngine {
     /// 終了理由が [`EndReason::Finished`] のときだけ呼ばれ、それ以外は呼ばれずに破棄される。
     /// `f` とコールバックは呼び出したスレッドで同期的に実行されるので、軽い処理に留めること。
     pub fn poll_notifications(&mut self, mut f: impl FnMut(Notification)) {
+        // 0. Playing の実行済み数を先に読む。サウンドスレッドは通知を積んでから実行済み数を
+        //    増やすので、ここで見えた分の `UserNotify` は後段の小リングの取り出しで必ず届き、
+        //    `EventEnded` がそれより先に届くことはない。
+        let mut done = std::mem::take(&mut self.playing_done_scratch);
+        self.playings.load_done(&mut done);
+
         // 1. ボイスの終了 (ビットセット)。end_state は Arc なので借用を分けて clone する。
         let end_state = std::sync::Arc::clone(&self.end_state);
         end_state.drain(|slot, reason| {
@@ -27,6 +33,7 @@ impl SoundEngine {
                 return;
             };
             self.release_source_sends(voice);
+            self.playings.voice_ended(slot);
             let callback = self.callbacks.take(slot);
             if reason == EndReason::Finished {
                 callback.invoke();
@@ -41,10 +48,19 @@ impl SoundEngine {
         // 1.6 差し替えで不要になった古い Clip 定義表を解放する (猶予を過ぎたもの)。
         self.sound_objects.collect_garbage();
 
-        // 2. 低頻度通知 (小リング)。
+        // 2. 低頻度通知。メインで即時に出したもの (遅延なしの `Notify`) → 小リングの順。
+        for n in self.pending_notifications.drain(..) {
+            f(n);
+        }
         while let Some(n) = self.notification_consumer.try_pop() {
             f(n);
         }
+
+        // 2.5 終わった Playing (ボイスも遅延付きのアクションも片付いたもの)。原因 (ボイスの
+        //     終了・Notify) より後に届ける。
+        self.playings
+            .collect_ended(&done, |playing| f(Notification::EventEnded { playing }));
+        self.playing_done_scratch = done;
 
         // 3. ソース状態スナップショットを取り込む（AoS → SoA への詰め替え）。
         if self.source_snapshots_output.update() {

@@ -44,7 +44,98 @@ use mix_streaming::mix_streaming;
 use scheduled::activate_scheduled;
 use send_route::SendOutput;
 
+#[cfg(test)]
+mod stop_tests {
+    use super::stop_window;
+
+    #[test]
+    fn no_stop_scheduled_is_untouched() {
+        let w = stop_window(0, 0, 1000, 256);
+        assert!(!w.done_before && !w.done_after);
+        assert_eq!(w.gain, 1.0);
+        assert_eq!(w.frame_limit, usize::MAX);
+    }
+
+    #[test]
+    fn hard_stop_cuts_at_the_exact_frame() {
+        // 停止がこのコールバックの 100 フレーム目。
+        let w = stop_window(1100, 0, 1000, 256);
+        assert_eq!(w.frame_limit, 100);
+        assert!(w.done_after && !w.done_before);
+        // 停止がコールバックの先頭以前なら何も鳴らさない。
+        assert!(stop_window(1000, 0, 1000, 256).done_before);
+        // まだ先なら何もしない。
+        assert!(!stop_window(1256, 0, 1000, 256).done_after);
+    }
+
+    #[test]
+    fn fade_lowers_gain_linearly_and_finishes() {
+        // 停止 1000、フェード 1000 フレーム。中央 (1500 + 128) 付近で約 0.37。
+        let w = stop_window(1000, 1000, 1500, 256);
+        assert!((w.gain - (1.0 - 628.0 / 1000.0)).abs() < 1e-6);
+        assert!(!w.done_after);
+        // フェードの終わり (2000) を含むコールバックの後で止まる。
+        assert!(stop_window(1000, 1000, 1900, 256).done_after);
+        assert!(stop_window(1000, 1000, 2000, 256).done_before);
+        // フェードの開始前は満額。
+        assert_eq!(stop_window(5000, 1000, 1000, 256).gain, 1.0);
+    }
+}
+
 pub struct SourceMixingSystem;
+
+/// このコールバックでの停止の扱い (`stop_window` の結果)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StopWindow {
+    /// コールバックの冒頭で止まっている (何も鳴らさない)。
+    done_before: bool,
+    /// このコールバックを鳴らしたあとで止める。
+    done_after: bool,
+    /// フェードアウトのゲイン (コールバック内は一定)。
+    gain: f32,
+    /// コールバックの先頭から数えて、鳴らしてよいフレーム数 (フェードなしの停止)。
+    frame_limit: usize,
+}
+
+/// 停止フレーム `stop_frame` (`0` で停止予定なし) と フェード長から、
+/// `[clock, clock + frames)` のコールバックでの扱いを決める。
+///
+/// フェードなしならサンプル単位で切る。フェードありは停止フレームから線形に下げ、
+/// ゲインはコールバックの中央の時刻で決めて一定にする (`set_source_volume` と同じ粒度)。
+fn stop_window(stop_frame: u64, fade_frames: u32, clock: u64, frames: u64) -> StopWindow {
+    let mut w = StopWindow {
+        done_before: false,
+        done_after: false,
+        gain: 1.0,
+        frame_limit: usize::MAX,
+    };
+    if stop_frame == 0 {
+        return w;
+    }
+    let end = clock + frames;
+    let fade = u64::from(fade_frames);
+    if fade == 0 {
+        if stop_frame <= clock {
+            w.done_before = true;
+        } else if stop_frame < end {
+            w.frame_limit = (stop_frame - clock) as usize;
+            w.done_after = true;
+        }
+        return w;
+    }
+    let fade_end = stop_frame + fade;
+    if fade_end <= clock {
+        w.done_before = true;
+        return w;
+    }
+    if stop_frame < end {
+        let mid = clock + frames / 2;
+        let elapsed = mid.saturating_sub(stop_frame) as f32;
+        w.gain = (1.0 - elapsed / fade as f32).clamp(0.0, 1.0);
+        w.done_after = fade_end <= end;
+    }
+    w
+}
 
 impl SourceMixingSystem {
     /// 毎オーディオコールバックで呼び出す update 処理。
@@ -117,6 +208,17 @@ impl SourceMixingSystem {
             if world.state[source_i] != SourceState::Playing {
                 continue;
             }
+            // Event の停止 (サンプル単位)。停止フレームから先は鳴らさないか、フェードアウトする。
+            let stop = stop_window(
+                world.stop_frame[source_i],
+                world.fade_frames[source_i],
+                clock_at_callback_start,
+                frames_in_callback,
+            );
+            if stop.done_before {
+                world.state[source_i] = SourceState::Stopped;
+                continue;
+            }
             let buf_idx = world.audio_buffer_index[source_i] as usize;
             let Some(audio_buf) = buffers.get(buf_idx).and_then(|b| b.as_ref()) else {
                 continue;
@@ -142,12 +244,15 @@ impl SourceMixingSystem {
                     offset = offset.rem_euclid(frame_count_f);
                 }
                 world.sample_offset[source_i] = offset;
+                if stop.done_after {
+                    world.state[source_i] = SourceState::Stopped;
+                }
                 continue;
             }
 
             let src_channels = audio_buf.channels as usize;
-            let left_gain = spatial.left_gains[source_i];
-            let right_gain = spatial.right_gains[source_i];
+            let left_gain = spatial.left_gains[source_i] * stop.gain;
+            let right_gain = spatial.right_gains[source_i] * stop.gain;
 
             let bus_offset = world.output_bus[source_i] as usize * bus_stride;
             let process_len = sample_count.min(bus_stride);
@@ -157,16 +262,19 @@ impl SourceMixingSystem {
             // 区間 [0, sub_offset_frames) は無音のまま残る。
             let sub_offset_frames =
                 start_offset_scratch.get(source_i).copied().unwrap_or(0) as usize;
-            let total_frames_full = process_len / device_channels.max(1);
+            let total_frames_full = (process_len / device_channels.max(1)).min(stop.frame_limit);
             let total_frames = total_frames_full.saturating_sub(sub_offset_frames);
+            if stop.done_after {
+                world.state[source_i] = SourceState::Stopped;
+            }
             if total_frames == 0 {
                 // sub_offset がこの callback 全体を覆うことは activate_scheduled の判定上
                 // 起きないが、防衛的に noop。
                 continue;
             }
             let sub_byte_offset = sub_offset_frames * device_channels.max(1);
-            let bus_buf =
-                &mut bus_mix_buffer[bus_offset + sub_byte_offset..bus_offset + process_len];
+            let bus_buf = &mut bus_mix_buffer[bus_offset + sub_byte_offset
+                ..bus_offset + total_frames_full * device_channels.max(1)];
 
             let pre_count = world.pre_count[source_i] as usize;
             let chain_copy: [crate::effect::EffectId; crate::effect::MAX_EFFECTS_PER_SOURCE] =
@@ -201,7 +309,7 @@ impl SourceMixingSystem {
                     continue;
                 }
                 let write_start = area_start + sub_byte_offset;
-                let write_end = area_start + process_len;
+                let write_end = area_start + total_frames_full * device_channels.max(1);
                 if write_start >= write_end || write_end > base_len {
                     continue;
                 }

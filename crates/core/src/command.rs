@@ -59,7 +59,22 @@ pub enum Command {
         volume_scale: f32,
         pitch_scale: f32,
         start_dsp_frame: u64,
+        /// ボイスを生んだ Playing のスロット (`post_event` 経由でなければ `PLAYING_NONE`)。
+        playing: u32,
+        /// 再生したサウンドオブジェクトのスロット (Container なら Container 自身)。
+        sound_slot: u32,
     },
+    /// Event のアクションを実行する。`frame` が `0` か過去なら受け取ったコールバックで実行し、
+    /// それより先なら時刻付きアクションの表に積んで、その DSP フレームで実行する。
+    /// 実行・破棄のどちらでも、Playing の実行済み数を 1 増やす。
+    EventAction {
+        frame: u64,
+        playing: crate::event::PlayingId,
+        emitter_slot: u32,
+        action: crate::event::SoundAction,
+    },
+    /// Playing を止める。そのボイスを `fade_frames` かけて止め、未実行の時刻付きアクションを捨てる。
+    StopPlaying { playing: u32, fade_frames: u32 },
     /// エミッターを destroy する。ボイスが尽きた時点でサウンドスレッドが解放を通知する。
     /// `stop = true` なら、そのエミッターのボイスをすべて停止する。
     ReleaseEmitter { slot: u32, stop: bool },

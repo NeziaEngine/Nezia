@@ -23,7 +23,15 @@ pub struct SourceComponent {
     /// `0` は「未指定 = 即時再生」のセンチネル。それ以外は engine の DSP clock
     /// (`SoundEngine::dsp_time_samples`) 基準で発音開始する frame。
     pub start_dsp_frame: u64,
+    /// ボイスを生んだ Playing のスロット (Event 層)。Playing に属さなければ `PLAYING_NONE`。
+    pub playing: u32,
+    /// 再生したサウンドオブジェクトのスロット (Container なら Container 自身)。
+    /// Event の `Stop` / `Pause` などで「このサウンド」を対象にするときに使う。
+    pub sound: u32,
 }
+
+/// ボイスが Playing に属さないことを表す値。
+pub(crate) const PLAYING_NONE: u32 = u32::MAX;
 
 impl Default for SourceComponent {
     fn default() -> Self {
@@ -36,6 +44,8 @@ impl Default for SourceComponent {
             looping: false,
             priority: 128,
             start_dsp_frame: 0,
+            playing: PLAYING_NONE,
+            sound: u32::MAX,
         }
     }
 }
@@ -100,6 +110,17 @@ pub struct SourceWorld {
     /// 発音されず待機する。
     pub(super) start_dsp_frame: Vec<u64>,
 
+    // ── Event 層の停止 (サンプル単位) ──
+    /// 停止を始める絶対 DSP frame。`0` で停止予定なし。ミックスがこの frame で止め、
+    /// `fade_frames` があればそこからフェードアウトする。
+    pub(super) stop_frame: Vec<u64>,
+    /// 停止のフェードアウト長 (frame)。`0` で即停止。
+    pub(super) fade_frames: Vec<u32>,
+    /// ボイスを生んだ Playing のスロット (`PLAYING_NONE` で無し)。
+    pub(super) playing: Vec<u32>,
+    /// 再生したサウンドオブジェクトのスロット。
+    pub(super) sound: Vec<u32>,
+
     // ── Source 起点 Send (User-Defined Aux Send) ──
     /// Wwise / FMOD 互換の per-event aux send。各ソースから他バス / Compressor sidechain
     /// への副ルートを最大 `MAX_SENDS_PER_SOURCE` 本まで張れる。`BusWorld::sends` と同形
@@ -137,6 +158,10 @@ impl SourceWorld {
             pre_chain: Vec::with_capacity(max_sources),
             pre_count: Vec::with_capacity(max_sources),
             start_dsp_frame: Vec::with_capacity(max_sources),
+            stop_frame: Vec::with_capacity(max_sources),
+            fade_frames: Vec::with_capacity(max_sources),
+            playing: Vec::with_capacity(max_sources),
+            sound: Vec::with_capacity(max_sources),
             sends: SendTable::new(max_sources, MAX_SENDS),
         }
     }
@@ -169,6 +194,10 @@ impl SourceWorld {
         );
         self.pre_count.push(0);
         self.start_dsp_frame.push(params.start_dsp_frame);
+        self.stop_frame.push(0);
+        self.fade_frames.push(0);
+        self.playing.push(params.playing);
+        self.sound.push(params.sound);
         self.sends.push_empty_row();
     }
 
@@ -221,6 +250,10 @@ impl SourceWorld {
         self.pre_chain.swap_remove(dense_index);
         self.pre_count.swap_remove(dense_index);
         self.start_dsp_frame.swap_remove(dense_index);
+        self.stop_frame.swap_remove(dense_index);
+        self.fade_frames.swap_remove(dense_index);
+        self.playing.swap_remove(dense_index);
+        self.sound.swap_remove(dense_index);
         // Send 部分は SendTable に委譲 (lookup 整合も内部で維持)。
         self.sends.swap_remove_row(dense_index);
     }
@@ -255,6 +288,10 @@ impl SourceWorld {
             + vec_cap_bytes(&self.pre_chain)
             + vec_cap_bytes(&self.pre_count)
             + vec_cap_bytes(&self.start_dsp_frame)
+            + vec_cap_bytes(&self.stop_frame)
+            + vec_cap_bytes(&self.fade_frames)
+            + vec_cap_bytes(&self.playing)
+            + vec_cap_bytes(&self.sound)
             + self.sends.memory_bytes()
     }
 
@@ -429,6 +466,58 @@ impl SourceWorld {
     pub fn start_dsp_frames(&self) -> &[u64] {
         &self.start_dsp_frame
     }
+    /// dense のボイスの再生状態を書き換える (Event の `Pause` / `Resume`)。
+    pub(crate) fn set_state_at(&mut self, dense: usize, value: SourceState) {
+        if let Some(s) = self.state.get_mut(dense) {
+            *s = value;
+        }
+    }
+
+    /// dense のボイスの再生位置 (バッファのフレーム) を書き換える (Event の `Seek`)。
+    pub(crate) fn write_sample_offset(&mut self, dense: usize, value: f32) {
+        if let Some(s) = self.sample_offset.get_mut(dense) {
+            *s = value;
+        }
+    }
+
+    /// dense のボイスが参照するバッファのスロット。
+    pub(crate) fn audio_buffer_index_at(&self, dense: usize) -> u32 {
+        self.audio_buffer_index[dense]
+    }
+
+    /// ボイスを生んだ Playing のスロットの dense 配列。
+    pub(crate) fn playings(&self) -> &[u32] {
+        &self.playing
+    }
+    /// 再生したサウンドオブジェクトのスロットの dense 配列。
+    pub(crate) fn sounds(&self) -> &[u32] {
+        &self.sound
+    }
+
+    /// dense のボイスを `stop_frame` から `fade_frames` かけて止める (Event の `Stop`)。
+    /// 発音前 (予約中で開始が停止より後) と一時停止中のボイスは無音なので即座に止める。
+    /// すでに停止予定があれば、早いほうを残す。
+    pub(crate) fn schedule_stop(&mut self, dense: usize, stop_frame: u64, fade_frames: u32) {
+        let Some(state) = self.state.get(dense).copied() else {
+            return;
+        };
+        let silent = match state {
+            SourceState::Pausing => true,
+            SourceState::Scheduled => self.start_dsp_frame[dense] >= stop_frame,
+            SourceState::Playing => false,
+            SourceState::Stopped => return,
+        };
+        if silent {
+            self.state[dense] = SourceState::Stopped;
+            return;
+        }
+        let cur = self.stop_frame[dense];
+        if cur == 0 || stop_frame < cur {
+            self.stop_frame[dense] = stop_frame.max(1);
+            self.fade_frames[dense] = fade_frames;
+        }
+    }
+
     pub fn pitches(&self) -> &[f32] {
         &self.pitch
     }

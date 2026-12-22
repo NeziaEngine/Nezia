@@ -12,6 +12,9 @@
 //! モバイルなら `max_sources=512, max_physical_voices=24` 程度、PC なら
 //! `max_sources=4096, max_physical_voices=64` などタイトル別にチューニングできる。
 
+/// 既定の Playing (実行中の Event) の上限。
+pub const DEFAULT_MAX_PLAYING: usize = 4096;
+
 /// エンジン初期化時のキャパシティ設定。
 #[derive(Debug, Clone, Copy)]
 #[must_use]
@@ -25,6 +28,10 @@ pub struct EngineConfig {
     /// エミッターは「音を出す主体」(Unity では GameObject)。統合層は最初の再生で
     /// 取得し無効化で返すので、同時に存在するのは実際に鳴っている主体の数に近い。
     pub max_emitters: usize,
+    /// 同時に実行中にできる Event (Playing) の上限。既定 4096。
+    /// Playing は `post_event` 1 回ごとに 1 件使い、ボイスと遅延付きのアクションが
+    /// すべて終わるまで保持される。
+    pub max_playing: usize,
 }
 
 impl EngineConfig {
@@ -42,6 +49,9 @@ impl EngineConfig {
         if self.max_emitters < 2 {
             return Err("max_emitters must be >= 2 (global emitter + 1)");
         }
+        if self.max_playing == 0 || self.max_playing > u32::MAX as usize {
+            return Err("max_playing must be in 1..=u32::MAX");
+        }
         Ok(())
     }
 }
@@ -52,6 +62,7 @@ impl Default for EngineConfig {
             max_sources: crate::source::DEFAULT_MAX_SOURCES,
             max_physical_voices: crate::source::DEFAULT_MAX_PHYSICAL_VOICES,
             max_emitters: crate::emitter::DEFAULT_MAX_EMITTERS,
+            max_playing: DEFAULT_MAX_PLAYING,
         }
     }
 }
