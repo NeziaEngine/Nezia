@@ -1,8 +1,8 @@
 //! ボイス (1 回の発音) の公開 API。
 //!
 //! 発音は `play_sound` (`sound_object_api`) だけが行う。ここには発音の共通部分 (`spawn_with`) と、
-//! 鳴っているボイスのライブ制御 ([`control`]: stop_all / set_source_* / seek / pause / resume /
-//! stop / set_source_loop / set_source_priority) を置く。
+//! 鳴っているボイスのライブ制御 ([`control`]: stop_all / set_source_* / seek /
+//! set_source_loop / set_source_priority) を置く。停止・一時停止は直接経路 (`direct_api`)。
 
 mod control;
 

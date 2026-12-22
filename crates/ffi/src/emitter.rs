@@ -146,6 +146,54 @@ pub unsafe extern "C" fn nezia_emitter_destroy(
     })
 }
 
+/// エミッターの操作を 1 つ行い、結果を `NeziaResult` にする (無効なエミッターは `InvalidHandle`)。
+fn emitter_op(
+    engine: *mut NeziaEngine,
+    emitter: NeziaEmitterId,
+    op: impl FnOnce(&mut nezia_core::SoundEngine, nezia_core::EmitterId) -> bool,
+) -> NeziaResult {
+    guard_result(|| {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return NeziaResult::NullPointer;
+        };
+        if op(&mut engine.inner, emitter.to_core()) {
+            NeziaResult::Ok
+        } else {
+            NeziaResult::InvalidHandle
+        }
+    })
+}
+
+/// エミッターで鳴っている音をすべて `fade_seconds` かけて止め、そのエミッターで呼ばれた
+/// 未実行の遅延付きアクションを捨てる。この呼び出しより後に鳴らした音は止めない
+/// (同じフレームで停止 → 再生と呼べば鳴り直す)。コマンドキューを使わないので満杯で失敗しない。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_emitter_stop(
+    engine: *mut NeziaEngine,
+    emitter: NeziaEmitterId,
+    fade_seconds: f32,
+) -> NeziaResult {
+    emitter_op(engine, emitter, |e, id| e.stop_emitter(id, fade_seconds))
+}
+
+/// エミッターを一時停止する。以後このエミッターで鳴らす音も一時停止した状態で始まる。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_emitter_pause(
+    engine: *mut NeziaEngine,
+    emitter: NeziaEmitterId,
+) -> NeziaResult {
+    emitter_op(engine, emitter, |e, id| e.pause_emitter(id))
+}
+
+/// エミッターの一時停止を解く。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_emitter_resume(
+    engine: *mut NeziaEngine,
+    emitter: NeziaEmitterId,
+) -> NeziaResult {
+    emitter_op(engine, emitter, |e, id| e.resume_emitter(id))
+}
+
 /// 位置・速度・向きをまとめて更新する (毎フレーム想定)。無効な ID の要素は無視する。
 ///
 /// # 安全性

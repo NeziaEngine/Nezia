@@ -64,7 +64,9 @@ Playing が終わっていれば何もせず `false`。
 | `seek_playing(p, frame_offset)` | `bool` | 再生位置を移す（バッファのフレーム単位）|
 | `pause_playing(p)` / `resume_playing(p)` | `bool` | 一時停止・再開 |
 | `stop_playing(p, fade_seconds)` | `bool` | フェードアウトして停止（`0.0` で即時）。未実行の遅延付きアクションも捨てる |
-| `stop_playing_many(&[PlayingId], fade_seconds)` | `usize` | まとめて停止。処理した件数を返す |
+| `stop_playing_many(&[PlayingId], fade_seconds)` | `usize` | まとめて停止。止めた (まだ終わっていなかった) 件数を返す |
+| `stop_emitter(e, fade_seconds)` | `bool` | エミッターで鳴っている音をすべて停止 (この呼び出しより後に鳴らした音は止めない) |
+| `pause_emitter(e)` / `resume_emitter(e)` | `bool` | エミッター単位の一時停止・再開 (一時停止中に鳴らした音も止まった状態で始まる) |
 | `is_playing_alive(p)` | `bool` | 再生直後から `true`、`EventEnded` が届いた後は `false` |
 | `playing_position(p)` | `Option<f32>` | 再生位置（最初のボイス、直近の `poll_notifications` 時点）|
 | `batch_is_playing_alive(&ps, &mut out)` / `batch_playing_positions(&ps, &mut pos, &mut alive)` | `()` | 生存・位置の一括取得 |

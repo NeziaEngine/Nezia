@@ -9,7 +9,6 @@
 //! 途中で尽きた場合も、生きているボイスにだけ効く)。
 
 use crate::bus::{SendId, SendPosition};
-use crate::command::{Command, STOP_PLAYING_BATCH_MAX};
 use crate::effect::EffectId;
 use crate::entity::EntityId;
 use crate::event::PlayingId;
@@ -63,18 +62,6 @@ impl SoundEngine {
         self.each_voice(playing, |e, id| e.seek_source(id, frame_offset))
     }
 
-    /// Playing を一時停止する。再生位置は保持される。
-    #[must_use]
-    pub fn pause_playing(&mut self, playing: PlayingId) -> bool {
-        self.each_voice(playing, |e, id| e.pause_source(id))
-    }
-
-    /// 一時停止中の Playing を再開する。
-    #[must_use]
-    pub fn resume_playing(&mut self, playing: PlayingId) -> bool {
-        self.each_voice(playing, |e, id| e.resume_source(id))
-    }
-
     /// Playing のボイスのループを切り替える。
     #[must_use]
     pub fn set_playing_loop(&mut self, playing: PlayingId, looping: bool) -> bool {
@@ -123,39 +110,6 @@ impl SoundEngine {
         curve: Option<AttenuationCurveId>,
     ) -> bool {
         self.each_voice(playing, |e, id| e.set_source_attenuation_curve(id, curve))
-    }
-
-    /// 複数の Playing を `fade_seconds` かけて止める。1 コマンドに最大
-    /// `STOP_PLAYING_BATCH_MAX` 件まとめて送る (`stop_playing` を N 回呼ぶとコマンドリングが
-    /// 詰まるため。ステージ終端の一括停止など)。
-    ///
-    /// 戻り値は処理した件数 (終わっていた Playing も数える)。`playings.len()` 未満なら
-    /// 残りはリング満杯で送れていない (`EngineMetrics::command_queue_full` が増える)。
-    #[must_use]
-    pub fn stop_playing_many(&mut self, playings: &[PlayingId], fade_seconds: f32) -> usize {
-        let fade_frames = self.seconds_to_frames(fade_seconds);
-        let mut done = 0;
-        for chunk in playings.chunks(STOP_PLAYING_BATCH_MAX) {
-            let mut slots = [0u32; STOP_PLAYING_BATCH_MAX];
-            let mut count = 0;
-            for p in chunk {
-                if self.playings.is_live(*p) {
-                    slots[count] = p.index;
-                    count += 1;
-                }
-            }
-            if count > 0
-                && !self.try_send_command(Command::StopPlayingMany {
-                    slots,
-                    count: count as u8,
-                    fade_frames,
-                })
-            {
-                break;
-            }
-            done += chunk.len();
-        }
-        done
     }
 
     /// Playing の再生位置 (バッファのフレーム単位、最初のボイス) を、`poll_notifications()` で

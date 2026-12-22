@@ -177,6 +177,7 @@ impl SoundEngine {
             + self.sound_objects.memory_bytes() as u64
             + self.events.memory_bytes() as u64
             + self.playings.memory_bytes() as u64
+            + self.direct.memory_bytes() as u64
             + crate::memory::vec_cap_bytes(&self.playing_done_scratch) as u64
             + crate::memory::vec_cap_bytes(&self.pending_notifications) as u64
             + command_ring_bytes

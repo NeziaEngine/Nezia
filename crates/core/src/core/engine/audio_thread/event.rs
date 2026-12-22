@@ -128,17 +128,3 @@ fn is_target(ctx: &ActionCtx<'_>, dense: usize, emitter: u32, global: bool, soun
     (global || ctx.spatial_world.emitter_slots()[dense] == emitter)
         && (sound == ANY || ctx.source_world.sounds()[dense] == sound)
 }
-
-/// Playing `slot` のボイスを `frame` から `fade_frames` かけて止める。
-pub(super) fn stop_playing_voices(
-    source_world: &mut SourceWorld,
-    slot: u32,
-    frame: u64,
-    fade_frames: u32,
-) {
-    for d in 0..source_world.len() {
-        if source_world.playings()[d] == slot {
-            source_world.schedule_stop(d, frame, fade_frames);
-        }
-    }
-}

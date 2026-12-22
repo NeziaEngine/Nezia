@@ -106,6 +106,9 @@ if let Some(p) = playing {
 
 - `set_playing_volume / pitch / loop / priority`、`seek_playing`、`pause_playing` / `resume_playing`。
 - `stop_playing(p, fade_seconds)` で停止。まとめて止めるなら `stop_playing_many(&ps, fade_seconds)`。
+- エミッター単位なら `stop_emitter(e, fade_seconds)` / `pause_emitter(e)` / `resume_emitter(e)`。
+- 停止・一時停止はコマンドキューを使わず次のコールバックで効く。停止は「それより前に呼んだ再生」だけに効くので、
+  同じフレームで `stop_playing(old, 0.0)` → `play_sound(...)` と呼べば鳴らし直しになる。
 - `is_playing_alive(p)` は再生直後から `true`、`EventEnded` が `poll_notifications` で届いた後は `false`。
 
 ## 再生終了を知る — 通知

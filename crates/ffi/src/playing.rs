@@ -5,7 +5,7 @@
 //! 戻り値の決まり (制御系):
 //! - `Ok`: 送れた
 //! - `InvalidHandle`: Playing が終わっている (ID が古い)
-//! - `QueueFull`: コマンドキューが満杯で送れなかった
+//! - `QueueFull`: コマンドキューが満杯で送れなかった (停止・一時停止は直接経路なので起きない)
 //! - `NullPointer`: `engine` が NULL
 
 use std::slice;
@@ -275,12 +275,10 @@ pub unsafe extern "C" fn nezia_playing_resume(
 
 /// 複数の Playing を一括で止める (ステージ終端などの一括停止用)。
 ///
-/// `nezia_playing_stop` を N 回呼ぶとコマンドリング (容量 128) が詰まりやすいため、
-/// 1 コマンドに最大 64 件まとめて送る。`out_processed` (NULL 可) には処理した件数
-/// (終わっていた Playing も数える) を書く。`ids_len` 未満なら残りはリング満杯で送れていない。
+/// 停止はコマンドキューを使わない直接経路なので、件数に上限はなく満杯で失敗しない。
+/// `out_processed` (NULL 可) には止めた件数 (まだ終わっていなかった Playing の数) を書く。
 ///
-/// 戻り値: 全件処理で `Ok`、一部でも送れなければ `QueueFull`、`engine` が NULL /
-/// `ids_len > 0` で `ids_ptr` が NULL なら `NullPointer`。
+/// 戻り値: `Ok`、または `engine` が NULL / `ids_len > 0` で `ids_ptr` が NULL なら `NullPointer`。
 ///
 /// # 安全性
 /// `ids_ptr` は `ids_len` 要素分、`out_processed` は NULL か書き込み可能な領域を指すこと。
@@ -314,12 +312,7 @@ pub unsafe extern "C" fn nezia_playing_stop_many(
         // SAFETY: 呼出側契約 + NeziaPlayingId と core::PlayingId の repr(C) レイアウト一致。
         let ids =
             unsafe { slice::from_raw_parts(ids_ptr.cast::<nezia_core::PlayingId>(), ids_len) };
-        let processed = engine.inner.stop_playing_many(ids, fade_seconds);
-        write(processed);
-        if processed == ids_len {
-            NeziaResult::Ok
-        } else {
-            NeziaResult::QueueFull
-        }
+        write(engine.inner.stop_playing_many(ids, fade_seconds));
+        NeziaResult::Ok
     })
 }

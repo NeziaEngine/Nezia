@@ -28,6 +28,8 @@ pub struct SourceComponent {
     /// 再生したサウンドオブジェクトのスロット (Container なら Container 自身)。
     /// Event の `Stop` / `Pause` などで「このサウンド」を対象にするときに使う。
     pub sound: u32,
+    /// 順序柵の再生番号 (再生を呼んだ時点の停止番号、`direct.rs`)。これより後の停止だけが効く。
+    pub fence: u32,
 }
 
 /// ボイスが Playing に属さないことを表す値。
@@ -46,6 +48,7 @@ impl Default for SourceComponent {
             start_dsp_frame: 0,
             playing: PLAYING_NONE,
             sound: u32::MAX,
+            fence: 0,
         }
     }
 }
@@ -120,6 +123,8 @@ pub struct SourceWorld {
     pub(super) playing: Vec<u32>,
     /// 再生したサウンドオブジェクトのスロット。
     pub(super) sound: Vec<u32>,
+    /// 順序柵の再生番号。
+    pub(super) fence: Vec<u32>,
 
     // ── Source 起点 Send (User-Defined Aux Send) ──
     /// Wwise / FMOD 互換の per-event aux send。各ソースから他バス / Compressor sidechain
@@ -162,6 +167,7 @@ impl SourceWorld {
             fade_frames: Vec::with_capacity(max_sources),
             playing: Vec::with_capacity(max_sources),
             sound: Vec::with_capacity(max_sources),
+            fence: Vec::with_capacity(max_sources),
             sends: SendTable::new(max_sources, MAX_SENDS),
         }
     }
@@ -198,6 +204,7 @@ impl SourceWorld {
         self.fade_frames.push(0);
         self.playing.push(params.playing);
         self.sound.push(params.sound);
+        self.fence.push(params.fence);
         self.sends.push_empty_row();
     }
 
@@ -254,6 +261,7 @@ impl SourceWorld {
         self.fade_frames.swap_remove(dense_index);
         self.playing.swap_remove(dense_index);
         self.sound.swap_remove(dense_index);
+        self.fence.swap_remove(dense_index);
         // Send 部分は SendTable に委譲 (lookup 整合も内部で維持)。
         self.sends.swap_remove_row(dense_index);
     }
@@ -292,6 +300,7 @@ impl SourceWorld {
             + vec_cap_bytes(&self.fade_frames)
             + vec_cap_bytes(&self.playing)
             + vec_cap_bytes(&self.sound)
+            + vec_cap_bytes(&self.fence)
             + self.sends.memory_bytes()
     }
 
@@ -492,6 +501,10 @@ impl SourceWorld {
     /// 再生したサウンドオブジェクトのスロットの dense 配列。
     pub(crate) fn sounds(&self) -> &[u32] {
         &self.sound
+    }
+    /// 順序柵の再生番号の dense 配列。
+    pub(crate) fn fences(&self) -> &[u32] {
+        &self.fence
     }
 
     /// dense のボイスを `stop_frame` から `fade_frames` かけて止める (Event の `Stop`)。

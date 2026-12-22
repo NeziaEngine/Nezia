@@ -3,11 +3,6 @@ use crate::effect::{EffectHost, EffectId, EffectKind, EffectPosition};
 use crate::entity::EntityId;
 use crate::spatial::AttenuationModel;
 
-/// `Command::StopPlayingMany` 1 件あたりに詰める最大 Playing 数。
-///
-/// `[u32; 64]` = 256 バイトで `UpdateProcessOrder` (`[u32; 64]`) と同じ大きさに収まる。
-pub const STOP_PLAYING_BATCH_MAX: usize = 64;
-
 /// 発音時にボイスの 3D 設定へ書く値 (Clip 定義 + エミッターの上書きから作る)。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpawnSpatialInit {
@@ -63,6 +58,8 @@ pub enum Command {
         playing: u32,
         /// 再生したサウンドオブジェクトのスロット (Container なら Container 自身)。
         sound_slot: u32,
+        /// 順序柵の再生番号 (`direct.rs`)。エミッター / Playing の停止番号より前なら鳴らさない。
+        fence: u32,
     },
     /// Event のアクションを実行する。`frame` が `0` か過去なら受け取ったコールバックで実行し、
     /// それより先なら時刻付きアクションの表に積んで、その DSP フレームで実行する。
@@ -72,15 +69,8 @@ pub enum Command {
         playing: crate::event::PlayingId,
         emitter_slot: u32,
         action: crate::event::SoundAction,
-    },
-    /// Playing を止める。そのボイスを `fade_frames` かけて止め、未実行の時刻付きアクションを捨てる。
-    StopPlaying { playing: u32, fade_frames: u32 },
-    /// 複数の Playing をまとめて止める (`slots[..count]`)。`StopPlaying` を N 回送ると
-    /// コマンドリング (`COMMAND_RING_CAPACITY = 128`) が詰まるため。
-    StopPlayingMany {
-        slots: [u32; STOP_PLAYING_BATCH_MAX],
-        count: u8,
-        fade_frames: u32,
+        /// 順序柵の番号 (`post_event` を呼んだ時点の停止番号)。
+        fence: u32,
     },
     /// エミッターを destroy する。ボイスが尽きた時点でサウンドスレッドが解放を通知する。
     /// `stop = true` なら、そのエミッターのボイスをすべて停止する。
@@ -151,10 +141,6 @@ pub enum Command {
     // SetSourceVolume / SetSourcePitch は live_params の atomic スロット経由に変更されたため削除。
     /// ソースの再生位置（フレーム単位）を設定する。
     SeekSource { id: EntityId, frame_offset: f32 },
-    /// ソースを一時停止する。
-    PauseSource { id: EntityId },
-    /// ソースを再開する。
-    ResumeSource { id: EntityId },
     /// ソースのループフラグを設定する（再生中の動的変更）。
     SetSourceLoop { id: EntityId, looping: bool },
     /// Voice Virtualization 用優先度を設定する。Wwise / ADX2 互換 0..255、**高いほど高優先**。

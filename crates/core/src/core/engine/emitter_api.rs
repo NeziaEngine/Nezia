@@ -23,6 +23,7 @@ impl SoundEngine {
     pub fn create_emitter(&mut self) -> Option<EmitterId> {
         let id = self.emitters.alloc()?;
         self.emitter_shared.reset(id.index);
+        self.direct.emitters.reset_paused(id.index);
         Some(id)
     }
 

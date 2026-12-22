@@ -95,7 +95,7 @@ impl SoundEngine {
         volume_scale: f32,
         pitch_scale: f32,
     ) -> Option<PlayingId> {
-        let Some(playing) = self.playings.alloc() else {
+        let Some(playing) = self.alloc_playing() else {
             // Playing の上限もボイスの上限と同じく「鳴らせなかった再生」として数える。
             self.metrics
                 .dropped_play_calls
@@ -145,6 +145,7 @@ impl SoundEngine {
             .emitters
             .spatial_override(emitter.index)
             .unwrap_or(clip.spatial);
+        let fence = self.fence;
         self.spawn_with(
             clip.volume * volume_scale,
             clip.pitch * pitch_scale,
@@ -160,6 +161,7 @@ impl SoundEngine {
                 start_dsp_frame,
                 playing,
                 sound_slot: sound.index,
+                fence,
             },
         )
     }

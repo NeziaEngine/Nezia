@@ -48,6 +48,8 @@ pub(crate) struct TimedAction {
     pub action: SoundAction,
     pub playing: u32,
     pub emitter: u32,
+    /// 順序柵の番号 (`post_event` を呼んだ時点の停止番号)。
+    pub fence: u32,
 }
 
 /// 時刻付きアクションの表 (SoA、固定長)。
@@ -56,6 +58,7 @@ pub(crate) struct TimedActionWorld {
     action: Vec<SoundAction>,
     playing: Vec<u32>,
     emitter: Vec<u32>,
+    fence: Vec<u32>,
     /// 登録順。同じ時刻のアクションを登録順に実行するために使う。
     seq: Vec<u32>,
     next_seq: u32,
@@ -70,6 +73,7 @@ impl TimedActionWorld {
             action: Vec::with_capacity(MAX_TIMED_ACTIONS),
             playing: Vec::with_capacity(MAX_TIMED_ACTIONS),
             emitter: Vec::with_capacity(MAX_TIMED_ACTIONS),
+            fence: Vec::with_capacity(MAX_TIMED_ACTIONS),
             seq: Vec::with_capacity(MAX_TIMED_ACTIONS),
             next_seq: 0,
             due: Vec::with_capacity(MAX_TIMED_ACTIONS),
@@ -82,6 +86,7 @@ impl TimedActionWorld {
             + vec_cap_bytes(&self.action)
             + vec_cap_bytes(&self.playing)
             + vec_cap_bytes(&self.emitter)
+            + vec_cap_bytes(&self.fence)
             + vec_cap_bytes(&self.seq)
             + vec_cap_bytes(&self.due)
     }
@@ -99,6 +104,7 @@ impl TimedActionWorld {
         self.action.push(a.action);
         self.playing.push(a.playing);
         self.emitter.push(a.emitter);
+        self.fence.push(a.fence);
         self.seq.push(self.next_seq);
         self.next_seq = self.next_seq.wrapping_add(1);
         true
@@ -111,6 +117,7 @@ impl TimedActionWorld {
             action: self.action.swap_remove(i),
             playing: self.playing.swap_remove(i),
             emitter: self.emitter.swap_remove(i),
+            fence: self.fence.swap_remove(i),
         }
     }
 
@@ -129,6 +136,7 @@ impl TimedActionWorld {
                         action: self.action[r],
                         playing: self.playing[r],
                         emitter: self.emitter[r],
+                        fence: self.fence[r],
                     },
                 ));
             } else {
@@ -137,6 +145,7 @@ impl TimedActionWorld {
                 self.action[w] = self.action[r];
                 self.playing[w] = self.playing[r];
                 self.emitter[w] = self.emitter[r];
+                self.fence[w] = self.fence[r];
                 self.seq[w] = self.seq[r];
                 w += 1;
             }
@@ -148,6 +157,7 @@ impl TimedActionWorld {
         self.action.truncate(w);
         self.playing.truncate(w);
         self.emitter.truncate(w);
+        self.fence.truncate(w);
         self.seq.truncate(w);
         self.due.sort_unstable_by_key(|&(fr, seq, _)| (fr, seq));
         for &(_, _, a) in &self.due {
@@ -156,10 +166,32 @@ impl TimedActionWorld {
         self.due.clear();
     }
 
-    /// Playing `slot` のアクションをすべて捨てて `f` に渡す。
+    /// Playing `slot` のアクションをすべて捨てて `f` に渡す (テスト用。本番は `cancel_stopped`)。
+    #[cfg(test)]
     pub(crate) fn cancel_playing(&mut self, slot: u32, mut f: impl FnMut(TimedAction)) {
         for i in (0..self.playing.len()).rev() {
             if self.playing[i] == slot {
+                f(self.remove(i));
+            }
+        }
+    }
+
+    /// 直接経路の停止で取り出したビット (`playings` / `emitters`) に当たるアクションを捨てて
+    /// `f` に渡す。Playing の停止はその Playing のすべて、エミッターの停止はその停止より前に
+    /// 呼ばれたもの (順序柵の番号が停止番号より前) だけ。
+    pub(crate) fn cancel_stopped(
+        &mut self,
+        playings: &[u64],
+        emitters: &[u64],
+        emitter_stop_seq: impl Fn(u32) -> u32,
+        mut f: impl FnMut(TimedAction),
+    ) {
+        use crate::direct::{bit, seq_before};
+        for i in (0..self.frame.len()).rev() {
+            let e = self.emitter[i];
+            if bit(playings, self.playing[i])
+                || (bit(emitters, e) && seq_before(self.fence[i], emitter_stop_seq(e)))
+            {
                 f(self.remove(i));
             }
         }
@@ -192,6 +224,7 @@ mod tests {
             action: SoundAction::Notify { tag, generation: 0 },
             playing,
             emitter: 0,
+            fence: 0,
         }
     }
 
@@ -217,6 +250,31 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert!(tags(&mut w, 900).is_empty(), "until は含まない");
         assert_eq!(tags(&mut w, 901), vec![9]);
+    }
+
+    #[test]
+    fn cancel_stopped_respects_fence_for_emitters() {
+        let mut w = TimedActionWorld::new();
+        let mut a = notify(10, 1, 0);
+        a.emitter = 2;
+        a.fence = 4; // 停止 (番号 5) より前に呼ばれた
+        let mut b = a;
+        b.fence = 5; // 停止の後に呼ばれた
+        let mut c = notify(10, 3, 7); // Playing 7 のもの
+        c.emitter = 9;
+        assert!(w.push(a) && w.push(b) && w.push(c));
+        let emitters = [1u64 << 2];
+        let playings = [1u64 << 7];
+        let mut gone = Vec::new();
+        w.cancel_stopped(
+            &playings,
+            &emitters,
+            |_| 5,
+            |x| gone.push((x.playing, x.fence)),
+        );
+        gone.sort_unstable();
+        assert_eq!(gone, vec![(0, 4), (7, 0)]);
+        assert_eq!(w.len(), 1, "停止の後に呼ばれたアクションは残る");
     }
 
     #[test]
