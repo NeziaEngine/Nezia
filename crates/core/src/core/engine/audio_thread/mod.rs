@@ -31,6 +31,7 @@ use crate::entity::EntityId;
 use crate::limiter::apply_soft_clip;
 use crate::metrics::{EngineMetrics, update_peak};
 use crate::notification::{Notification, VoiceEndState};
+use crate::source::SourceState;
 use crate::source::{SourceLifecycleSystem, SourceMixingSystem, SourceWorld, VoiceVirtualizer};
 use crate::spatial::{AttenuationCurve, ListenerState, SpatialWorld};
 
@@ -113,6 +114,12 @@ pub(in crate::core::engine) struct AudioThread {
     timed_actions: crate::event::TimedActionWorld,
     /// Playing ごとの実行済みアクション数 (メインスレッドと共有)。
     playing_shared: Arc<crate::event::PlayingShared>,
+    /// 直接経路 (停止・一時停止) の共有状態と、取り出したビットの作業領域 (事前確保)。
+    direct: Arc<crate::direct::DirectPath>,
+    stop_emitter_bits: Vec<u64>,
+    stop_playing_bits: Vec<u64>,
+    pause_emitter_bits: Vec<u64>,
+    pause_playing_bits: Vec<u64>,
 }
 
 impl AudioThread {
@@ -152,6 +159,7 @@ impl AudioThread {
         metrics: Arc<EngineMetrics>,
         timed_actions: crate::event::TimedActionWorld,
         playing_shared: Arc<crate::event::PlayingShared>,
+        direct: Arc<crate::direct::DirectPath>,
     ) -> Self {
         Self {
             command_consumer,
@@ -191,6 +199,11 @@ impl AudioThread {
             metrics,
             timed_actions,
             playing_shared,
+            stop_emitter_bits: vec![0; direct.emitters.words()],
+            stop_playing_bits: vec![0; direct.playings.words()],
+            pause_emitter_bits: vec![0; direct.emitters.words()],
+            pause_playing_bits: vec![0; direct.playings.words()],
+            direct,
         }
     }
 
@@ -222,32 +235,34 @@ impl AudioThread {
                     playing,
                     emitter_slot,
                     action,
+                    fence,
                 } => {
+                    // 順序柵: このアクションより後に呼ばれた停止が先に届いていたら捨てる。
+                    if self.fenced(fence, emitter_slot, playing.index) {
+                        self.playing_shared.mark_done(playing.index);
+                        continue;
+                    }
                     self.event_action(
                         frame,
                         playing,
                         emitter_slot,
                         action,
+                        fence,
                         clock_at_callback_start,
                         &buffers,
                     );
                     continue;
                 }
-                Command::StopPlaying {
+                Command::PlaySound {
+                    id,
+                    emitter_slot,
                     playing,
-                    fade_frames,
-                } => {
-                    self.stop_playing(playing, clock_at_callback_start, fade_frames);
-                    continue;
-                }
-                Command::StopPlayingMany {
-                    slots,
-                    count,
-                    fade_frames,
-                } => {
-                    for &playing in &slots[..(count as usize).min(slots.len())] {
-                        self.stop_playing(playing, clock_at_callback_start, fade_frames);
-                    }
+                    fence,
+                    ..
+                } if self.fenced(fence, emitter_slot, playing) => {
+                    // 順序柵: この再生より後に呼ばれた停止が先に届いていた。鳴らさずに終える。
+                    self.end_state
+                        .mark(id.index, crate::notification::EndReason::Stopped);
                     continue;
                 }
                 Command::ReleaseEmitter { slot, .. } => {
@@ -283,6 +298,20 @@ impl AudioThread {
                 );
                 continue;
             }
+            // 一時停止中のエミッター / Playing で鳴らした音は、一時停止した状態で始める。
+            let start_paused = match cmd {
+                Command::PlaySound {
+                    id,
+                    emitter_slot,
+                    playing,
+                    ..
+                } if self.direct.emitters.is_paused(emitter_slot)
+                    || self.direct.playings.is_paused(playing) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            };
             process_command(
                 cmd,
                 &mut self.bus_world,
@@ -300,7 +329,17 @@ impl AudioThread {
                 self.master_bus_id,
                 &self.metrics,
             );
+            if let Some(id) = start_paused
+                && let Some(d) = self.source_world.resolve(id)
+                && self.source_world.states()[d] == SourceState::Playing
+            {
+                self.source_world.set_state_at(d, SourceState::Pausing);
+            }
         }
+
+        // 直接経路 (停止・一時停止) を当てる。コマンドの後なので、同じフレームで生まれた
+        // ボイスも対象になる (順序柵で「停止より後の再生」は除く)。
+        self.apply_direct(clock_at_callback_start);
 
         // 時刻付きアクションのうち、このコールバックの範囲に入ったものを時刻順に実行する。
         self.run_due_actions(clock_at_callback_start + frames_in_callback, &buffers);
@@ -577,12 +616,14 @@ impl AudioThread {
     /// `Command::EventAction`: 時刻が来ていれば実行、先なら時刻付きアクションの表に積む。
     /// 表が満杯なら捨てて `EventFailed` を通知する。どの場合も実行済み数を 1 増やす
     /// (積んだものは実行・破棄したときに増やす)。
+    #[allow(clippy::too_many_arguments)]
     fn event_action(
         &mut self,
         frame: u64,
         playing: crate::event::PlayingId,
         emitter: u32,
         action: crate::event::SoundAction,
+        fence: u32,
         clock_at_callback_start: u64,
         buffers: &[Option<Arc<AudioBuffer>>],
     ) {
@@ -603,6 +644,7 @@ impl AudioThread {
             action,
             playing: playing.index,
             emitter,
+            fence,
         });
         if !pushed {
             shared.mark_done(playing.index);
@@ -617,12 +659,75 @@ impl AudioThread {
         }
     }
 
-    /// Playing `slot` のボイスを `frame` から止め、未実行の時刻付きアクションを捨てる。
-    fn stop_playing(&mut self, slot: u32, frame: u64, fade_frames: u32) {
-        event::stop_playing_voices(&mut self.source_world, slot, frame, fade_frames);
-        let shared = &self.playing_shared;
-        self.timed_actions
-            .cancel_playing(slot, |a| shared.mark_done(a.playing));
+    /// 順序柵: 番号 `fence` の再生 / アクションより後に、エミッターか Playing の停止が呼ばれているか。
+    #[inline]
+    fn fenced(&self, fence: u32, emitter: u32, playing: u32) -> bool {
+        use crate::direct::seq_before;
+        seq_before(fence, self.direct.emitters.stop_seq(emitter))
+            || seq_before(fence, self.direct.playings.stop_seq(playing))
+    }
+
+    /// 直接経路の停止・一時停止を当てる (コマンドの取り込みの直後に 1 回)。
+    ///
+    /// - 停止: 取り出した対象のボイスを `frame` から止める (フェードは対象ごと)。エミッターの
+    ///   停止は、その停止より前に呼ばれた再生 (順序柵) だけ。未実行の時刻付きアクションも同様に捨てる。
+    /// - 一時停止: 書き換えられた対象のボイスに、そのときの状態 (エミッターか Playing の
+    ///   どちらかが一時停止中なら一時停止) を当てる。予約中のボイスは対象外。
+    fn apply_direct(&mut self, frame: u64) {
+        use crate::direct::{bit, seq_before};
+        let direct = &*self.direct;
+        let stop_e = direct.emitters.take_stops(&mut self.stop_emitter_bits);
+        let stop_p = direct.playings.take_stops(&mut self.stop_playing_bits);
+        let pause_e = direct
+            .emitters
+            .take_pause_dirty(&mut self.pause_emitter_bits);
+        let pause_p = direct
+            .playings
+            .take_pause_dirty(&mut self.pause_playing_bits);
+        if !(stop_e || stop_p || pause_e || pause_p) {
+            return;
+        }
+        let emitters = self.spatial_world.emitter_slots();
+        for (d, &e) in emitters.iter().enumerate().take(self.source_world.len()) {
+            let p = self.source_world.playings()[d];
+            let fence = self.source_world.fences()[d];
+            if stop_p && bit(&self.stop_playing_bits, p) {
+                let fade = direct.playings.stop_fade(p);
+                self.source_world.schedule_stop(d, frame, fade);
+                continue;
+            }
+            if stop_e
+                && bit(&self.stop_emitter_bits, e)
+                && seq_before(fence, direct.emitters.stop_seq(e))
+            {
+                let fade = direct.emitters.stop_fade(e);
+                self.source_world.schedule_stop(d, frame, fade);
+                continue;
+            }
+            if (pause_e && bit(&self.pause_emitter_bits, e))
+                || (pause_p && bit(&self.pause_playing_bits, p))
+            {
+                let paused = direct.emitters.is_paused(e) || direct.playings.is_paused(p);
+                match (self.source_world.states()[d], paused) {
+                    (SourceState::Playing, true) => {
+                        self.source_world.set_state_at(d, SourceState::Pausing)
+                    }
+                    (SourceState::Pausing, false) => {
+                        self.source_world.set_state_at(d, SourceState::Playing)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if (stop_e || stop_p) && self.timed_actions.len() > 0 {
+            let shared = &self.playing_shared;
+            self.timed_actions.cancel_stopped(
+                &self.stop_playing_bits,
+                &self.stop_emitter_bits,
+                |e| direct.emitters.stop_seq(e),
+                |a| shared.mark_done(a.playing),
+            );
+        }
     }
 
     /// 時刻付きアクションのうち `frame < until` のものを時刻順に実行する。

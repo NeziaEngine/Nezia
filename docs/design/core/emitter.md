@@ -7,8 +7,8 @@
 > 共有状態は **ベンチの結果、AoS 行 + dirty ビット** に変更した ([位置の受け渡し](#位置の受け渡し-共有-atomic-1-面))。
 > Source Override (9c-3) はサウンドスレッドの表 + コマンドで実装
 > ([sound-object.md](sound-object.md#実装-9c-3))。
-> 未 — Switch の置き場 (12)、停止・一時停止の直接経路と順序柵 (9a)、
-> Unity 統合 (別 PR)、FFI の `EngineConfig` への `max_emitters` 追加。
+> 停止・一時停止の直接経路と順序柵は 9a-1 で実装 ([threading.md](threading.md))。
+> Unity 統合と FFI の `max_emitters` は済。未 — Switch の置き場 (12)。
 
 **エミッター** は音を出す主体。位置・速度・向き・エミッター単位の gain / pitch を持ち、
 Event やサウンドオブジェクトはエミッター上で再生される
@@ -33,7 +33,8 @@ Wwise の Game Object、FMOD の 3D 属性を持つ Event インスタンスに�
 |---|---|---|---|---|
 | ゲームスレッド | `EmitterAllocator` | 世代、フリーリスト | 8 B | 8 KB |
 | 共有 (ゲームが書き、サウンドが読む) | `EmitterShared` (atomic、**1 面**、スロットごとに 11 値を連続配置) | 位置・速度・向き (各 xyz、f32 ビット)、gain、pitch | 44 B | 44 KB |
-| 共有 | ビットセット | 書き換え (dirty) / 解放 (idle)。停止要求・一時停止は 9a | — | 256 B |
+| 共有 | ビットセット | 書き換え (dirty) / 解放 (idle) | — | 256 B |
+| 共有 (9a-1) | 直接経路 (`crate::direct`) | 停止要求ビット + 停止番号 + フェード長、一時停止中ビット + 書き換えビット | 8 B | 8 KB |
 | サウンドスレッド (9c-3) | `OverrideTable` | Source Override (マスク + 値、[sound-object.md](sound-object.md#source-override-はエミッターの設定))。3D 有無だけメインにも 1 B | 40 B | 40 KB |
 | 制御スレッド (予定) | エミッター設定 | Switch の上書き最大 4 件 (12) | 約 16 B | 約 16 KB |
 | サウンドスレッド | `EmitterWorld` (スパースセット) | スロット ↔ 密配列、生きているボイス数 | 約 10 B | 約 10 KB |

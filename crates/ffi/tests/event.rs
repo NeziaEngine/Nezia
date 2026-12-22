@@ -209,3 +209,32 @@ fn invalid_actions_are_rejected() {
         nezia_engine_free(engine);
     }
 }
+
+#[test]
+fn emitter_stop_and_pause() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        let c = clip(engine, 48_000, true);
+        let e = nezia_emitter_create(engine);
+        let p = nezia_sound_play(engine, c, e, 0, 1.0, 1.0);
+        assert_ne!(p.index, u32::MAX);
+        assert_eq!(nezia_emitter_pause(engine, e), NeziaResult::Ok);
+        assert_eq!(nezia_emitter_resume(engine, e), NeziaResult::Ok);
+        assert_eq!(nezia_emitter_stop(engine, e, 0.0), NeziaResult::Ok);
+        let got = poll_until(engine, |g| {
+            position(g, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some()
+        });
+        assert!(position(&got, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some());
+
+        assert_eq!(nezia_emitter_destroy(engine, e, 1), NeziaResult::Ok);
+        assert_eq!(
+            nezia_emitter_stop(engine, e, 0.0),
+            NeziaResult::InvalidHandle,
+            "破棄したエミッター"
+        );
+        nezia_engine_free(engine);
+    }
+}

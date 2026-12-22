@@ -49,23 +49,10 @@ impl SoundEngine {
         if !self.emitters.is_live(emitter) || self.events.get(event).is_none() {
             return None;
         }
-        let playing = self.playings.alloc()?;
+        let playing = self.alloc_playing()?;
         let now = self.dsp_time_samples();
         self.expand_event(event, emitter, playing, now, 0.0);
         Some(playing)
-    }
-
-    /// Playing を止める。そのボイスを `fade_seconds` かけてフェードアウトし、まだ実行して
-    /// いない遅延付きのアクションを捨てる。Playing が終わっていれば `false`。
-    pub fn stop_playing(&mut self, playing: PlayingId, fade_seconds: f32) -> bool {
-        if !self.playings.is_live(playing) {
-            return false;
-        }
-        let fade_frames = self.seconds_to_frames(fade_seconds);
-        self.try_send_command(Command::StopPlaying {
-            playing: playing.index,
-            fade_frames,
-        })
     }
 
     /// Playing がまだ終わっていなければ `true`。
@@ -165,6 +152,7 @@ impl SoundEngine {
                 playing,
                 emitter_slot: emitter.index,
                 action: sound_action,
+                fence: self.fence,
             }) {
                 self.playings.add_sent(playing.index);
             }

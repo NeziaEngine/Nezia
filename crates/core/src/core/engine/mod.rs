@@ -3,6 +3,7 @@ mod buffer_api;
 mod buffer_reader;
 mod bus_api;
 mod capture_api;
+mod direct_api;
 mod effect_alloc;
 mod effect_api;
 mod emitter_api;
@@ -83,6 +84,7 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`metrics_api`] — ベンチマーク用メトリクスの読み出し
 /// - [`playing_api`] — Playing 単位の制御 (音量・ピッチ・位置・一時停止・3D・Send・状態の取得)
 /// - [`event_api`] — Event の登録・`post_event`・`stop_playing`
+/// - [`direct_api`] — 停止・一時停止の直接経路 (エミッター / Playing) と順序柵
 /// - [`notification_dispatch`] — `poll_notifications()` での通知の取り出し
 pub struct SoundEngine {
     /// コマンドリングバッファのプロデューサ側（メインスレッドが所有）。
@@ -130,6 +132,11 @@ pub struct SoundEngine {
     pub(super) events: crate::event::EventWorld,
     /// 実行中の Event (Playing)。同期モードでは制御スレッドの代わりにメインが更新する。
     pub(super) playings: crate::event::PlayingWorld,
+    /// 直接経路 (停止・一時停止) の共有状態。サウンドスレッドと共有。
+    pub(super) direct: Arc<crate::direct::DirectPath>,
+    /// 順序柵の停止番号。停止 (エミッター / Playing) を呼ぶたびに 1 増やし、再生と
+    /// `post_event` のアクションにはその時点の値を刻む (`direct.rs`)。
+    pub(super) fence: u32,
     /// メインスレッドで即時に出した通知 (遅延なしの `Notify`)。次の poll で届ける。
     pub(super) pending_notifications: Vec<Notification>,
     /// Playing の実行済み数の読み取り用の作業領域。
@@ -284,7 +291,15 @@ impl SoundEngine {
         let emitter_overrides = crate::emitter::OverrideTable::new(config.max_emitters);
         let timed_actions = crate::event::TimedActionWorld::new();
         let playings = crate::event::PlayingWorld::new(config.max_playing, config.max_sources);
-        let audio_thread_static_bytes = (bus_world.memory_bytes()
+        let direct = Arc::new(crate::direct::DirectPath::new(
+            config.max_emitters,
+            config.max_playing,
+        ));
+        // サウンドスレッドが直接経路のビットを取り出す作業領域 (停止・一時停止 × 2 種類)。
+        let direct_scratch_bytes =
+            2 * (direct.emitters.words() + direct.playings.words()) * std::mem::size_of::<u64>();
+        let audio_thread_static_bytes = (direct_scratch_bytes
+            + bus_world.memory_bytes()
             + timed_actions.memory_bytes()
             + emitter_overrides.memory_bytes()
             + voice_effects.memory_bytes()
@@ -331,6 +346,7 @@ impl SoundEngine {
             metrics_audio,
             timed_actions,
             playings.shared(),
+            Arc::clone(&direct),
         );
 
         let stream = device.build_output_stream(
@@ -367,6 +383,8 @@ impl SoundEngine {
             events: crate::event::EventWorld::new(),
             playing_done_scratch: Vec::with_capacity(config.max_playing),
             playings,
+            direct,
+            fence: 0,
             pending_notifications: Vec::new(),
             compressor_owners: HashMap::new(),
             live_params,

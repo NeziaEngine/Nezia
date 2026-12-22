@@ -5,6 +5,7 @@ mod capture;
 mod command;
 mod config;
 mod core;
+mod direct;
 mod effect;
 mod emitter;
 mod entity;

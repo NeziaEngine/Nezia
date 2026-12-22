@@ -3,7 +3,7 @@
 //!
 //! `set_source_volume` / `set_source_pitch` は SPSC コマンドキューを経由せず、
 //! 共有 atomic スロット (`SourceLiveParams`) へ直接書き込む。それ以外
-//! (seek / pause / resume / stop / set_loop / set_priority) はコマンド経由で
+//! (seek / set_loop / set_priority) はコマンド経由で
 //! audio thread に届ける。
 
 use crate::command::Command;
@@ -39,16 +39,6 @@ impl SoundEngine {
     /// ソースの再生位置（フレーム単位）をシークする。
     pub(crate) fn seek_source(&mut self, id: EntityId, frame_offset: f32) -> bool {
         self.try_send_command(Command::SeekSource { id, frame_offset })
-    }
-
-    /// ソースを一時停止する。再生位置は保持される。
-    pub(crate) fn pause_source(&mut self, id: EntityId) -> bool {
-        self.try_send_command(Command::PauseSource { id })
-    }
-
-    /// 一時停止中のソースを再開する。
-    pub(crate) fn resume_source(&mut self, id: EntityId) -> bool {
-        self.try_send_command(Command::ResumeSource { id })
     }
 
     /// ソースのループフラグを動的に変更する。
