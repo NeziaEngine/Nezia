@@ -70,8 +70,12 @@ impl SoundEngine {
 
     /// エミッター上でサウンドオブジェクトを再生する (即時)。「`Play` 1 つだけの Event」
     /// (暗黙の Play) として Event と同じ経路を通り、Playing のハンドルを返す。
-    /// Container は子を 1 つ選ぶ。エミッター・サウンド・バッファが無効、ボイスか Playing の
-    /// 上限なら `None`。終わりは `Notification::EventEnded { playing }` で届く。
+    /// エミッター・サウンドが無効、Playing の上限なら `None`。
+    ///
+    /// 発音 (Container の子の選択・ボイスの発行) は `update()` で行う。そこで失敗した場合
+    /// (バッファが解放済み・ボイスの上限) は、Playing がボイスを持たないまま
+    /// 次の `poll_notifications()` で `EventEnded` になる。
+    /// 終わりは `Notification::EventEnded { playing }` で届く。
     #[must_use]
     pub fn play_sound(
         &mut self,
@@ -95,6 +99,9 @@ impl SoundEngine {
         volume_scale: f32,
         pitch_scale: f32,
     ) -> Option<PlayingId> {
+        if !self.emitters.is_live(emitter) || !self.sound_objects.is_live(sound) {
+            return None;
+        }
         let Some(playing) = self.alloc_playing() else {
             // Playing の上限もボイスの上限と同じく「鳴らせなかった再生」として数える。
             self.metrics
@@ -102,23 +109,20 @@ impl SoundEngine {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return None;
         };
-        let Some(voice) = self.spawn_sound(
+        self.control.frame.push(super::control::Request::Play {
+            playing,
             sound,
             emitter,
             start_dsp_frame,
             volume_scale,
             pitch_scale,
-            playing.index,
-        ) else {
-            self.playings.release_unused(playing);
-            return None;
-        };
-        self.playings.add_voice(playing.index, voice.index);
+            fence: self.fence,
+        });
         Some(playing)
     }
 
-    /// 再生の共通本体 (`play_sound*` と Event の `Play`)。`playing` はボイスを生んだ
-    /// Playing のスロット。
+    /// 再生の共通本体 (制御側。`play_sound*` と Event の `Play` の解決)。`playing` はボイスを
+    /// 生んだ Playing のスロット、`fence` は再生を呼んだ時点の順序柵の番号。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_sound(
         &mut self,
@@ -128,10 +132,12 @@ impl SoundEngine {
         volume_scale: f32,
         pitch_scale: f32,
         playing: u32,
+        fence: u32,
     ) -> Option<EntityId> {
-        if !self.emitters.is_live(emitter) {
-            return None;
-        }
+        // エミッターの生存は要求を積んだとき (`play_sound` / `post_event`) に確かめてある。
+        // ここで見直さないのは、同じフレームの「再生 → `destroy_emitter(id, false)`」
+        // (撃ちっぱなし) を鳴らすため。スロットは `ReleaseEmitter` (再生より後に送る) で
+        // ボイスが尽きるまで再利用されない。
         let clip = self.sound_objects.resolve(sound)?;
         // バッファが解放済みなら鳴らさない (定義表の buffer index は登録時のもの)。
         self.buffer_pool.resolve(clip.buffer)?;
@@ -145,7 +151,6 @@ impl SoundEngine {
             .emitters
             .spatial_override(emitter.index)
             .unwrap_or(clip.spatial);
-        let fence = self.fence;
         self.spawn_with(
             clip.volume * volume_scale,
             clip.pitch * pitch_scale,

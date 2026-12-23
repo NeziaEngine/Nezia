@@ -55,23 +55,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let id = engine
         .play_sound(once, g, 1.0, 1.0)
         .ok_or("play_sound failed")?;
+    engine.update();
     thread::sleep(Duration::from_secs(3));
 
     println!("\n━━━ ループ有効化 + 続けて再生 (3 秒)");
     let _ = engine.stop_playing(id, 0.0);
+    engine.update();
     thread::sleep(Duration::from_millis(100));
     engine.set_streaming_loop(bgm, true);
     let id = engine
         .play_sound(looping, g, 1.0, 1.0)
         .ok_or("play_sound failed")?;
+    engine.update();
     thread::sleep(Duration::from_secs(3));
 
     println!("\n━━━ シーク (10 秒地点へジャンプ)");
     engine.seek_streaming(bgm, 44100 * 10);
+    engine.update();
     thread::sleep(Duration::from_secs(3));
 
     println!("\n━━━ クリーンアップ");
     let _ = engine.stop_playing(id, 0.0);
+    engine.update();
     thread::sleep(Duration::from_millis(200));
     engine.unload(bgm);
     println!("  [OK] unload (worker join 完了)");

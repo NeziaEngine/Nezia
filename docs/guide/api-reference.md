@@ -27,7 +27,9 @@
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `new()` | `Result<Self, _>` | エンジンを起動する |
-| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (再生終了など) を取り出して `f` に渡す |
+| `update(&mut self)` | `()` | このフレームに積んだ要求 (再生・`post_event`・Playing やバスへの操作) を解決してサウンドスレッドへ送る |
+| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 先頭で `update()` を行い、通知 (再生終了など) を取り出して `f` に渡す |
+| `pending_requests()` | `usize` | まだ `update()` で解決していない要求の数 |
 
 ### バッファ
 

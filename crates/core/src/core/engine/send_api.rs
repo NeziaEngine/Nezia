@@ -12,6 +12,12 @@ use crate::entity::EntityId;
 
 use super::SoundEngine;
 
+/// 取り付け先のボイスがまだ決まっていない Playing 起点 Send の印 (どのボイスとも一致しない)。
+const PENDING_VOICE: EntityId = EntityId {
+    index: u32::MAX,
+    generation: u32::MAX,
+};
+
 impl SoundEngine {
     /// バス → バスの Send を作成する。
     ///
@@ -20,7 +26,6 @@ impl SoundEngine {
     /// - `src` がマスターバス (マスターから出ていく Send は禁止)
     /// - サイクルが生じる
     /// - `MAX_SENDS` プール枯渇 / `MAX_SENDS_PER_BUS` 超過
-    /// - コマンドリングバッファ満杯
     pub fn add_send(
         &mut self,
         src: EntityId,
@@ -57,17 +62,13 @@ impl SoundEngine {
         }
         let order = self.bus_routing.compute_process_order();
 
-        if !self.try_send_command(Command::AddSend {
+        self.queue_command(Command::AddSend {
             id: send_id,
             src_dense,
             dst: SendDestination::Bus { dense: dst_dense },
             position,
             gain,
-        }) {
-            self.bus_routing.remove_send(send_id);
-            self.send_slots.free(send_id);
-            return None;
-        }
+        });
         self.push_process_order(&order);
 
         Some(send_id)
@@ -86,7 +87,6 @@ impl SoundEngine {
     /// - `compressor` が `EffectKind::Compressor` でない / 所属バスが追跡されていない
     /// - サイクルが生じる
     /// - `MAX_SENDS` プール枯渇 / `MAX_SENDS_PER_BUS` 超過
-    /// - コマンドリングバッファ満杯
     pub fn add_send_to_compressor(
         &mut self,
         src: EntityId,
@@ -128,17 +128,13 @@ impl SoundEngine {
         }
         let order = self.bus_routing.compute_process_order();
 
-        if !self.try_send_command(Command::AddSend {
+        self.queue_command(Command::AddSend {
             id: send_id,
             src_dense,
             dst: SendDestination::CompressorSidechain { effect: compressor },
             position,
             gain,
-        }) {
-            self.bus_routing.remove_send(send_id);
-            self.send_slots.free(send_id);
-            return None;
-        }
+        });
         self.push_process_order(&order);
 
         Some(send_id)
@@ -156,84 +152,53 @@ impl SoundEngine {
         if !self.compressor_owners.contains_key(&compressor) {
             return false;
         }
-        self.try_send_command(Command::SetCompressorSidechainEnabled {
+        self.queue_command(Command::SetCompressorSidechainEnabled {
             id: compressor,
             enabled,
         })
     }
 
-    /// ソース起点 Send (User-Defined Aux Send) を作成する。
-    ///
-    /// Wwise / FMOD の per-event aux send 互換。同じ Reverb Bus を共有しつつ「銃声は dry、
-    /// 足音は wet」のように音ごとに reverb 量を変えるのに使う。
-    ///
-    /// 失敗ケース (戻り値 `None`):
-    /// - `dst` が無効
-    /// - `MAX_SENDS` プール枯渇 / `MAX_SENDS_PER_SOURCE` 超過 (audio thread 側で silently drop)
-    /// - コマンドリングバッファ満杯
-    ///
-    /// `src` の有効性 (= 現在も spawn 中か) は audio thread 側で resolve するため、
-    /// メインスレッドでは早期チェックしない。已に despawn 済みの source に貼った場合は
-    /// audio thread が無視し、`Event::SourceDespawned` 経路で自動解放される。
-    pub(crate) fn add_source_send(
-        &mut self,
-        src: EntityId,
-        dst: EntityId,
-        position: SendPosition,
-        gain: f32,
-    ) -> Option<SendId> {
-        let dst_dense = self.bus_routing.resolve_dense(dst)?;
-        let send_id = self.send_slots.alloc()?;
-
-        if !self.try_send_command(Command::AddSourceSend {
-            id: send_id,
-            src_entity: src,
-            dst: SendDestination::Bus { dense: dst_dense },
-            position,
-            gain,
-        }) {
-            self.send_slots.free(send_id);
-            return None;
+    /// Playing 起点 Send の ID を予約する (ゲーム側、`add_playing_send*`)。付ける先のボイスは
+    /// `update()` で決まるが、予約した時点で `set_send_gain` / `remove_send` を受け付ける
+    /// (それらの要求は取り付けより後に積まれるので、順番どおりに当たる)。
+    pub(super) fn reserve_source_send(&mut self, id: SendId) {
+        if let Some(slot) = self.source_sends.get_mut(id.index as usize) {
+            *slot = Some((id, PENDING_VOICE));
         }
-        if let Some(slot) = self.source_sends.get_mut(send_id.index as usize) {
-            *slot = Some((send_id, src));
-        }
-        self.mark_source_has_sends(src);
-        Some(send_id)
     }
 
-    /// ソース起点 Compressor sidechain Send を作成する。
-    ///
-    /// バス起点版 (`add_send_to_compressor`) と異なり sidechain 駆動はサイクル検出 / topo sort
-    /// に絡まない (source は DAG 内ノードではなく leaf 入力なので)。
-    ///
-    /// 失敗ケース: `compressor` が `EffectKind::Compressor` でない、プール枯渇、コマンド満杯。
-    pub(crate) fn add_source_send_to_compressor(
+    /// 予約した Send をボイスに付ける (制御側、`add_playing_send*` の解決)。`voice` が `None`
+    /// (発音に失敗した・もう終わった) なら予約を解く。解決の前に `remove_send` 済みなら何もしない。
+    /// `voice` が既に終わっていればサウンドスレッドが無視し、ボイス終了の経路で自動解放される。
+    pub(super) fn attach_source_send(
         &mut self,
-        src: EntityId,
-        compressor: EffectId,
+        id: SendId,
+        voice: Option<EntityId>,
+        dst: SendDestination,
         position: SendPosition,
         gain: f32,
-    ) -> Option<SendId> {
-        // 主スレッド側では Compressor の存在確認だけ行う (audio thread が dense 解決)。
-        self.compressor_owners.get(&compressor)?;
-        let send_id = self.send_slots.alloc()?;
-
-        if !self.try_send_command(Command::AddSourceSend {
-            id: send_id,
+    ) {
+        if !self.is_source_send(id) {
+            return;
+        }
+        let Some(src) = voice else {
+            if let Some(slot) = self.source_sends.get_mut(id.index as usize) {
+                *slot = None;
+            }
+            self.send_slots.free(id);
+            return;
+        };
+        self.emit(Command::AddSourceSend {
+            id,
             src_entity: src,
-            dst: SendDestination::CompressorSidechain { effect: compressor },
+            dst,
             position,
             gain,
-        }) {
-            self.send_slots.free(send_id);
-            return None;
-        }
-        if let Some(slot) = self.source_sends.get_mut(send_id.index as usize) {
-            *slot = Some((send_id, src));
+        });
+        if let Some(slot) = self.source_sends.get_mut(id.index as usize) {
+            *slot = Some((id, src));
         }
         self.mark_source_has_sends(src);
-        Some(send_id)
     }
 
     /// `id` がソース起点 Send (= `source_sends` ミラーに存在) か判定するヘルパ。
@@ -253,18 +218,14 @@ impl SoundEngine {
             self.bus_routing.remove_send(id);
             let order = self.bus_routing.compute_process_order();
 
-            if !self.try_send_command(Command::RemoveSend { id }) {
-                return false;
-            }
+            self.queue_command(Command::RemoveSend { id });
             self.push_process_order(&order);
             self.send_slots.free(id);
             return true;
         }
         // ソース起点 → DAG / topo sort に絡まないので command + slot 解放のみ。
         if self.is_source_send(id) {
-            if !self.try_send_command(Command::RemoveSend { id }) {
-                return false;
-            }
+            self.queue_command(Command::RemoveSend { id });
             if let Some(slot) = self.source_sends.get_mut(id.index as usize) {
                 *slot = None;
             }
@@ -280,7 +241,7 @@ impl SoundEngine {
         if self.bus_routing.send(id).is_none() && !self.is_source_send(id) {
             return false;
         }
-        self.try_send_command(Command::SetSendGain { id, gain })
+        self.queue_command(Command::SetSendGain { id, gain })
     }
 
     /// Send のタップ位置 (Pre-Fader / Post-Fader) を変更する。
@@ -289,7 +250,7 @@ impl SoundEngine {
         if self.bus_routing.send(id).is_none() && !self.is_source_send(id) {
             return false;
         }
-        self.try_send_command(Command::SetSendPosition { id, position })
+        self.queue_command(Command::SetSendPosition { id, position })
     }
 
     /// ボイスが Source 起点 Send を持つことを記録する (終了時の解放対象を絞るため)。

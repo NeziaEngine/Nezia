@@ -1,6 +1,4 @@
 use crate::command::Command;
-use crate::entity::EntityId;
-use crate::spatial::AttenuationModel;
 
 use super::SoundEngine;
 
@@ -26,33 +24,6 @@ impl SoundEngine {
         self.listener_input.publish();
     }
 
-    /// ソースの距離減衰パラメータを設定する（初期化・変更時のみ）。
-    pub(crate) fn set_source_spatial_params(
-        &mut self,
-        id: EntityId,
-        model: AttenuationModel,
-        min_distance: f32,
-        max_distance: f32,
-        rolloff: f32,
-    ) -> bool {
-        self.try_send_command(Command::SetSourceSpatialParams {
-            id,
-            model,
-            min_distance,
-            max_distance,
-            rolloff,
-        })
-    }
-
-    /// ソースの空間演算を有効化・無効化する。
-    ///
-    /// 共有 atomic スロットへ直接書き込む（コマンドキュー非経由・キュー満杯失敗なし）。
-    /// 反映は次のオーディオコールバックで（典型 5〜10 ms）。
-    pub(crate) fn set_source_spatial_enabled(&mut self, id: EntityId, enabled: bool) -> bool {
-        self.live_params.store_spatial_enabled(id, enabled);
-        true
-    }
-
     /// SP-06: リスナーフォーカスを設定する（変更時のみ呼び出す）。
     ///
     /// `focus_point` はワールド空間の補助座標。
@@ -71,19 +42,11 @@ impl SoundEngine {
         distance_focus_level: f32,
         direction_focus_level: f32,
     ) -> bool {
-        self.try_send_command(Command::SetListenerFocus {
+        self.queue_command(Command::SetListenerFocus {
             focus_point,
             distance_focus_level,
             direction_focus_level,
         })
-    }
-
-    /// SP-10: ソースの Doppler 効果レベル `[0.0, 1.0]` を設定する。
-    ///
-    /// 0.0 で Doppler 完全無効、1.0 で物理計算をそのまま適用（Unity 既定値）。
-    /// 中間値は速度成分を線形スケールする。値域外は内部でクランプされる。
-    pub(crate) fn set_source_doppler_level(&mut self, id: EntityId, level: f32) -> bool {
-        self.try_send_command(Command::SetSourceDopplerLevel { id, level })
     }
 
     /// SP-10: 媒質中の音速 (m/s) を設定する。0 以下は無視される。既定値 343.0（Unity 互換）。
@@ -92,7 +55,7 @@ impl SoundEngine {
     /// （音速が大きいほど同じ相対速度でも周波数偏移が小さくなる）。
     #[must_use]
     pub fn set_sound_speed(&mut self, speed: f32) -> bool {
-        self.try_send_command(Command::SetSoundSpeed { speed })
+        self.queue_command(Command::SetSoundSpeed { speed })
     }
 
     // ── Phase 3-1: Custom Attenuation Curve ──────────────────────────
@@ -116,23 +79,5 @@ impl SoundEngine {
     /// 参照中のソースは `AttenuationModel::Custom` 指定のまま gain 0 (silent) フォールバックする。
     pub fn destroy_attenuation_curve(&mut self, id: crate::spatial::AttenuationCurveId) -> bool {
         self.curve_registry.destroy(id)
-    }
-
-    /// ソースに Custom Attenuation Curve を割り当てる。
-    /// `model = AttenuationModel::Custom` を併せて設定する必要がある (`set_source_spatial_params`)。
-    /// `curve = None` で curve を外す (再び `set_source_spatial_params` で別モデルに切替を想定)。
-    pub(crate) fn set_source_attenuation_curve(
-        &mut self,
-        id: EntityId,
-        curve: Option<crate::spatial::AttenuationCurveId>,
-    ) -> bool {
-        let curve_index = match curve {
-            Some(c) => match self.curve_registry.resolve(c) {
-                Some(idx) => idx,
-                None => return false,
-            },
-            None => crate::spatial::CURVE_INDEX_NONE,
-        };
-        self.try_send_command(Command::SetSourceAttenuationCurve { id, curve_index })
     }
 }

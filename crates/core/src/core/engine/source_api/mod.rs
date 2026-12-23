@@ -1,8 +1,8 @@
 //! ボイス (1 回の発音) の公開 API。
 //!
-//! 発音は `play_sound` (`sound_object_api`) だけが行う。ここには発音の共通部分 (`spawn_with`) と、
-//! 鳴っているボイスのライブ制御 ([`control`]: stop_all / set_source_* / seek /
-//! set_source_loop / set_source_priority) を置く。停止・一時停止は直接経路 (`direct_api`)。
+//! 発音は `play_sound` / `post_event` の解決 (`update()`) だけが行う。ここには発音の共通部分
+//! (`spawn_with`) と `stop_all` ([`control`]) を置く。Playing 単位の操作は `playing_api`、
+//! 停止・一時停止は直接経路 (`direct_api`)。
 
 mod control;
 
@@ -12,9 +12,8 @@ use crate::entity::EntityId;
 use super::SoundEngine;
 
 impl SoundEngine {
-    /// 発音の共通部分: ボイスのスロットを発行し、ライブパラメータを priming し、
-    /// `make(id)` のコマンドを送る。
-    /// スロット上限なら `dropped_play_calls` を数えて `None`、送信失敗なら巻き戻して `None`。
+    /// 発音の共通部分 (制御側): ボイスのスロットを発行し、ライブパラメータを priming し、
+    /// `make(id)` のコマンドを送る。スロット上限なら `dropped_play_calls` を数えて `None`。
     pub(in crate::core::engine) fn spawn_with(
         &mut self,
         vol: f32,
@@ -34,10 +33,7 @@ impl SoundEngine {
         if spatial {
             self.live_params.store_spatial_enabled(id, true);
         }
-        if !self.try_send_command(make(id)) {
-            self.source_slots.free(id);
-            return None;
-        }
+        self.emit(make(id));
         Some(id)
     }
 }

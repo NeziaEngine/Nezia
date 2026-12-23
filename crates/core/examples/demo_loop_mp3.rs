@@ -124,10 +124,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("  ▶ ~ループ境界通過");
             next_mark += loop_period;
         }
+        engine.update();
         thread::sleep(Duration::from_millis(20));
     }
 
     let _ = engine.stop_playing(id, 0.0);
+    engine.update();
     thread::sleep(Duration::from_millis(200));
     let _ = engine.unload(buf);
 

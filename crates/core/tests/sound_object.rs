@@ -192,6 +192,7 @@ fn clip_effects_come_from_pool_and_return_on_voice_end() {
             .play_sound(looping, g, 1.0, 1.0)
             .expect("play looping");
     }
+    engine.update(); // 積んだ再生をサウンドスレッドへ送る
     let start = Instant::now();
     while engine.dropouts().dropped_clip_effects < MAX_CLIP_EFFECTS as u64
         && start.elapsed() < Duration::from_secs(2)

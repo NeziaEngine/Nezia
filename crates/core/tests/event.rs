@@ -506,7 +506,9 @@ fn play_sound_fails_cleanly_at_the_playing_limit() {
     assert_eq!(engine.dropouts().dropped_play_calls, before + 1);
 
     // 発音に失敗した再生は Playing を残さない (無効なサウンドでも上限を食わない)。
-    // 解除前に送った再生がサウンドスレッドに届くまで待つ (届く前に解除すると発音失敗になる)。
+    // 解除前に再生を解決して送り (`update()`)、サウンドスレッドに届くまで待つ
+    // (解決の前・届く前に解除すると発音失敗になる)。
+    engine.update();
     sleep(Duration::from_millis(50));
     assert!(engine.unregister_sound(clip));
     assert!(engine.stop_playing(a, 0.0));

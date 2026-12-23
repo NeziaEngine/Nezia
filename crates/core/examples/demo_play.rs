@@ -47,8 +47,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "play_sound(vol=1.0, pitch=1.0)",
         engine.play_sound(clip, g, 1.0, 1.0).is_some(),
     );
+    engine.update();
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(600));
 
     // ─── ピッチ変化 ──────────────────────────────────────
@@ -65,8 +67,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             format!("  play_sound(pitch={pitch})"),
             engine.play_sound(clip, g, 1.0, pitch).is_some(),
         );
+        engine.update();
         thread::sleep(Duration::from_millis(1600));
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(600));
     }
 
@@ -86,8 +90,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             engine.set_volume(vol),
         );
         let _ = engine.play_sound(clip, g, 1.0, 1.0);
+        engine.update();
         thread::sleep(Duration::from_millis(1400));
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(600));
     }
 
@@ -96,13 +102,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ▶ ピッチの異なる3音が重なった和音が聴こえるはずです");
 
     let _ = engine.play_sound(clip, g, 0.6, 1.0);
+    engine.update();
     thread::sleep(Duration::from_millis(200));
     let _ = engine.play_sound(clip, g, 0.4, 1.5);
+    engine.update();
     thread::sleep(Duration::from_millis(200));
     let _ = engine.play_sound(clip, g, 0.3, 0.75);
     ok("3ボイス同時再生中...");
+    engine.update();
     thread::sleep(Duration::from_millis(3000));
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(600));
 
     // ─── 終了通知 ──────────────────────────────────────
@@ -115,16 +125,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "VoiceEnded { reason: Finished }",
         wait_end(&mut engine, voice, Duration::from_secs(8)) == Some(EndReason::Finished),
     );
+    engine.update();
     thread::sleep(Duration::from_millis(600));
 
     println!("  ▶ stop_all() で中断した場合は理由が StopAll になります");
     let voice = engine.play_sound(clip, g, 1.0, 1.0).ok_or("play_sound")?;
+    engine.update();
     thread::sleep(Duration::from_millis(400));
     let _ = engine.stop_all();
     check(
         "VoiceEnded { reason: StopAll }",
         wait_end(&mut engine, voice, Duration::from_secs(2)) == Some(EndReason::StopAll),
     );
+    engine.update();
     thread::sleep(Duration::from_millis(600));
 
     // ─── エラーパス ──────────────────────────────────────
@@ -170,6 +183,7 @@ fn wait_end(
         if reason.is_some() {
             return reason;
         }
+        engine.update();
         thread::sleep(Duration::from_millis(20));
     }
     None

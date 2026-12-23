@@ -3,6 +3,7 @@ mod buffer_api;
 mod buffer_reader;
 mod bus_api;
 mod capture_api;
+mod control;
 mod direct_api;
 mod effect_alloc;
 mod effect_api;
@@ -85,10 +86,14 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`playing_api`] — Playing 単位の制御 (音量・ピッチ・位置・一時停止・3D・Send・状態の取得)
 /// - [`event_api`] — Event の登録・`post_event`・`stop_playing`
 /// - [`direct_api`] — 停止・一時停止の直接経路 (エミッター / Playing) と順序柵
+/// - [`control`] — フレーム単位コマンドバッファと制御側の解決 (`update()`)
 /// - [`notification_dispatch`] — `poll_notifications()` での通知の取り出し
 pub struct SoundEngine {
-    /// コマンドリングバッファのプロデューサ側（メインスレッドが所有）。
+    /// コマンドリングバッファのプロデューサ側（制御側だけが送る: `control.rs`）。
     pub(super) command_producer: ringbuf::HeapProd<Command>,
+    /// フレーム単位コマンドバッファ (ゲーム側が積み、`update()` が解決する) と、
+    /// リングへ送り切れなかったコマンドの持ち越し。
+    pub(super) control: control::ControlQueue,
     /// 低頻度通知の小リングのコンシューマ側（メインスレッドが所有）。
     pub(super) notification_consumer: ringbuf::HeapCons<Notification>,
     /// ボイス終了の共有状態 (終了ビットセット + 理由)。サウンドスレッドが書く。
@@ -362,6 +367,7 @@ impl SoundEngine {
 
         Ok(Self {
             command_producer,
+            control: control::ControlQueue::new(),
             notification_consumer,
             end_state,
             source_has_sends: vec![0; config.max_sources.div_ceil(64).max(1)],
@@ -400,25 +406,5 @@ impl SoundEngine {
             audio_thread_static_bytes,
             capture_ring_bytes,
         })
-    }
-
-    /// SPSC コマンドリングへ 1 コマンド push する内部ヘルパ。
-    ///
-    /// 失敗 (リング満杯) 時に `EngineMetrics::command_queue_full` を atomic にインクリメントする
-    /// ことで、サイレントなコマンド消失を観測可能にする。`command_producer.try_push(...).is_ok()`
-    /// の素朴呼び出しはこのメソッド経由に統一し、計測漏れを防ぐ。
-    ///
-    /// 戻り値はそのまま push 成否 (true = 送信できた)。
-    #[inline]
-    pub(super) fn try_send_command(&mut self, cmd: Command) -> bool {
-        use ringbuf::traits::Producer;
-        if self.command_producer.try_push(cmd).is_ok() {
-            true
-        } else {
-            self.metrics
-                .command_queue_full
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            false
-        }
     }
 }

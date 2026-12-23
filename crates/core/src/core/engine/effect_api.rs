@@ -4,14 +4,17 @@ use crate::effect::{
 };
 
 use super::SoundEngine;
+use super::control::PlayingOp;
 
 impl SoundEngine {
     /// 対象の指定チェーン末尾にエフェクトを追加する。
     ///
     /// 拒否されるケース (戻り値 `None`):
-    /// - `EffectTarget::Playing` の Playing が終わっている (またはボイスが無い)
+    /// - `EffectTarget::Playing` の Playing が終わっている
     /// - `EffectId` プール (`MAX_EFFECTS`) 枯渇
-    /// - コマンドキュー満杯
+    ///
+    /// Playing 対象は ID をその場で返し、最初のボイスへの取り付けは `update()` で行う
+    /// (そのときボイスが無ければ付けずに ID を返却する)。
     /// - サウンドスレッド側で対象が解決できない / チェーン満杯 / 種別 World 上限
     ///   (sound thread で発生した時点で silently drop され、main 視点では成功として返る)
     ///
@@ -43,28 +46,38 @@ impl SoundEngine {
         algo: u8,
         position: EffectPosition,
     ) -> Option<EffectId> {
-        let host = match target {
-            EffectTarget::Bus(bus) => EffectHost::Bus(bus),
-            EffectTarget::Playing(p) => EffectHost::Source(self.first_voice_id(p)?),
+        let bus = match target {
+            EffectTarget::Bus(bus) => bus,
+            EffectTarget::Playing(playing) => {
+                // ボイスへの取り付けは `update()` で (同じフレームの再生の後に当たる)。
+                if !self.playings.is_live(playing) {
+                    return None;
+                }
+                let id = self.effect_slots.alloc()?;
+                self.queue_playing(
+                    playing,
+                    PlayingOp::Effect {
+                        id,
+                        kind,
+                        algo,
+                        position,
+                    },
+                );
+                return Some(id);
+            }
         };
         let id = self.effect_slots.alloc()?;
         let cmd = Command::SpawnEffect {
             id,
-            target: host,
+            target: EffectHost::Bus(bus),
             kind,
             algo,
             position,
         };
-        if !self.try_send_command(cmd) {
-            // コマンドキュー満杯: slot を返す
-            self.effect_slots.free(id);
-            return None;
-        }
+        self.queue_command(cmd);
         // Phase 3-3 PR2: Compressor のオーナーバスを記録 (sidechain Send の DAG エッジ用)。
         if matches!(kind, EffectKind::Compressor) {
-            if let EffectTarget::Bus(bus_id) = target {
-                self.compressor_owners.insert(id, bus_id);
-            }
+            self.compressor_owners.insert(id, bus);
         }
         Some(id)
     }
@@ -72,9 +85,7 @@ impl SoundEngine {
     /// エフェクトを削除する。
     #[must_use]
     pub fn remove_effect(&mut self, id: EffectId) -> bool {
-        if !self.try_send_command(Command::DespawnEffect { id }) {
-            return false;
-        }
+        self.queue_command(Command::DespawnEffect { id });
         // Phase 3-3 PR2: Compressor だった場合 owner マップから除去。
         self.compressor_owners.remove(&id);
         // メインスレッド側 slot を即時解放 (audio thread からの delete 通知は出さない)。
@@ -85,7 +96,7 @@ impl SoundEngine {
     /// エフェクトを enable / disable する (状態は保持、apply_chain でスキップされる)。
     #[must_use]
     pub fn set_effect_enabled(&mut self, id: EffectId, enabled: bool) -> bool {
-        self.try_send_command(Command::SetEffectEnabled { id, enabled })
+        self.queue_command(Command::SetEffectEnabled { id, enabled })
     }
 
     /// 型安全なパラメータ設定。
@@ -97,7 +108,7 @@ impl SoundEngine {
         param: P,
         value: f32,
     ) -> bool {
-        self.try_send_command(Command::SetEffectParam {
+        self.queue_command(Command::SetEffectParam {
             id,
             param: param.as_u8(),
             value,

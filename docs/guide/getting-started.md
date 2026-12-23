@@ -51,8 +51,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## ゲームループでの使い方
 
 毎フレームの末尾で `poll_notifications()` を呼ぶ。
-これを忘れると通知 (再生終了など) が届かない
-（公式 Integration を使う場合は内部で吸収されるため不要）。
+`play_sound` などの呼び出しは要求を積むだけで、`poll_notifications()` (の先頭で行う `update()`) が
+まとめてサウンドスレッドへ送る。これを忘れると音が鳴らず、通知 (再生終了など) も届かない
+（公式 Integration を使う場合は内部で吸収されるため不要）。フレームの途中で送りたいときは
+`update()` を呼ぶ。
 
 ```rust
 loop {

@@ -1,13 +1,6 @@
-//! ボイスのライブ制御 (crate 内部)。公開 API は Playing 単位 (`playing_api`) で、
-//! Playing のボイスごとにここを呼ぶ。
-//!
-//! `set_source_volume` / `set_source_pitch` は SPSC コマンドキューを経由せず、
-//! 共有 atomic スロット (`SourceLiveParams`) へ直接書き込む。それ以外
-//! (seek / set_loop / set_priority) はコマンド経由で
-//! audio thread に届ける。
+//! ボイス全体への操作。Playing 単位の操作は `playing_api` (解決は `control.rs`)。
 
 use crate::command::Command;
-use crate::entity::EntityId;
 
 use super::super::SoundEngine;
 
@@ -15,46 +8,9 @@ impl SoundEngine {
     /// すべてのボイスを停止し、未実行の遅延付きアクションを捨てる。
     ///
     /// 全ボイスが `VoiceEnded { reason: StopAll }` で終わり、すべての Playing が終わる。
+    /// 要求として積むので、同じフレームでこれより前に呼んだ再生も止まり、後に呼んだ再生は鳴る。
     #[must_use]
     pub fn stop_all(&mut self) -> bool {
-        self.try_send_command(Command::StopAll)
-    }
-
-    /// ソースの音量を設定する（spawn 後の動的変更）。
-    ///
-    /// SPSC コマンドキューを経由せず、共有 atomic スロットへ直接書き込む。
-    /// 反映は次のオーディオコールバックで（典型 5〜10 ms）。キュー満杯失敗は発生しない。
-    /// 戻り値は常に `true`（範囲外 index・stale generation でも silent に無視される）。
-    pub(crate) fn set_source_volume(&mut self, id: EntityId, vol: f32) -> bool {
-        self.live_params.store_volume(id, vol);
-        true
-    }
-
-    /// ソースのピッチを設定する（spawn 後の動的変更）。詳細は `set_source_volume` 参照。
-    pub(crate) fn set_source_pitch(&mut self, id: EntityId, pitch: f32) -> bool {
-        self.live_params.store_pitch(id, pitch);
-        true
-    }
-
-    /// ソースの再生位置（フレーム単位）をシークする。
-    pub(crate) fn seek_source(&mut self, id: EntityId, frame_offset: f32) -> bool {
-        self.try_send_command(Command::SeekSource { id, frame_offset })
-    }
-
-    /// ソースのループフラグを動的に変更する。
-    pub(crate) fn set_source_loop(&mut self, id: EntityId, looping: bool) -> bool {
-        self.try_send_command(Command::SetSourceLoop { id, looping })
-    }
-
-    /// Voice Virtualization 用優先度を設定する (Wwise / CRI ADX2 互換)。
-    ///
-    /// 値域 `0..=255`、**高い値ほど高優先**。既定値 128 (中央値)。
-    /// Wwise の Priority は 0..100、ADX2 の Voice Priority は 0..255 だが、
-    /// いずれも「高い値ほど重要」という共通セマンティクスに従う。
-    /// 物理ボイス上限 (`MAX_PHYSICAL_VOICES`) を超えるアクティブソースが存在するとき、
-    /// 優先度・音量・距離減衰の総合スコアが下位のソースが仮想化される (ミキシングはスキップ、
-    /// `sample_offset` のみ前進して時間同期を維持)。
-    pub(crate) fn set_source_priority(&mut self, id: EntityId, priority: u8) -> bool {
-        self.try_send_command(Command::SetSourcePriority { id, priority })
+        self.queue_command(Command::StopAll)
     }
 }

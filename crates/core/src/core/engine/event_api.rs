@@ -1,8 +1,9 @@
 //! Event 層の公開 API (Event の登録・`post_event`・Playing の停止)。設計は `docs/design/core/event.md`。
 //!
-//! 0.3.x の制御スレッド (9a) が入るまでは同期モードで動く: `post_event` がその場で Event を
-//! 展開し (入れ子の `PostEvent` も再帰的に)、遅延は呼んだ時点の DSP 時刻からの絶対フレームに
-//! 確定してからサウンドスレッドへ送る。Playing の終了判定は `poll_notifications` が行う。
+//! `post_event` は Playing を発行して要求を積むだけで、Event の展開 (入れ子の `PostEvent` も
+//! 再帰的に) は制御側の `update()` が行う (`control.rs`)。遅延は `post_event` を呼んだ時点の
+//! DSP 時刻からの絶対フレームに確定してからサウンドスレッドへ送る。Playing の終了判定は
+//! `poll_notifications` が行う。
 
 use crate::command::Command;
 use crate::emitter::EmitterId;
@@ -38,9 +39,9 @@ impl SoundEngine {
 
     /// エミッター上で Event を呼ぶ。Playing のハンドルを返す (捨ててよい)。
     ///
-    /// アクションはこの呼び出しの中で展開する。遅延は、この呼び出し時点の DSP 時刻からの
-    /// 絶対フレームに確定するので、サウンドスレッドが処理するまでの待ちに関係なく
-    /// 「呼んだ時刻から N 秒後」になる。`Play` の先で Container が選ぶ子も、ここで決まる。
+    /// アクションは `update()` で展開する。遅延は、この呼び出し時点の DSP 時刻からの
+    /// 絶対フレームに確定するので、展開やサウンドスレッドの処理までの待ちに関係なく
+    /// 「呼んだ時刻から N 秒後」になる。`Play` の先で Container が選ぶ子は展開時に決まる。
     ///
     /// エミッター・Event が無効、または Playing の上限 (`EngineConfig::max_playing`) なら `None`。
     /// 個々のアクションの失敗 (ボイス上限など) は Playing 全体の失敗にはしない。
@@ -51,7 +52,13 @@ impl SoundEngine {
         }
         let playing = self.alloc_playing()?;
         let now = self.dsp_time_samples();
-        self.expand_event(event, emitter, playing, now, 0.0);
+        self.control.frame.push(super::control::Request::Post {
+            playing,
+            event,
+            emitter,
+            now,
+            fence: self.fence,
+        });
         Some(playing)
     }
 
@@ -69,15 +76,17 @@ impl SoundEngine {
         (f64::from(seconds) * f64::from(self.device_sample_rate)).min(f64::from(u32::MAX)) as u32
     }
 
-    /// Event を展開する。`base_delay` は呼び出し元の `PostEvent` までの遅延の合計 (秒)。
+    /// Event を展開する (制御側)。`base_delay` は呼び出し元の `PostEvent` までの遅延の合計 (秒)、
+    /// `fence` は `post_event` を呼んだ時点の順序柵の番号。
     /// 入れ子の深さは登録時に `MAX_EVENT_DEPTH` 以内と確かめてあるので、再帰は有限。
-    fn expand_event(
+    pub(super) fn expand_event(
         &mut self,
         event: EventId,
         emitter: EmitterId,
         playing: PlayingId,
         now: u64,
         base_delay: f32,
+        fence: u32,
     ) {
         let Some(len) = self.events.get(event).map(|(a, _)| a.len()) else {
             return;
@@ -97,14 +106,14 @@ impl SoundEngine {
             let sound_action = match action {
                 ActionDef::Play { sound } => {
                     if let Some(voice) =
-                        self.spawn_sound(sound, emitter, frame, 1.0, 1.0, playing.index)
+                        self.spawn_sound(sound, emitter, frame, 1.0, 1.0, playing.index, fence)
                     {
                         self.playings.add_voice(playing.index, voice.index);
                     }
                     continue;
                 }
                 ActionDef::PostEvent { event: child } => {
-                    self.expand_event(child, emitter, playing, now, delay);
+                    self.expand_event(child, emitter, playing, now, delay, fence);
                     continue;
                 }
                 ActionDef::Notify { tag } if frame == 0 => {
@@ -147,15 +156,14 @@ impl SoundEngine {
                     }
                 }
             };
-            if self.try_send_command(Command::EventAction {
+            self.emit(Command::EventAction {
                 frame,
                 playing,
                 emitter_slot: emitter.index,
                 action: sound_action,
-                fence: self.fence,
-            }) {
-                self.playings.add_sent(playing.index);
-            }
+                fence,
+            });
+            self.playings.add_sent(playing.index);
         }
     }
 }
