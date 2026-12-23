@@ -166,5 +166,9 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
 11. **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
 12. **Switch / Sequence Container** (M3)
 13. **Sound Cone (SP-11)** (M3)
+14. **圧縮保持 (ADPCM)** (メモリ優位テーマの第 2 段、2026-12-23 追加、[設計](../design/core/adpcm.md))
+   静的バッファを 4bit ADPCM のまま保持し、i16 の約 1/3.2 にする。既定は i16 のままで、
+   Clip ごとに選ぶ。コーデック → ミックス → ロード API → Unity の 4 PR。
+   項目 11〜13 とは依存がないので、項目 10 の後ならどこにでも挟める。
 
 ---
