@@ -183,6 +183,14 @@ impl ProfilerHost {
         }
     }
 
+    /// 直近の `read()` で取り込んだフレーム (取り込みはしない)。未確保なら空フレーム。
+    pub(crate) fn current(&self) -> &ProfilerFrame {
+        match self.output.as_ref() {
+            Some(output) => output.peek_output_buffer(),
+            None => &self.empty,
+        }
+    }
+
     /// 確保済みのフレーム領域 (バイト)。未確保なら 0。
     #[must_use]
     pub(crate) fn allocated_bytes(&self) -> u64 {

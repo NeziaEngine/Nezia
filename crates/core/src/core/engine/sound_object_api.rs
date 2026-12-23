@@ -12,9 +12,9 @@ use crate::event::PlayingId;
 use crate::sound_object::{ClipParams, ClipSendTarget, SoundId};
 use crate::spatial::CURVE_INDEX_NONE;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// Clip を登録する。バッファ・出力バス・Send の送り先バスが無効なら `None`。
     #[must_use]
     pub fn register_clip(&mut self, params: &ClipParams) -> Option<SoundId> {

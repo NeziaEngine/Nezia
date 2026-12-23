@@ -6,10 +6,9 @@
 
 use std::sync::atomic::Ordering;
 
-use super::SoundEngine;
-use super::profiler::ProfilerFrame;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// プロファイラの publish を有効/無効にする。
     ///
     /// 無効時のサウンドスレッド追加コストは atomic load 1 回のみ。
@@ -31,18 +30,5 @@ impl SoundEngine {
     #[must_use]
     pub fn profiling_enabled(&self) -> bool {
         self.profiler_enabled.load(Ordering::Relaxed)
-    }
-
-    /// 最新のプロファイラフレームを取得する。
-    ///
-    /// triple buffer を update してから参照を返す (newest-wins、tearing なし)。
-    /// `set_profiling_enabled(true)` 前は空フレーム (容量 0) が返る。
-    #[must_use]
-    pub fn profiler_frame(&mut self) -> &ProfilerFrame {
-        // read() = 新フレームがあれば取り込み + 最新参照 (newest-wins)。未確保なら空フレーム。
-        self.profiler_host
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .read()
     }
 }

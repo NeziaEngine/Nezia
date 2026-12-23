@@ -24,12 +24,12 @@ mod streaming;
 // 外部クレートが必要とする型だけをここで再エクスポートする。
 // 内部モジュール（audio, bus, command, source 等）は公開しない。
 
-/// サウンドエンジン本体。
-pub use core::engine::SoundEngine;
 pub use core::engine::{ProfilerBus, ProfilerFrame, ProfilerSource};
+/// サウンドエンジン本体。
+pub use core::engine::{ProfilerFrameGuard, SnapshotBuilder, SoundEngine};
 
 /// エンジン初期化時のキャパシティ設定 (`SoundEngine::with_config` に渡す)。
-pub use config::EngineConfig;
+pub use config::{EngineConfig, UpdateMode};
 
 /// メモリ上のバイト列からオーディオメタデータを取得する。
 pub use audio::{AudioBuffer, AudioMetadata, I16_TO_F32, load_from_memory, peek_metadata};

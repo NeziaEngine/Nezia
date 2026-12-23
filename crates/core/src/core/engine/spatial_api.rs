@@ -1,8 +1,8 @@
 use crate::command::Command;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// リスナーの位置・向きを更新する（毎フレーム呼び出す）。
     ///
     /// triple buffer 経由で publish するため、リングバッファ詰まりで失敗しない。

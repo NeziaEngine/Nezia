@@ -238,3 +238,32 @@ fn emitter_stop_and_pause() {
         nezia_engine_free(engine);
     }
 }
+
+#[test]
+fn async_update_mode_runs_without_update_calls() {
+    let mut cfg = std::mem::MaybeUninit::<NeziaEngineConfig>::uninit();
+    unsafe {
+        assert_eq!(
+            nezia_engine_config_default(cfg.as_mut_ptr()),
+            NeziaResult::Ok
+        );
+        let mut cfg = cfg.assume_init();
+        assert_eq!(cfg.update_mode, NEZIA_UPDATE_MODE_SYNC, "既定は同期");
+        cfg.update_mode = NEZIA_UPDATE_MODE_ASYNC;
+        let engine = nezia_engine_new_with_config(&cfg);
+        if engine.is_null() {
+            return;
+        }
+        let c = clip(engine, 960, false);
+        let g = nezia_engine_global_emitter(engine);
+        let p = nezia_sound_play(engine, c, g, 0, 1.0, 1.0);
+        assert_eq!(nezia_engine_update(engine), NeziaResult::Ok);
+        // 制御スレッドが送り、終わりを処理する。poll は処理済みの通知を受け取るだけ。
+        let got = poll_until(engine, |g| {
+            position(g, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some()
+        });
+        let v = position(&got, NEZIA_NOTIFICATION_VOICE_ENDED, p).expect("VOICE_ENDED");
+        assert_eq!(got[v].reason, 0, "自然終了");
+        nezia_engine_free(engine);
+    }
+}

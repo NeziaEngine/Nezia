@@ -10,9 +10,9 @@
 use crate::emitter::EmitterId;
 use crate::event::PlayingId;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// Playing のスロットを確保し、前の持ち主の一時停止状態を消す。
     pub(super) fn alloc_playing(&mut self) -> Option<PlayingId> {
         let p = self.playings.alloc()?;

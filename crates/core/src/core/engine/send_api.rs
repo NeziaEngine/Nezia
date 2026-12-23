@@ -10,7 +10,7 @@ use crate::core::bus_routing::SendEdge;
 use crate::effect::EffectId;
 use crate::entity::EntityId;
 
-use super::SoundEngine;
+use super::EngineCore;
 
 /// 取り付け先のボイスがまだ決まっていない Playing 起点 Send の印 (どのボイスとも一致しない)。
 const PENDING_VOICE: EntityId = EntityId {
@@ -18,7 +18,7 @@ const PENDING_VOICE: EntityId = EntityId {
     generation: u32::MAX,
 };
 
-impl SoundEngine {
+impl EngineCore {
     /// バス → バスの Send を作成する。
     ///
     /// 失敗ケース (返り値 `None`):

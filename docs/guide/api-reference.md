@@ -27,8 +27,10 @@
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `new()` | `Result<Self, _>` | エンジンを起動する |
-| `update(&mut self)` | `()` | このフレームに積んだ要求 (再生・`post_event`・Playing やバスへの操作) を解決してサウンドスレッドへ送る |
-| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 先頭で `update()` を行い、通知 (再生終了など) を取り出して `f` に渡す |
+| `with_config(EngineConfig)` | `Result<Self, _>` | 容量と `update_mode` (`Sync` / `Async`: 制御側の処理を回すスレッド) を指定して起動する |
+| `update_mode()` | `UpdateMode` | 起動したモード |
+| `update(&mut self)` | `()` | このフレームに積んだ要求 (再生・`post_event`・Playing やバスへの操作) を送る (同期: その場で解決、非同期: 制御スレッドを起こす) |
+| `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (再生終了など) を取り出して `f` に渡す (同期: 先に制御側の処理を行う、非同期: 処理済みの通知を受け取り制御スレッドを起こす) |
 | `pending_requests()` | `usize` | まだ `update()` で解決していない要求の数 |
 
 ### バッファ

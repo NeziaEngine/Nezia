@@ -2,9 +2,9 @@ use crate::bus::MAX_BUSES;
 use crate::command::Command;
 use crate::entity::EntityId;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// マスター音量を設定する（0.0〜1.0）。マスターバスの gain を変更する。
     #[must_use]
     pub fn set_volume(&mut self, volume: f32) -> bool {

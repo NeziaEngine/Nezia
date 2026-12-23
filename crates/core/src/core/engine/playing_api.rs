@@ -15,10 +15,10 @@ use crate::entity::EntityId;
 use crate::event::PlayingId;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
 
-use super::SoundEngine;
+use super::EngineCore;
 use super::control::PlayingOp;
 
-impl SoundEngine {
+impl EngineCore {
     /// Playing のボイスごとに `op` を呼ぶ (制御側の解決で使う)。Playing が終わっていれば何もしない。
     pub(super) fn each_voice(
         &mut self,

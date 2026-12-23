@@ -8,9 +8,9 @@ use crate::command::Command;
 use crate::emitter::{EmitterId, EmitterOverride, EmitterTransform, Field, OverrideRow};
 use crate::spatial::CURVE_INDEX_NONE;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// グローバルエミッター (位置を持たない音のためのエミッター、スロット 0) を返す。
     #[must_use]
     pub fn global_emitter(&self) -> EmitterId {
