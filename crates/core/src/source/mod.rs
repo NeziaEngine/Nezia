@@ -5,6 +5,7 @@ mod world;
 
 pub use lifecycle::SourceLifecycleSystem;
 pub use mixing::SourceMixingSystem;
+pub(crate) use mixing::MIX_PLAYED;
 pub use virtualizer::VoiceVirtualizer;
 pub use world::{SourceComponent, SourceState, SourceWorld};
 

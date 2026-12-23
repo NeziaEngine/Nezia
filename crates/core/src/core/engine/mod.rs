@@ -171,6 +171,11 @@ pub(crate) struct EngineCore {
     pub(super) device_lost: Arc<std::sync::atomic::AtomicBool>,
     /// `DeviceLost` を通知済みか (1 回だけ届ける)。
     pub(super) device_lost_reported: bool,
+    /// ボイスの状態 (鳴り始め・仮想化・ループ回数) の共有。サウンドスレッドが書く。
+    pub(super) voice_state: Arc<crate::notification::VoiceStateShared>,
+    /// 制御側の差分の基準: 鳴り始めを通知済みのボイス、前回の仮想化のビット、
+    /// 前回のループ回数 (ループ回数を購読したときに確保)。
+    pub(super) voice_tracking: notification_dispatch::VoiceTracking,
     pub(super) profiler_enabled: profiler::ProfilerEnabled,
     /// メインスレッド側の最新スナップショット（SoA）。
     /// `playing_position()` / `batch_playing_positions()` がここを参照する。
@@ -230,6 +235,9 @@ impl EngineCore {
         let (notification_producer, notification_consumer) = notification_ring.split();
         let end_state = Arc::new(VoiceEndState::new(config.max_sources));
         let notify_mask = Arc::new(crate::notification::NotificationMask::new());
+        let voice_state = Arc::new(crate::notification::VoiceStateShared::new(
+            config.max_sources,
+        ));
         let device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let (listener_input, listener_output) =
@@ -312,7 +320,11 @@ impl EngineCore {
         // サウンドスレッドが直接経路のビットを取り出す作業領域 (停止・一時停止 × 2 種類)。
         let direct_scratch_bytes =
             2 * (direct.emitters.words() + direct.playings.words()) * std::mem::size_of::<u64>();
+        // ボイスの状態の公開に使う作業領域 (ミキシングの結果 + 鳴り始め・仮想化の語 × 3)。
+        let voice_state_scratch_bytes = config.max_sources * std::mem::size_of::<u32>()
+            + 3 * voice_state.words() * std::mem::size_of::<u64>();
         let audio_thread_static_bytes = (direct_scratch_bytes
+            + voice_state_scratch_bytes
             + bus_world.memory_bytes()
             + timed_actions.memory_bytes()
             + emitter_overrides.memory_bytes()
@@ -329,6 +341,7 @@ impl EngineCore {
             command_consumer,
             notification_producer,
             Arc::clone(&notify_mask),
+            Arc::clone(&voice_state),
             Arc::clone(&end_state),
             listener_output,
             emitter_world,
@@ -417,6 +430,8 @@ impl EngineCore {
             notify_mask,
             device_lost,
             device_lost_reported: false,
+            voice_tracking: notification_dispatch::VoiceTracking::new(voice_state.words()),
+            voice_state,
             profiler_enabled,
             source_state_cache: SourceStateCache::with_capacity(config.max_sources),
             device_channels: device_channels as u16,

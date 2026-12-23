@@ -163,6 +163,15 @@ impl PlayingWorld {
         (v != NONE).then_some(v)
     }
 
+    /// ボイスのスロットを生んだ Playing (ボイスが終わっていれば `None`)。
+    pub(crate) fn playing_of_voice(&self, voice: u32) -> Option<PlayingId> {
+        let p = *self.voice_playing.get(voice as usize)?;
+        (p != NONE).then(|| PlayingId {
+            index: p,
+            generation: self.generation[p as usize],
+        })
+    }
+
     /// 時刻付きアクションをサウンドスレッドへ送った。
     pub(crate) fn add_sent(&mut self, playing: u32) {
         self.sent[playing as usize] = self.sent[playing as usize].saturating_add(1);

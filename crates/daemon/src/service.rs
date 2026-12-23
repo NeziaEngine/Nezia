@@ -109,7 +109,11 @@ fn to_proto_event(n: nezia_core::Notification) -> Option<engine_event::Event> {
         | Notification::PlayFailed { .. }
         | Notification::ContainerPicked { .. }
         | Notification::SnapshotFadeCompleted { .. }
-        | Notification::DeviceLost => None,
+        | Notification::DeviceLost
+        | Notification::VoiceStarted { .. }
+        | Notification::VoiceVirtualized { .. }
+        | Notification::VoiceRestored { .. }
+        | Notification::LoopWrapped { .. } => None,
     }
 }
 

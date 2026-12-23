@@ -11,8 +11,9 @@
 > - 済 (10-1): 購読マスク、制御スレッド発の通知 (`EventStarted` / `PlayFailed` / `ContainerPicked`)、
 >   `SnapshotFadeCompleted`、`DeviceLost`、FFI の種類 6〜10 と `nezia_engine_set_notification_enabled`。
 >   設計から変えた点は末尾の「10-1 の実装メモ」
-> - 未: 状態ビットセット系 (発音開始・仮想化・ループ境界) は 10-2、daemon proto の改名と配信は 10-3。
->   `FilteredVoiceOverflow` は項目 13 (Cone) で入れる
+> - 済 (10-2): ボイスの状態の通知 (`VoiceStarted` / `VoiceVirtualized` / `VoiceRestored` /
+>   `LoopWrapped`)、FFI の種類 11〜14。末尾の「10-2 の実装メモ」
+> - 未: daemon proto の改名と配信は 10-3。`FilteredVoiceOverflow` は項目 13 (Cone) で入れる
 
 **Notification** は「エンジン内で起きた出来事」をゲーム側へ知らせる仕組み。
 ゲームが呼ぶ **Event** (アクションのリスト、[event.md](event.md)) とは逆向きであり、
@@ -206,3 +207,32 @@ int32_t nezia_poll_notifications(NeziaEngine*, NeziaNotification* out, int32_t c
   届ける。実機でデバイスを抜く以外に試す方法が無いので、自動テストは無い。
 - 1 回の poll の中の順番: 制御側の通知 (`EventStarted` / `PlayFailed` / `ContainerPicked` /
   遅延なしの `UserNotify`) → `VoiceEnded` → サウンドスレッドの小リング → `EventEnded`。
+
+## 10-2 の実装メモ
+
+- **4 種類とも既定は購読しない**。購読していなければ、サウンドスレッドの追加の仕事は
+  ミキシングの結果 (dense 添字の `u32`) を 0 に戻すことだけ。
+- **鳴り始め (`VoiceStarted`)** は「そのコールバックでミックスした (仮想ボイスを含む)」。状態の
+  ビットセットではなく **立ちっぱなしのビット** (サウンド: 語ごとに `fetch_or` / 制御: `swap(0)`)
+  にした。状態として公開すると、poll の間に鳴って終わった短いボイスの鳴り始めを取りこぼすため。
+  - 制御側は「通知済み」のビットを持ち、2 回目からは出さない。ボイスが終わったら、共有のビットを
+    `fetch_and` で消してから「通知済み」を消す。サウンドスレッドは終了を記録する前に鳴り始めを
+    書くので、終わったボイスの鳴り始めは終了と同じ poll で見え、`VoiceEnded` の直前に出せる。
+  - 予約再生は予約の時刻に、一時停止したまま始めたボイスは再開したときに届く。
+- **仮想化 / 復帰** は設計どおり状態のビットセット + 差分。サウンドスレッドは鳴っているボイスの
+  `is_virtual` を、一時停止中・停止中のボイスは前回の値を写す (virtualizer は一時停止中のボイスを
+  `is_virtual = false` にするので、そのまま写すと一時停止で「復帰」が出てしまう)。変わった語だけ `store`。
+  - ボイスが終わったら制御側の前回の値を 0 にする。終わったボイスのビットがまだ公開値に残って
+    いても、Playing に結び付いていないスロットは通知しない。
+- **ループ回数 (`LoopWrapped`)** はボイスではなく **スロットで通算する** `AtomicU16`
+  (`wrapping`)。ボイスごとに 0 に戻すと、スロットを使い回したときに前のボイスの値との差が
+  出てしまうため。制御側は前回の値との差を通知にし、終わったボイスの分は `VoiceEnded` の直前に
+  出し切る。領域 (`max_sources × 2 B` + 制御側の前回値) は **初めて購読したときに確保** する
+  (`OnceLock`、サウンドスレッドは確保済みのときだけ数える)。
+  - 回数はミキシングで「進んだ位置 ÷ バッファの長さ」から数える (静的バッファのみ)。
+    ストリーミングのボイスはワーカーがループを扱うので対象外。
+- 1 回の poll の順番 (10-1 に追加): … → 終わったボイスの `VoiceStarted` / `LoopWrapped` →
+  `VoiceEnded` → 生きているボイスの `VoiceStarted` → `VoiceVirtualized` / `VoiceRestored` →
+  `LoopWrapped` → サウンドスレッドの小リング → `EventEnded`。
+- メモリ (max_sources = 4096): 共有のビットセット 2 本 1 KB + サウンド側の作業領域
+  (ミキシングの結果 16 KB + 語 3 本 1.5 KB) + 制御側の基準 1 KB。ループ回数は購読時に 8 KB + 8 KB。

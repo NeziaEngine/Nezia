@@ -30,8 +30,8 @@ use crate::emitter::{
 use crate::entity::EntityId;
 use crate::limiter::apply_soft_clip;
 use crate::metrics::{EngineMetrics, update_peak};
-use crate::notification::{Notification, VoiceEndState};
-use crate::source::SourceState;
+use crate::notification::{Notification, NotificationKind, VoiceEndState};
+use crate::source::{MIX_PLAYED, SourceState};
 use crate::source::{SourceLifecycleSystem, SourceMixingSystem, SourceWorld, VoiceVirtualizer};
 use crate::spatial::{AttenuationCurve, ListenerState, SpatialWorld};
 
@@ -49,6 +49,15 @@ pub(in crate::core::engine) struct AudioThread {
     notify_mask: Arc<crate::notification::NotificationMask>,
     /// このコールバックの購読マスク。
     notify_bits: u64,
+    /// ボイスの状態 (鳴り始め・仮想化・ループ回数) の共有。制御側が差分を取る。
+    voice_state: Arc<crate::notification::VoiceStateShared>,
+    /// ミキシングの結果 (dense 添字、`MIX_PLAYED` | ループで戻った回数)。使ったら 0 に戻す。
+    mix_report: Vec<u32>,
+    /// このコールバックで鳴り始めを立てるビット (スロット添字の語)。
+    started_words: Vec<u64>,
+    /// 最後に公開した仮想化のビットと、これから公開するビット。
+    virt_last: Vec<u64>,
+    virt_next: Vec<u64>,
     /// ボイス終了の共有状態 (終了ビットセット + 理由)。メインスレッドと共有。
     end_state: Arc<VoiceEndState>,
     listener_output: triple_buffer::Output<ListenerState>,
@@ -132,6 +141,7 @@ impl AudioThread {
         command_consumer: ringbuf::HeapCons<Command>,
         notification_producer: ringbuf::HeapProd<Notification>,
         notify_mask: Arc<crate::notification::NotificationMask>,
+        voice_state: Arc<crate::notification::VoiceStateShared>,
         end_state: Arc<VoiceEndState>,
         listener_output: triple_buffer::Output<ListenerState>,
         emitter_world: EmitterWorld,
@@ -171,6 +181,11 @@ impl AudioThread {
             notification_producer,
             notify_bits: notify_mask.load(),
             notify_mask,
+            mix_report: vec![0; max_sources],
+            started_words: vec![0; voice_state.words()],
+            virt_last: vec![0; voice_state.words()],
+            virt_next: vec![0; voice_state.words()],
+            voice_state,
             end_state,
             listener_output,
             emitter_world,
@@ -441,8 +456,13 @@ impl AudioThread {
                 &self.emitter_results,
                 self.max_physical_voices,
                 &mut self.virtualizer,
+                &mut self.mix_report,
             );
         }
+
+        // ボイスの状態 (鳴り始め・仮想化・ループ回数) を公開する。despawn より前に行う
+        // (このコールバックで鳴って終わったボイスも、鳴り始めとループ回数を残す)。
+        self.publish_voice_state();
 
         // 再生終了 Source の despawn。終了理由を end_state に記録する。
         SourceLifecycleSystem::update(
@@ -764,6 +784,92 @@ impl AudioThread {
             event::run_action(&mut ctx, a.action, a.frame, a.playing, a.emitter);
             shared.mark_done(a.playing);
         });
+    }
+}
+
+impl AudioThread {
+    /// ミキシングの結果から、ボイスの状態を制御側と共有する場所へ書く。
+    ///
+    /// - 鳴り始め: 購読されていれば、ミックスしたボイスのビットを `fetch_or` (語ごとに 1 回)。
+    /// - 仮想化: 購読されていれば、鳴っているボイスの `is_virtual` を、一時停止中・停止中の
+    ///   ボイスは前回の値を写し、変わった語だけ `store`。
+    /// - ループ回数: 制御側が領域を確保していれば `fetch_add`。
+    fn publish_voice_state(&mut self) {
+        let mask = self.notify_bits;
+        let want_started = mask & NotificationKind::VoiceStarted.bit() != 0;
+        let want_virtual = crate::notification::NotificationMask::wants_virtual(mask);
+        let loops = self.voice_state.loops.get();
+        let n = self.source_world.states().len();
+        if !want_started && !want_virtual && loops.is_none() {
+            // 何も購読していない: ミキシングの結果を消すだけ。
+            if let Some(r) = self.mix_report.get_mut(..n) {
+                r.fill(0);
+            }
+            return;
+        }
+        if want_virtual {
+            self.virt_next.fill(0);
+        }
+        let states = self.source_world.states();
+        let virtuals = self.source_world.is_virtuals();
+        for d in 0..n {
+            let report = self.mix_report.get_mut(d).map_or(0, std::mem::take);
+            if report == 0 && !want_virtual {
+                continue;
+            }
+            let Some(id) = self.source_world.entity_at_dense(d) else {
+                continue;
+            };
+            let (w, bit) = ((id.index / 64) as usize, 1u64 << (id.index % 64));
+            if want_started
+                && report & MIX_PLAYED != 0
+                && let Some(word) = self.started_words.get_mut(w)
+            {
+                *word |= bit;
+            }
+            let wrapped = report & 0xFFFF;
+            if wrapped != 0
+                && let Some(counter) = loops.and_then(|l| l.get(id.index as usize))
+            {
+                counter.fetch_add(wrapped as u16, Ordering::Relaxed);
+            }
+            if want_virtual && let Some(next) = self.virt_next.get_mut(w) {
+                let on = match states[d] {
+                    SourceState::Playing => virtuals[d],
+                    SourceState::Pausing | SourceState::Stopped => {
+                        self.virt_last.get(w).is_some_and(|l| l & bit != 0)
+                    }
+                    SourceState::Scheduled => false,
+                };
+                if on {
+                    *next |= bit;
+                }
+            }
+        }
+        if want_started {
+            for (word, shared) in self
+                .started_words
+                .iter_mut()
+                .zip(self.voice_state.started.iter())
+            {
+                if *word != 0 {
+                    shared.fetch_or(std::mem::take(word), Ordering::Release);
+                }
+            }
+        }
+        if want_virtual {
+            for ((next, last), shared) in self
+                .virt_next
+                .iter()
+                .zip(self.virt_last.iter_mut())
+                .zip(self.voice_state.virtual_bits.iter())
+            {
+                if *next != *last {
+                    *last = *next;
+                    shared.store(*next, Ordering::Release);
+                }
+            }
+        }
     }
 }
 

@@ -168,6 +168,8 @@ impl EngineCore {
         let notification_bytes =
             (self.notification_consumer.capacity().get() * std::mem::size_of::<Notification>()
                 + self.end_state.memory_bytes()
+                + self.voice_state.memory_bytes()
+                + self.voice_tracking.memory_bytes()
                 + self.source_has_sends.capacity() * std::mem::size_of::<u64>()) as u64;
 
         let graph_bytes = self.bus_routing.memory_bytes() as u64
