@@ -117,7 +117,7 @@ pub struct EngineHandle {
 
 impl EngineHandle {
     /// エンジンイベントの購読を開始する。購読開始以降のイベントのみが届く。
-    pub fn subscribe_events(&self) -> broadcast::Receiver<Notification> {
+    pub fn subscribe_notifications(&self) -> broadcast::Receiver<Notification> {
         self.events.subscribe()
     }
 
@@ -265,7 +265,12 @@ pub fn spawn() -> io::Result<EngineHandle> {
         .name("nezia-engine".into())
         .spawn(move || {
             let mut engine = match SoundEngine::new() {
-                Ok(engine) => {
+                Ok(mut engine) => {
+                    // 購読者ごとに種類を選べるよう、エンジンではすべての種類を出す
+                    // (絞り込みは配信側、`service.rs`)。プレビュー用途なのでボイスは少ない。
+                    for kind in nezia_core::NotificationKind::ALL {
+                        engine.set_notification_enabled(kind, true);
+                    }
                     let _ = init_tx.send(Ok(()));
                     engine
                 }

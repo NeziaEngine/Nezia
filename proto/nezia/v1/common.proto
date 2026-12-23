@@ -16,11 +16,18 @@ message BufferId {
   uint32 generation = 2;
 }
 
-// 1 回の発音インスタンス (Source) を制御するハンドル。
+// 再生 1 回分 (Playing) を制御するハンドル。
 //
-// core の物理ID (`EntityId { index: u32, generation: u32 }`) に対応する。
-// バッファ末尾到達 (looping = false) または Stop で無効化される。
-message SourceHandle {
+// core の `PlayingId { index: u32, generation: u32 }` に対応する。Play / PlayContainer は
+// 「Play 1 つだけの Event」として Playing を返す。ボイスがすべて終わる (自然終了 / Stop /
+// StopAll) と無効化され、`EventEnded` の通知が届く。
+message PlayingHandle {
+  uint32 index = 1;
+  uint32 generation = 2;
+}
+
+// Mixer Snapshot のハンドル。core の `SnapshotId` に対応する。
+message SnapshotHandle {
   uint32 index = 1;
   uint32 generation = 2;
 }

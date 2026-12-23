@@ -42,7 +42,7 @@ func (f *fakeDaemon) ComputePeaks(_ context.Context, req *neziav1.ComputePeaksRe
 
 func (f *fakeDaemon) Play(_ context.Context, req *neziav1.PlayRequest) (*neziav1.PlayResponse, error) {
 	f.lastPlay = req
-	return &neziav1.PlayResponse{Source: &neziav1.SourceHandle{Index: 12, Generation: 4}}, nil
+	return &neziav1.PlayResponse{Playing: &neziav1.PlayingHandle{Index: 12, Generation: 4}}, nil
 }
 
 func (f *fakeDaemon) Stop(context.Context, *neziav1.StopRequest) (*neziav1.StopResponse, error) {
@@ -167,7 +167,7 @@ func TestPlayFlagsAndTextOutput(t *testing.T) {
 		p.GetVolume() != 0.5 || p.GetPitch() != 1.2 || !p.GetLooping() {
 		t.Errorf("request=%v", p)
 	}
-	if got := stdout.String(); got != "ok source=12-4\n" {
+	if got := stdout.String(); got != "ok playing=12-4\n" {
 		t.Errorf("stdout=%q", got)
 	}
 }

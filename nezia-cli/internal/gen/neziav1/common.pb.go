@@ -83,11 +83,12 @@ func (x *BufferId) GetGeneration() uint32 {
 	return 0
 }
 
-// 1 回の発音インスタンス (Source) を制御するハンドル。
+// 再生 1 回分 (Playing) を制御するハンドル。
 //
-// core の物理ID (`EntityId { index: u32, generation: u32 }`) に対応する。
-// バッファ末尾到達 (looping = false) または Stop で無効化される。
-type SourceHandle struct {
+// core の `PlayingId { index: u32, generation: u32 }` に対応する。Play / PlayContainer は
+// 「Play 1 つだけの Event」として Playing を返す。ボイスがすべて終わる (自然終了 / Stop /
+// StopAll) と無効化され、`EventEnded` の通知が届く。
+type PlayingHandle struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Index         uint32                 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
 	Generation    uint32                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
@@ -95,20 +96,20 @@ type SourceHandle struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SourceHandle) Reset() {
-	*x = SourceHandle{}
+func (x *PlayingHandle) Reset() {
+	*x = PlayingHandle{}
 	mi := &file_nezia_v1_common_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SourceHandle) String() string {
+func (x *PlayingHandle) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SourceHandle) ProtoMessage() {}
+func (*PlayingHandle) ProtoMessage() {}
 
-func (x *SourceHandle) ProtoReflect() protoreflect.Message {
+func (x *PlayingHandle) ProtoReflect() protoreflect.Message {
 	mi := &file_nezia_v1_common_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -120,19 +121,72 @@ func (x *SourceHandle) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SourceHandle.ProtoReflect.Descriptor instead.
-func (*SourceHandle) Descriptor() ([]byte, []int) {
+// Deprecated: Use PlayingHandle.ProtoReflect.Descriptor instead.
+func (*PlayingHandle) Descriptor() ([]byte, []int) {
 	return file_nezia_v1_common_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *SourceHandle) GetIndex() uint32 {
+func (x *PlayingHandle) GetIndex() uint32 {
 	if x != nil {
 		return x.Index
 	}
 	return 0
 }
 
-func (x *SourceHandle) GetGeneration() uint32 {
+func (x *PlayingHandle) GetGeneration() uint32 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+// Mixer Snapshot のハンドル。core の `SnapshotId` に対応する。
+type SnapshotHandle struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Index         uint32                 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	Generation    uint32                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SnapshotHandle) Reset() {
+	*x = SnapshotHandle{}
+	mi := &file_nezia_v1_common_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SnapshotHandle) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SnapshotHandle) ProtoMessage() {}
+
+func (x *SnapshotHandle) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_common_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SnapshotHandle.ProtoReflect.Descriptor instead.
+func (*SnapshotHandle) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_common_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SnapshotHandle) GetIndex() uint32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *SnapshotHandle) GetGeneration() uint32 {
 	if x != nil {
 		return x.Generation
 	}
@@ -151,7 +205,7 @@ type BusHandle struct {
 
 func (x *BusHandle) Reset() {
 	*x = BusHandle{}
-	mi := &file_nezia_v1_common_proto_msgTypes[2]
+	mi := &file_nezia_v1_common_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -163,7 +217,7 @@ func (x *BusHandle) String() string {
 func (*BusHandle) ProtoMessage() {}
 
 func (x *BusHandle) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_common_proto_msgTypes[2]
+	mi := &file_nezia_v1_common_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -176,7 +230,7 @@ func (x *BusHandle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BusHandle.ProtoReflect.Descriptor instead.
 func (*BusHandle) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_common_proto_rawDescGZIP(), []int{2}
+	return file_nezia_v1_common_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *BusHandle) GetIndex() uint32 {
@@ -204,7 +258,7 @@ type ContainerHandle struct {
 
 func (x *ContainerHandle) Reset() {
 	*x = ContainerHandle{}
-	mi := &file_nezia_v1_common_proto_msgTypes[3]
+	mi := &file_nezia_v1_common_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -216,7 +270,7 @@ func (x *ContainerHandle) String() string {
 func (*ContainerHandle) ProtoMessage() {}
 
 func (x *ContainerHandle) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_common_proto_msgTypes[3]
+	mi := &file_nezia_v1_common_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -229,7 +283,7 @@ func (x *ContainerHandle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerHandle.ProtoReflect.Descriptor instead.
 func (*ContainerHandle) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_common_proto_rawDescGZIP(), []int{3}
+	return file_nezia_v1_common_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ContainerHandle) GetIndex() uint32 {
@@ -255,8 +309,13 @@ const file_nezia_v1_common_proto_rawDesc = "" +
 	"\x05index\x18\x01 \x01(\rR\x05index\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\rR\n" +
-	"generation\"D\n" +
-	"\fSourceHandle\x12\x14\n" +
+	"generation\"E\n" +
+	"\rPlayingHandle\x12\x14\n" +
+	"\x05index\x18\x01 \x01(\rR\x05index\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\rR\n" +
+	"generation\"F\n" +
+	"\x0eSnapshotHandle\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\rR\x05index\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\rR\n" +
@@ -284,12 +343,13 @@ func file_nezia_v1_common_proto_rawDescGZIP() []byte {
 	return file_nezia_v1_common_proto_rawDescData
 }
 
-var file_nezia_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_nezia_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_nezia_v1_common_proto_goTypes = []any{
 	(*BufferId)(nil),        // 0: nezia.v1.BufferId
-	(*SourceHandle)(nil),    // 1: nezia.v1.SourceHandle
-	(*BusHandle)(nil),       // 2: nezia.v1.BusHandle
-	(*ContainerHandle)(nil), // 3: nezia.v1.ContainerHandle
+	(*PlayingHandle)(nil),   // 1: nezia.v1.PlayingHandle
+	(*SnapshotHandle)(nil),  // 2: nezia.v1.SnapshotHandle
+	(*BusHandle)(nil),       // 3: nezia.v1.BusHandle
+	(*ContainerHandle)(nil), // 4: nezia.v1.ContainerHandle
 }
 var file_nezia_v1_common_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -310,7 +370,7 @@ func file_nezia_v1_common_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nezia_v1_common_proto_rawDesc), len(file_nezia_v1_common_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
