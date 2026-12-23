@@ -64,6 +64,7 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [エミッター](docs/design/core/emitter.md) — 音を出す主体 (0.3.x)。共有 atomic SoA の位置、鳴っているものだけのスパースセット、ライフサイクル
 - [サウンドオブジェクト](docs/design/core/sound-object.md) — Clip / Container の定義を core に (0.3.x)。64 B の ClipDef、定義をサウンドスレッドと共有し再生コマンドは 1 件
 - [DSP パイプライン](docs/design/core/dsp.md) — バス単位エフェクトチェーンの土台、種別別 World 構造、パラメータ更新経路
+- [プロシージャルサウンド (Synth)](docs/design/core/synth.md) — 構想段階。トポロジ固定・パラメータとモードで自由度を出す汎用シンセをサウンドオブジェクトとして。複数フィルタ種類 (Biquad / SVF / Ladder / Comb)、stage-major の SoA 処理
 - [意図マクロ (Intent Macro)](docs/design/core/intent-macro.md) — アルゴリズム非依存エフェクト選択 (柱2)。amount 1 軸が curve 経由で複数 param を協調、メインスレッドで既存エフェクト層に展開
 - [ストリーミング再生](docs/design/core/streaming.md) — 長尺 BGM のストリーミング再生、ミラーバッファ方式 SPSC リング、DoD 維持戦略
 - [Mixer Snapshot](docs/design/core/snapshot.md) — ミキサーパラメータの宣言的 Snapshot とクロスフェード補間 (Phase 3-2)
