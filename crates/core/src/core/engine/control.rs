@@ -22,6 +22,7 @@ use crate::effect::{EffectHost, EffectId, EffectKind, EffectPosition};
 use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 use crate::event::{EventId, PlayingId};
+use crate::notification::Notification;
 use crate::sound_object::SoundId;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
 
@@ -133,6 +134,14 @@ impl EngineCore {
         true
     }
 
+    /// 制御側で出す通知を積む (購読されていなければ捨てる)。次の `pump()` で、ボイスの終了より
+    /// 先に `outbox` へ移す。
+    pub(super) fn notify(&mut self, n: Notification) {
+        if crate::notification::wants(self.notify_mask.load(), &n) {
+            self.pending_notifications.push(n);
+        }
+    }
+
     /// Playing への操作を積む。Playing が終わっていれば `false`。
     pub(super) fn queue_playing(&mut self, playing: PlayingId, op: PlayingOp) -> bool {
         if !self.playings.is_live(playing) {
@@ -190,13 +199,14 @@ impl EngineCore {
                 pitch_scale,
                 fence,
             } => {
+                self.notify(Notification::EventStarted { playing });
                 if let Some(voice) = self.spawn_sound(
                     sound,
                     emitter,
                     start_dsp_frame,
                     volume_scale,
                     pitch_scale,
-                    playing.index,
+                    playing,
                     fence,
                 ) {
                     self.playings.add_voice(playing.index, voice.index);
@@ -208,7 +218,10 @@ impl EngineCore {
                 emitter,
                 now,
                 fence,
-            } => self.expand_event(event, emitter, playing, now, 0.0, fence),
+            } => {
+                self.notify(Notification::EventStarted { playing });
+                self.expand_event(event, emitter, playing, now, 0.0, fence);
+            }
             Request::Playing { playing, op } => self.apply_playing_op(playing, op),
         }
     }

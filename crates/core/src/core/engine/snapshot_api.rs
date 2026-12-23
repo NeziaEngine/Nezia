@@ -111,6 +111,7 @@ impl EngineCore {
         let fade_samples = fade_seconds_to_samples(fade_seconds, self.device_sample_rate);
         self.queue_command(Command::ApplySnapshot {
             snapshot_index: index,
+            generation: id.generation,
             fade_samples,
         })
     }

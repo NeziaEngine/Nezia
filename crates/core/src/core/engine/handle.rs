@@ -30,7 +30,7 @@ use crate::emitter::{EmitterId, EmitterOverride, EmitterTransform};
 use crate::entity::EntityId;
 use crate::event::{EventAction, EventId, PlayingId};
 use crate::metrics::{DropoutStats, DspStats};
-use crate::notification::Notification;
+use crate::notification::{Notification, NotificationKind};
 use crate::snapshot::SnapshotId;
 use crate::sound_object::{ClipParams, SoundId};
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
@@ -371,6 +371,21 @@ impl SoundEngine {
     #[must_use]
     pub fn pending_requests(&self) -> usize {
         self.core().pending_requests()
+    }
+
+    /// 通知の種類ごとの購読を切り替える。購読していない種類は、サウンドスレッドでも
+    /// 制御側でも積まずに捨てる (以後に起きたものから効く)。
+    ///
+    /// `VoiceEnded` と `EventEnded` は後始末に要るので常に届き、`false` を渡しても変わらない
+    /// (戻り値 `false`)。既定では `ContainerPicked` 以外を購読している。
+    pub fn set_notification_enabled(&mut self, kind: NotificationKind, enabled: bool) -> bool {
+        self.core().set_notification_enabled(kind, enabled)
+    }
+
+    /// その種類の通知を購読しているか。
+    #[must_use]
+    pub fn is_notification_enabled(&self, kind: NotificationKind) -> bool {
+        self.core().is_notification_enabled(kind)
     }
 
     /// Playing を止める。そのボイスを `fade_seconds` かけてフェードアウトし、まだ実行して

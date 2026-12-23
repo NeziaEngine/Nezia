@@ -106,6 +106,11 @@ pub const NEZIA_NOTIFICATION_CAPTURE_OVERFLOW: u8 = 2;
 pub const NEZIA_NOTIFICATION_EVENT_ENDED: u8 = 3;
 pub const NEZIA_NOTIFICATION_USER_NOTIFY: u8 = 4;
 pub const NEZIA_NOTIFICATION_EVENT_FAILED: u8 = 5;
+pub const NEZIA_NOTIFICATION_EVENT_STARTED: u8 = 6;
+pub const NEZIA_NOTIFICATION_PLAY_FAILED: u8 = 7;
+pub const NEZIA_NOTIFICATION_CONTAINER_PICKED: u8 = 8;
+pub const NEZIA_NOTIFICATION_SNAPSHOT_FADE_COMPLETED: u8 = 9;
+pub const NEZIA_NOTIFICATION_DEVICE_LOST: u8 = 10;
 
 /// ボイスの終了理由 (`NeziaNotification::reason`、`kind == VOICE_ENDED` のとき有効)。
 /// 0 = 自然終了 / 1 = 停止 / 2 = StopAll / 3 = 発音失敗。
@@ -121,6 +126,11 @@ pub type NeziaEndReason = u8;
 /// | `EVENT_ENDED` | Playing の index | generation | — |
 /// | `USER_NOTIFY` | Playing の index | generation | タグ |
 /// | `EVENT_FAILED` | Playing の index | generation | — (`reason` = 失敗理由、0 = 時刻付きアクションの表が満杯) |
+/// | `EVENT_STARTED` | Playing の index | generation | — |
+/// | `PLAY_FAILED` | Playing の index | generation | — (`reason` = 0 サウンドが無い / 1 バッファが解放済み / 2 ボイスの上限) |
+/// | `CONTAINER_PICKED` | Playing の index | generation | 選ばれた子の位置 (登録時の配列の何番目か) |
+/// | `SNAPSHOT_FADE_COMPLETED` | Snapshot の index | generation | — |
+/// | `DEVICE_LOST` | — | — | — |
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NeziaNotification {
@@ -174,6 +184,36 @@ impl NeziaNotification {
                 reason: reason as u8,
                 a: playing.index,
                 b: playing.generation,
+                ..Self::default()
+            },
+            N::EventStarted { playing } => Self {
+                kind: NEZIA_NOTIFICATION_EVENT_STARTED,
+                a: playing.index,
+                b: playing.generation,
+                ..Self::default()
+            },
+            N::PlayFailed { playing, reason } => Self {
+                kind: NEZIA_NOTIFICATION_PLAY_FAILED,
+                reason: reason as u8,
+                a: playing.index,
+                b: playing.generation,
+                ..Self::default()
+            },
+            N::ContainerPicked { playing, index } => Self {
+                kind: NEZIA_NOTIFICATION_CONTAINER_PICKED,
+                a: playing.index,
+                b: playing.generation,
+                c: index,
+                ..Self::default()
+            },
+            N::SnapshotFadeCompleted { snapshot } => Self {
+                kind: NEZIA_NOTIFICATION_SNAPSHOT_FADE_COMPLETED,
+                a: snapshot.index,
+                b: snapshot.generation,
+                ..Self::default()
+            },
+            N::DeviceLost => Self {
+                kind: NEZIA_NOTIFICATION_DEVICE_LOST,
                 ..Self::default()
             },
         }

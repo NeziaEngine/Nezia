@@ -101,9 +101,15 @@ fn to_proto_event(n: nezia_core::Notification) -> Option<engine_event::Event> {
                 dropped_samples,
             }))
         } // daemon はまだ Event を呼ばない (9d-3 で proto に載せる)。
+        // Event 系の通知の配信は proto の改名 (項目 10-3) で行う。
         Notification::EventEnded { .. }
         | Notification::UserNotify { .. }
-        | Notification::EventFailed { .. } => None,
+        | Notification::EventFailed { .. }
+        | Notification::EventStarted { .. }
+        | Notification::PlayFailed { .. }
+        | Notification::ContainerPicked { .. }
+        | Notification::SnapshotFadeCompleted { .. }
+        | Notification::DeviceLost => None,
     }
 }
 

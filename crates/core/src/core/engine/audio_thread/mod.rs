@@ -45,6 +45,10 @@ use snapshot::{apply_snapshot, tick_snapshot_interpolation};
 pub(in crate::core::engine) struct AudioThread {
     command_consumer: ringbuf::HeapCons<Command>,
     notification_producer: ringbuf::HeapProd<Notification>,
+    /// 通知の購読マスク (制御側と共有)。コールバックの最初に `notify_bits` へ読む。
+    notify_mask: Arc<crate::notification::NotificationMask>,
+    /// このコールバックの購読マスク。
+    notify_bits: u64,
     /// ボイス終了の共有状態 (終了ビットセット + 理由)。メインスレッドと共有。
     end_state: Arc<VoiceEndState>,
     listener_output: triple_buffer::Output<ListenerState>,
@@ -127,6 +131,7 @@ impl AudioThread {
     pub(in crate::core::engine) fn new(
         command_consumer: ringbuf::HeapCons<Command>,
         notification_producer: ringbuf::HeapProd<Notification>,
+        notify_mask: Arc<crate::notification::NotificationMask>,
         end_state: Arc<VoiceEndState>,
         listener_output: triple_buffer::Output<ListenerState>,
         emitter_world: EmitterWorld,
@@ -164,6 +169,8 @@ impl AudioThread {
         Self {
             command_consumer,
             notification_producer,
+            notify_bits: notify_mask.load(),
+            notify_mask,
             end_state,
             listener_output,
             emitter_world,
@@ -222,6 +229,8 @@ impl AudioThread {
         // dsp_time_frames は callback 末尾で fetch_add されるため、ここでの load は
         // 「直前 callback まで完了済みの累積 frame」= 「この callback の最初の frame の DSP 時刻」。
         let clock_at_callback_start = self.dsp_time_frames.load(Ordering::Relaxed);
+        // 購読マスクはコールバックごとに 1 回だけ読む。
+        self.notify_bits = self.notify_mask.load();
         let frames_in_callback = (sample_count / self.device_channels.max(1)) as u64;
         // ロックフリーでバッファリストのスナップショットを取得。
         let buffers = self.shared_buffers.load();
@@ -283,11 +292,15 @@ impl AudioThread {
             // アクセスする必要があるため、共通の process_command ではなくここで処理する。
             if let Command::ApplySnapshot {
                 snapshot_index,
+                generation,
                 fade_samples,
             } = cmd
             {
                 apply_snapshot(
-                    snapshot_index,
+                    crate::snapshot::SnapshotId {
+                        index: snapshot_index,
+                        generation,
+                    },
                     fade_samples,
                     &self.shared_snapshots,
                     &mut self.active_snapshot,
@@ -345,13 +358,20 @@ impl AudioThread {
         self.run_due_actions(clock_at_callback_start + frames_in_callback, &buffers);
 
         // Phase 3-2: 進行中の Snapshot 補間を進める (毎コールバックで sample_count 進む)。
-        if self.active_snapshot.is_active() {
-            tick_snapshot_interpolation(
+        if self.active_snapshot.is_active()
+            && let Some(snapshot) = tick_snapshot_interpolation(
                 &mut self.active_snapshot,
                 sample_count as u64,
                 &mut self.bus_world,
                 &mut self.source_world,
                 &mut self.effect_worlds,
+            )
+        {
+            emit_notification(
+                &mut self.notification_producer,
+                &self.metrics,
+                self.notify_bits,
+                Notification::SnapshotFadeCompleted { snapshot },
             );
         }
 
@@ -474,6 +494,7 @@ impl AudioThread {
                 emit_notification(
                     &mut self.notification_producer,
                     &self.metrics,
+                    self.notify_bits,
                     Notification::CaptureOverflow {
                         dropped_samples: dropped_u32,
                     },
@@ -507,6 +528,7 @@ impl AudioThread {
                     emit_notification(
                         &mut self.notification_producer,
                         &self.metrics,
+                        self.notify_bits,
                         Notification::StreamingUnderrun { buffer: id },
                     );
                 }
@@ -601,6 +623,7 @@ impl AudioThread {
                 spatial_world: &self.spatial_world,
                 buffers,
                 notifications: &mut self.notification_producer,
+                notify_bits: self.notify_bits,
                 metrics: &self.metrics,
                 shared_snapshots: &self.shared_snapshots,
                 active_snapshot: &mut self.active_snapshot,
@@ -651,6 +674,7 @@ impl AudioThread {
             emit_notification(
                 ctx.notifications,
                 ctx.metrics,
+                ctx.notify_bits,
                 Notification::EventFailed {
                     playing,
                     reason: crate::event::EventFailReason::TimedActionOverflow,
@@ -747,11 +771,16 @@ impl AudioThread {
 ///
 /// audio thread から呼ばれるため非ブロッキング必須 (`try_push` + atomic add のみ)。
 /// ボイスの終了はこのリングを使わない (`VoiceEndState` のビットセット)。
+/// 購読されていない種類 (`mask` にビットが無い) は積まずに捨てる。
 pub(super) fn emit_notification(
     producer: &mut ringbuf::HeapProd<Notification>,
     metrics: &EngineMetrics,
+    mask: u64,
     n: Notification,
 ) {
+    if !crate::notification::wants(mask, &n) {
+        return;
+    }
     if producer.try_push(n).is_err() {
         metrics
             .notification_queue_full

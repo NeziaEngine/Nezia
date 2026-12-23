@@ -28,9 +28,11 @@ pub(crate) enum SoundAction {
         sound: u32,
         seconds: f32,
     },
+    /// `snapshot` / `generation` は Snapshot の ID (完了の通知に載せる)。
     ApplySnapshot {
         snapshot: u32,
-        fade_samples: u64,
+        generation: u32,
+        fade_samples: u32,
     },
     /// `generation` は Playing の世代 (通知に載せる)。
     Notify {
