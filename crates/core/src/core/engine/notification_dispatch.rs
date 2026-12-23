@@ -14,12 +14,16 @@ use super::SoundEngine;
 
 impl SoundEngine {
     /// 通知を取り出して `f` に渡す。ゲームループの毎フレーム末尾で呼ぶ。
+    /// 先頭で `update()` を呼ぶ (このフレームに積んだ再生などをサウンドスレッドへ送る)。
     ///
     /// 内部処理 (ボイスのスロット回収、ボイス起点 Send の解放、Playing の終了判定) は
     /// `f` の中身に関わらず必ず行う。`f` は呼び出したスレッドで同期的に実行されるので、
     /// 軽い処理に留めること。再生の終わりを知るには `EventEnded { playing }` を使う
     /// (Playing ID → 処理の振り分けは呼び出し側が持つ)。
     pub fn poll_notifications(&mut self, mut f: impl FnMut(Notification)) {
+        // 同期モードの制御側: このフレームに積んだ要求を先に解決する (発音に失敗した Playing は
+        // ボイスを持たないので、下の終了判定で `EventEnded` になる)。
+        self.update();
         // 0. Playing の実行済み数を先に読む。サウンドスレッドは通知を積んでから実行済み数を
         //    増やすので、ここで見えた分の `UserNotify` は後段の小リングの取り出しで必ず届き、
         //    `EventEnded` がそれより先に届くことはない。

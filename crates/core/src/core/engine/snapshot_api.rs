@@ -120,7 +120,7 @@ impl SoundEngine {
             return false;
         };
         let fade_samples = fade_seconds_to_samples(fade_seconds, self.device_sample_rate);
-        self.try_send_command(Command::ApplySnapshot {
+        self.queue_command(Command::ApplySnapshot {
             snapshot_index: index,
             fade_samples,
         })

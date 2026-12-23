@@ -8,7 +8,7 @@ impl SoundEngine {
     /// マスター音量を設定する（0.0〜1.0）。マスターバスの gain を変更する。
     #[must_use]
     pub fn set_volume(&mut self, volume: f32) -> bool {
-        self.try_send_command(Command::SetVolume(volume))
+        self.queue_command(Command::SetVolume(volume))
     }
 
     /// マスターバスの EntityId を返す。
@@ -42,15 +42,11 @@ impl SoundEngine {
             generation: 0,
         };
 
-        if !self.try_send_command(Command::SpawnBus {
+        self.queue_command(Command::SpawnBus {
             id: new_id,
             gain,
             output_bus_dense: parent_dense,
-        }) {
-            let _ = self.bus_routing.remove(new_index);
-            self.bus_routing.next_index -= 1;
-            return None;
-        }
+        });
 
         self.push_process_order(&order);
 
@@ -74,9 +70,7 @@ impl SoundEngine {
 
         let order = self.bus_routing.compute_process_order();
 
-        if !self.try_send_command(Command::DespawnBus { id }) {
-            return false;
-        }
+        self.queue_command(Command::DespawnBus { id });
         self.push_process_order(&order);
         true
     }
@@ -84,13 +78,13 @@ impl SoundEngine {
     /// バスのゲインを設定する。
     #[must_use]
     pub fn set_bus_gain(&mut self, id: EntityId, gain: f32) -> bool {
-        self.try_send_command(Command::SetBusGain { id, gain })
+        self.queue_command(Command::SetBusGain { id, gain })
     }
 
     /// バスのミュートを設定する。
     #[must_use]
     pub fn set_bus_muted(&mut self, id: EntityId, muted: bool) -> bool {
-        self.try_send_command(Command::SetBusMuted { id, muted })
+        self.queue_command(Command::SetBusMuted { id, muted })
     }
 
     /// バスの出力先を変更する。ループが検出された場合は `false` を返す。
@@ -112,12 +106,10 @@ impl SoundEngine {
         self.bus_routing.set_parent(id.index, parent.index);
         let order = self.bus_routing.compute_process_order();
 
-        if !self.try_send_command(Command::SetBusOutput {
+        self.queue_command(Command::SetBusOutput {
             id,
             output_bus_dense,
-        }) {
-            return false;
-        }
+        });
         self.push_process_order(&order);
         true
     }
@@ -126,7 +118,7 @@ impl SoundEngine {
         let mut arr = [0u32; MAX_BUSES];
         let len = order.len().min(MAX_BUSES);
         arr[..len].copy_from_slice(&order[..len]);
-        let _ = self.try_send_command(Command::UpdateProcessOrder {
+        let _ = self.queue_command(Command::UpdateProcessOrder {
             order: arr,
             len: len as u8,
         });

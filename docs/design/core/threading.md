@@ -10,7 +10,10 @@
 >   `pause_playing` / `resume_playing` をコマンドリングから直接経路に移した。まだ制御スレッドは無く
 >   (同期モード相当)、再生はコマンドリング、停止は直接経路で届くので、順序柵がその逆転を防ぐ。
 >   末尾の「9a-1 の実装メモ」
-> - 9a-2: `SoundEngine` をゲーム側 (ID 発行・フレーム単位コマンドバッファ) と制御側 (`update()`) に分ける
+> - **9a-2 済**: フレーム単位コマンドバッファと制御側の `update()` (同期モード)。再生・`post_event`・
+>   Playing への操作・バスやエフェクトの操作はすべて要求として積み、`update()` (`poll_notifications()`
+>   の先頭でも呼ぶ) が呼んだ順に解決してリングへ送る。リングが満杯なら持ち越す。
+>   末尾の「9a-2 の実装メモ」
 > - 9a-3: 非同期モード (NEZIA の制御スレッド) と Unity の切り替え
 
 NEZIA ENGINE は **ゲームスレッド / 制御スレッド / サウンドスレッド** の 3 層で動く。
@@ -212,3 +215,34 @@ triple buffer は初期値を 3 回 clone して 3 面を作るが、`Vec::clone
   予約中 (Scheduled) のボイスは対象外。Playing のスロットを渡すとき、エミッターの生成時に状態を消す。
 - 削除したコマンド: `StopPlaying` / `StopPlayingMany` / `PauseSource` / `ResumeSource`。
 
+## 9a-2 の実装メモ
+
+- **要求の列** (`core/engine/control.rs`): ゲーム側の API は `Request` を `Vec` に積むだけ。
+  `Play` (暗黙の Play) / `Post` (`post_event`) / `Playing` (Playing への操作) / `Command`
+  (解決の要らないコマンド: バス・エフェクト・Send・Snapshot・`stop_all` など)。`Command` は 264 B と
+  大きいので中身は別の `Vec<Command>` に同じ順で置き、要求の列は 1 件 48 B に保つ。
+  `update()` は両方を取り出して空にし、確保は次のフレームで再利用する。
+- **呼んだ時点で決めるもの**: ID (Playing・エフェクト・Send)、順序柵の番号、`post_event` の遅延の
+  基準 (DSP 時刻)、エミッター・サウンド・Event の有効性。`play_sound` が `None` を返すのはこれらの
+  失敗だけ。
+- **`update()` で決まるもの**: Container の子、ボイスのスロット (上限)、バッファの有無。ここで失敗した
+  Playing はボイスも遅延アクションも持たないので、次の終了判定で `EventEnded` になる
+  (`VoiceEnded` は出ない)。
+- **Playing への操作も積む**。同じフレームの「再生 → 音量・seek・Send・エフェクト」が、ボイスが
+  出来る前に当たって失われないように。Send とエフェクトの ID はその場で返し、`update()` で最初の
+  ボイスに付ける (ボイスが無ければ ID を返却する)。Send は予約の時点で `set_send_gain` /
+  `remove_send` を受け付ける (後から積んだ要求なので取り付けより後に当たる)。
+- **エミッターの生存は積んだときだけ確かめる**。同じフレームの「再生 → `destroy_emitter(id, false)`」
+  (撃ちっぱなし) を鳴らすため。スロットは `ReleaseEmitter` (再生より後に送る) でボイスが尽きるまで
+  再利用されないので安全。
+- **リングの持ち越し**: 満杯なら解決済みのコマンドを `VecDeque` に持ち越し、次の `update()` で先に
+  送る (以後のコマンドも持ち越しの後ろに並べて順番を保つ)。`dropouts().command_queue_full` は
+  「満杯だった回数」で、落とした数ではない。
+- **同期モードでの呼び出し**: `poll_notifications()` の先頭で `update()` を呼ぶ。Unity はフレームの
+  最後 (`LateUpdate`、実行順 `int.MaxValue`) で poll するので、同じフレームの `Play()` はそのフレームの
+  うちに送られる。daemon は要求を処理するたびに poll する。FFI は `nezia_engine_update` を追加。
+- **9a-3 への申し送り**: 制御側の状態 (サウンドオブジェクト・Event・Playing のボイス追跡・ボイスの
+  スロット・ライブパラメータ・持ち越し) はまだ `SoundEngine` の中にある。非同期モードでは
+  これを制御スレッドへ移し、要求の `Vec` を受け渡す。そのとき Playing の終了判定は「まだ解決して
+  いない要求が残っている Playing」を終わらせないようにする (同期モードでは poll の先頭で
+  解決するので起きない)。

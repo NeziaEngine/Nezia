@@ -69,8 +69,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             format!("  play_sound({label})"),
             engine.play_sound(clip, g, 1.0, 1.0).is_some(),
         );
+        engine.update();
         thread::sleep(Duration::from_millis(1600));
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(600));
     }
 
@@ -87,8 +89,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("\n  ▶ sfx_bus gain={gain:.1}  [{label}]");
         let _ = engine.set_bus_gain(sfx_bus, gain);
         let _ = engine.play_sound(to_sfx, g, 1.0, 1.0);
+        engine.update();
         thread::sleep(Duration::from_millis(1600));
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(600));
     }
 
@@ -98,15 +102,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n  ▶ sfx_bus をミュート → 無音になるはずです");
     let _ = engine.set_bus_muted(sfx_bus, true);
     let _ = engine.play_sound(to_sfx, g, 1.0, 1.0);
+    engine.update();
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(600));
 
     println!("\n  ▶ sfx_bus のミュートを解除 → 聴こえるはずです");
     let _ = engine.set_bus_muted(sfx_bus, false);
     let _ = engine.play_sound(to_sfx, g, 1.0, 1.0);
+    engine.update();
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(600));
 
     // ─── ルーティング変更 ────────────────────────────────
@@ -126,9 +134,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n  ▶ music_bus をミュート → sub_bus の音も消えるはずです");
     let _ = engine.set_bus_muted(music_bus, true);
     let _ = engine.play_sound(to_sub, g, 1.0, 1.0);
+    engine.update();
     thread::sleep(Duration::from_millis(1600));
     let _ = engine.set_bus_muted(music_bus, false);
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(600));
 
     // ─── エラーパス ──────────────────────────────────────

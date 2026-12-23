@@ -163,21 +163,6 @@ impl PlayingWorld {
         (v != NONE).then_some(v)
     }
 
-    /// 何も起きていない Playing をその場で返す (発音に失敗した `play_sound` 用)。
-    /// 通知は出さない。ボイスか送ったアクションがあれば何もしない。
-    pub(crate) fn release_unused(&mut self, id: PlayingId) {
-        let i = id.index as usize;
-        if !self.is_live(id) || self.voices[i] != 0 || self.sent[i] != 0 {
-            return;
-        }
-        if let Some(k) = self.active.iter().rposition(|&p| p == id.index) {
-            self.active.swap_remove(k);
-        }
-        self.live[i] = false;
-        self.generation[i] = self.generation[i].wrapping_add(1);
-        self.free_list.push(id.index);
-    }
-
     /// 時刻付きアクションをサウンドスレッドへ送った。
     pub(crate) fn add_sent(&mut self, playing: u32) {
         self.sent[playing as usize] = self.sent[playing as usize].saturating_add(1);
@@ -308,16 +293,6 @@ mod tests {
         w.voice_ended(1);
         assert_eq!(w.first_voice(p), None);
         assert_eq!(voices(&w, q), vec![2]);
-    }
-
-    #[test]
-    fn release_unused_frees_without_notification() {
-        let mut w = PlayingWorld::new(1, 8);
-        let p = w.alloc().unwrap();
-        w.release_unused(p);
-        assert!(!w.is_live(p));
-        assert!(ended(&mut w).is_empty());
-        assert!(w.alloc().is_some(), "スロットが戻っている");
     }
 
     #[test]

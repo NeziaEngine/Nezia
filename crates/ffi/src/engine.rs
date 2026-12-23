@@ -132,8 +132,9 @@ pub unsafe extern "C" fn nezia_engine_stop_all(engine: *mut NeziaEngine) -> Nezi
 /// 通知を取り出し、呼出側の配列 `out` (容量 `cap`) に一括コピーする。戻り値はコピーした件数
 /// (`engine` が NULL なら -1)。
 ///
-/// ゲームループの毎フレーム末尾で呼ぶ想定。内部処理 (ボイスのスロット回収・Send 解放・
-/// 再生終了コールバックの発火) は `out` に関わらず必ず行う。
+/// ゲームループの毎フレーム末尾で呼ぶ想定。先頭で `nezia_engine_update` と同じ処理
+/// (このフレームに積んだ再生などを送る) を行う。内部処理 (ボイスのスロット回収・Send 解放・
+/// Playing の終了判定) は `out` に関わらず必ず行う。
 ///
 /// - `out` が NULL または `cap <= 0`: 通知は捨て、内部処理だけ行って 0 を返す。
 /// - `cap` を超えた分は保持し、次の呼び出しで先に返す (取りこぼさない)。
@@ -168,6 +169,25 @@ pub unsafe extern "C" fn nezia_engine_poll_notifications(
             unsafe { *out.add(i) = n };
         }
         count as i32
+    })
+}
+
+/// 制御側の処理: このフレームに積んだ要求 (再生・`post_event`・Playing への操作・
+/// バスやエフェクトの操作など) を解決し、サウンドスレッドへ送る。
+///
+/// `nezia_engine_poll_notifications` も先頭で同じ処理を行うので、フレームの終わりに
+/// poll していれば呼ばなくてよい。poll より前に再生を送りたいときに呼ぶ。
+///
+/// # 安全性
+/// `engine` は `nezia_engine_new` の戻り値であること。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_engine_update(engine: *mut NeziaEngine) -> NeziaResult {
+    guard_result(|| {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return NeziaResult::NullPointer;
+        };
+        engine.inner.update();
+        NeziaResult::Ok
     })
 }
 

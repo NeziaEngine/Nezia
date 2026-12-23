@@ -19,7 +19,8 @@ pub enum NeziaResult {
     NullPointer = -1,
     /// ハンドル（`EntityId` / `BufferId`）が無効。
     InvalidHandle = -2,
-    /// コマンドキューが満杯で発行できなかった。
+    /// コマンドキューが満杯で発行できなかった。0.3.x では要求をフレーム単位のバッファに積み、
+    /// 送り切れない分は次の update に持ち越すので、満杯では失敗しない (値は互換のため残す)。
     QueueFull = -3,
     /// I/O エラー（ファイル読込失敗等）。
     IoError = -4,

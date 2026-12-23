@@ -63,10 +63,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         use std::io::Write as _;
         std::io::stdout().flush().ok();
+        engine.update();
         thread::sleep(Duration::from_millis(400));
     }
     println!("\r  完了                              ");
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(800));
 
     // ─── シナリオ2: 接近 (距離減衰確認) ──────────────────────
@@ -86,10 +88,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("\r  z={z:+5.1}m  距離={dist:.1}m");
         use std::io::Write as _;
         std::io::stdout().flush().ok();
+        engine.update();
         thread::sleep(Duration::from_millis(500));
     }
     println!("\r  完了                              ");
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(800));
 
     // ─── シナリオ3: 4 減衰モデル比較 ─────────────────────────
@@ -134,8 +138,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = engine.set_playing_spatial_enabled(src, true);
         engine.set_emitter_position(em, [0.0, 0.0, 10.0]);
         println!("\n  ▶ {label}");
+        engine.update();
         thread::sleep(Duration::from_millis(2400));
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(800));
     }
 
@@ -163,10 +169,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         use std::io::Write as _;
         std::io::stdout().flush().ok();
+        engine.update();
         thread::sleep(Duration::from_millis(400));
     }
     println!("\r  完了 (90° 回転)                  ");
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(800));
 
     // ─── シナリオ5: Doppler A/B 比較 (OFF → ON) ──────────────
@@ -234,12 +242,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             print!("\r    z={z:+5.1}m {side}  ピッチ x{ratio:.2}  低[{bar_str}]高");
             use std::io::Write as _;
             std::io::stdout().flush().ok();
+            engine.update();
             thread::sleep(Duration::from_secs_f32(pass_dt));
         }
         println!(
             "\r    完了                                                                        "
         );
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(700));
     }
 
@@ -271,9 +281,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let z = z_start + pass_speed * t;
             engine.set_emitter_position(em, [pass_x, 0.0, z]);
             engine.set_emitter_velocity(em, [0.0, 0.0, pass_speed]);
+            engine.update();
             thread::sleep(Duration::from_secs_f32(pass_dt));
         }
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(500));
     }
 
@@ -309,6 +321,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("\r  リスナー z={lz:+6.1}m  →  {phase}                  ");
         use std::io::Write as _;
         std::io::stdout().flush().ok();
+        engine.update();
         thread::sleep(Duration::from_secs_f32(listener_dt));
     }
     println!("\r  完了                                                  ");
@@ -316,6 +329,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // リスナー速度・位置を 0 に戻す（後続シナリオに影響しないよう）
     engine.set_listener_velocity([0.0, 0.0, 0.0]);
     engine.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+    engine.update();
     thread::sleep(Duration::from_millis(800));
 
     // ─── シナリオ8: エミッター姿勢の一括更新 ──────────────────

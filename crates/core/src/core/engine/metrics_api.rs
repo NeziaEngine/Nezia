@@ -79,10 +79,10 @@ impl SoundEngine {
     ///   意味が異なる点に注意。
     /// - `streaming_underrun`: ストリーミングバッファ underrun の累積発生回数。
     /// - `dropped_play_calls`: ボイス (`max_sources`) / Playing (`max_playing`) の上限による発音失敗の累積回数。
-    /// - `command_queue_full`: SPSC コマンドリングが満杯で `try_push` が失敗した累積回数。
-    ///   `dropped_play_calls` と原因が異なる: こちらは「1 フレームで API バーストし
-    ///   audio thread が drain する前に詰まった」状態を示す。閾値超えはリング容量不足か
-    ///   1 操作あたりのコマンド数過多のサインで、容量増 / API 集約の判断材料に使う。
+    /// - `command_queue_full`: `update()` がコマンドリングへ送るときに満杯だった累積回数。
+    ///   コマンドは落とさず次の `update()` に持ち越すので、再生の失敗ではなく
+    ///   「1 フレームの API バーストがリング容量を超えた (サウンドスレッドへ届くのが遅れた)」
+    ///   ことを示す。`dropped_play_calls` とは原因が異なる。
     #[must_use]
     pub fn dropouts(&self) -> DropoutStats {
         DropoutStats {
@@ -178,6 +178,7 @@ impl SoundEngine {
             + self.events.memory_bytes() as u64
             + self.playings.memory_bytes() as u64
             + self.direct.memory_bytes() as u64
+            + self.control.memory_bytes() as u64
             + crate::memory::vec_cap_bytes(&self.playing_done_scratch) as u64
             + crate::memory::vec_cap_bytes(&self.pending_notifications) as u64
             + command_ring_bytes

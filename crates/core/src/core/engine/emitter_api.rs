@@ -37,14 +37,10 @@ impl SoundEngine {
         if !self.emitters.destroy(id) {
             return false;
         }
-        if !self.try_send_command(Command::ReleaseEmitter {
+        self.queue_command(Command::ReleaseEmitter {
             slot: id.index,
             stop,
-        }) {
-            // コマンドを送れなかった場合でも、ボイスが無ければ即回収されるよう
-            // 次の poll で再送できないため、ここでは失敗を返す (destroy 状態は維持)。
-            return false;
-        }
+        });
         true
     }
 
@@ -70,12 +66,10 @@ impl SoundEngine {
             None => CURVE_INDEX_NONE,
         };
         let row = OverrideRow::from_override(o, curve_index);
-        if !self.try_send_command(Command::SetEmitterOverride {
+        self.queue_command(Command::SetEmitterOverride {
             slot: id.index,
             row,
-        }) {
-            return false;
-        }
+        });
         self.emitters
             .set_spatial_override(id.index, o.spatial.map(|s| s.enabled));
         true

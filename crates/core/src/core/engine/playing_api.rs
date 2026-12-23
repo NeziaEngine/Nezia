@@ -5,8 +5,9 @@
 //! 暗黙の Play (`play_sound`) の Playing はボイスが 1 つだけなので、0.2.x のボイス単位の
 //! 制御と同じ結果になる。
 //!
-//! いずれも Playing が終わっていれば何もせず `false` を返す (ボイスがまだ予約中・
-//! 途中で尽きた場合も、生きているボイスにだけ効く)。
+//! 操作はその場では当てず、要求として積んで `update()` で当てる (`control.rs`)。同じフレームの
+//! `play_sound` の直後に呼んでも、ボイスが出来てから当たる。Playing が終わっていれば `false`
+//! (ボイスが途中で尽きた場合も、生きているボイスにだけ効く)。
 
 use crate::bus::{SendId, SendPosition};
 use crate::effect::EffectId;
@@ -15,27 +16,22 @@ use crate::event::PlayingId;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
 
 use super::SoundEngine;
+use super::control::PlayingOp;
 
 impl SoundEngine {
-    /// Playing のボイスごとに `op` を呼ぶ。Playing が終わっていれば `false`、
-    /// `op` が 1 つでも `false` を返せば `false`。
-    fn each_voice(
+    /// Playing のボイスごとに `op` を呼ぶ (制御側の解決で使う)。Playing が終わっていれば何もしない。
+    pub(super) fn each_voice(
         &mut self,
         playing: PlayingId,
-        mut op: impl FnMut(&mut Self, EntityId) -> bool,
-    ) -> bool {
-        if !self.playings.is_live(playing) {
-            return false;
-        }
-        let mut ok = true;
+        mut op: impl FnMut(&mut Self, EntityId),
+    ) {
         let mut v = self.playings.first_voice(playing);
         while let Some(slot) = v {
             v = self.playings.voice_after(slot);
             if let Some(id) = self.source_slots.id_at(slot) {
-                ok &= op(self, id);
+                op(self, id);
             }
         }
-        ok
     }
 
     /// Playing の最初のボイス (位置の取得・Send の作成に使う)。
@@ -44,34 +40,33 @@ impl SoundEngine {
     }
 
     /// Playing のボイスの音量を設定する (Clip の音量を含めた最終値)。
-    /// コマンドを使わず共有スロットへ直接書くので、反映は次のコールバック。
     #[must_use]
     pub fn set_playing_volume(&mut self, playing: PlayingId, volume: f32) -> bool {
-        self.each_voice(playing, |e, id| e.set_source_volume(id, volume))
+        self.queue_playing(playing, PlayingOp::Volume(volume))
     }
 
     /// Playing のボイスのピッチを設定する (Clip のピッチを含めた最終値)。
     #[must_use]
     pub fn set_playing_pitch(&mut self, playing: PlayingId, pitch: f32) -> bool {
-        self.each_voice(playing, |e, id| e.set_source_pitch(id, pitch))
+        self.queue_playing(playing, PlayingOp::Pitch(pitch))
     }
 
     /// Playing のボイスの再生位置を移す (バッファのフレーム単位)。
     #[must_use]
     pub fn seek_playing(&mut self, playing: PlayingId, frame_offset: f32) -> bool {
-        self.each_voice(playing, |e, id| e.seek_source(id, frame_offset))
+        self.queue_playing(playing, PlayingOp::Seek(frame_offset))
     }
 
     /// Playing のボイスのループを切り替える。
     #[must_use]
     pub fn set_playing_loop(&mut self, playing: PlayingId, looping: bool) -> bool {
-        self.each_voice(playing, |e, id| e.set_source_loop(id, looping))
+        self.queue_playing(playing, PlayingOp::Loop(looping))
     }
 
     /// Playing のボイスの優先度 (Voice Virtualization 用、`0..=255`、高いほど優先) を設定する。
     #[must_use]
     pub fn set_playing_priority(&mut self, playing: PlayingId, priority: u8) -> bool {
-        self.each_voice(playing, |e, id| e.set_source_priority(id, priority))
+        self.queue_playing(playing, PlayingOp::Priority(priority))
     }
 
     /// Playing のボイスの距離減衰を設定する。
@@ -84,32 +79,42 @@ impl SoundEngine {
         max_distance: f32,
         rolloff: f32,
     ) -> bool {
-        self.each_voice(playing, |e, id| {
-            e.set_source_spatial_params(id, model, min_distance, max_distance, rolloff)
-        })
+        self.queue_playing(
+            playing,
+            PlayingOp::SpatialParams {
+                model,
+                min_distance,
+                max_distance,
+                rolloff,
+            },
+        )
     }
 
-    /// Playing のボイスの 3D 処理を有効化・無効化する (共有スロットへ直接書く)。
+    /// Playing のボイスの 3D 処理を有効化・無効化する。
     #[must_use]
     pub fn set_playing_spatial_enabled(&mut self, playing: PlayingId, enabled: bool) -> bool {
-        self.each_voice(playing, |e, id| e.set_source_spatial_enabled(id, enabled))
+        self.queue_playing(playing, PlayingOp::SpatialEnabled(enabled))
     }
 
     /// Playing のボイスの Doppler レベル `[0.0, 1.0]` を設定する。
     #[must_use]
     pub fn set_playing_doppler_level(&mut self, playing: PlayingId, level: f32) -> bool {
-        self.each_voice(playing, |e, id| e.set_source_doppler_level(id, level))
+        self.queue_playing(playing, PlayingOp::DopplerLevel(level))
     }
 
     /// Playing のボイスに Custom Attenuation Curve を割り当てる (`None` で外す)。
     /// `model = AttenuationModel::Custom` を併せて設定する (`set_playing_spatial_params`)。
+    /// 無効なカーブは `false`。
     #[must_use]
     pub fn set_playing_attenuation_curve(
         &mut self,
         playing: PlayingId,
         curve: Option<AttenuationCurveId>,
     ) -> bool {
-        self.each_voice(playing, |e, id| e.set_source_attenuation_curve(id, curve))
+        if curve.is_some_and(|c| self.curve_registry.resolve(c).is_none()) {
+            return false;
+        }
+        self.queue_playing(playing, PlayingOp::AttenuationCurve(curve))
     }
 
     /// Playing の再生位置 (バッファのフレーム単位、最初のボイス) を、`poll_notifications()` で
@@ -150,7 +155,11 @@ impl SoundEngine {
 
     /// Playing 起点の Send (User-Defined Aux Send) を作る。Send は Playing の最初のボイスに
     /// 付き、そのボイスが終わると自動で解放される (暗黙の Play の Playing はボイスが 1 つ)。
-    /// Playing が終わっている、`dst` が無効、プールが尽きた、コマンドリングが満杯なら `None`。
+    /// Playing が終わっている、`dst` が無効、プールが尽きたなら `None`。
+    ///
+    /// ID はその場で返し、付けるのは `update()` (同じフレームの `play_sound` の直後でよい)。
+    /// そのときボイスが無ければ (発音に失敗した) 付けずに ID を返却する。ID への
+    /// `set_send_gain` / `remove_send` は付ける前から受け付ける。
     pub fn add_playing_send(
         &mut self,
         playing: PlayingId,
@@ -158,8 +167,22 @@ impl SoundEngine {
         position: SendPosition,
         gain: f32,
     ) -> Option<SendId> {
-        let voice = self.first_voice_id(playing)?;
-        self.add_source_send(voice, dst, position, gain)
+        if !self.playings.is_live(playing) {
+            return None;
+        }
+        self.bus_routing.resolve_dense(dst)?;
+        let id = self.send_slots.alloc()?;
+        self.reserve_source_send(id);
+        self.queue_playing(
+            playing,
+            PlayingOp::Send {
+                id,
+                dst,
+                position,
+                gain,
+            },
+        );
+        Some(id)
     }
 
     /// Playing 起点の Compressor sidechain Send を作る (`add_playing_send` と同じく最初のボイスに付く)。
@@ -170,7 +193,21 @@ impl SoundEngine {
         position: SendPosition,
         gain: f32,
     ) -> Option<SendId> {
-        let voice = self.first_voice_id(playing)?;
-        self.add_source_send_to_compressor(voice, compressor, position, gain)
+        if !self.playings.is_live(playing) {
+            return None;
+        }
+        self.compressor_owners.get(&compressor)?;
+        let id = self.send_slots.alloc()?;
+        self.reserve_source_send(id);
+        self.queue_playing(
+            playing,
+            PlayingOp::SendToCompressor {
+                id,
+                compressor,
+                position,
+                gain,
+            },
+        );
+        Some(id)
     }
 }

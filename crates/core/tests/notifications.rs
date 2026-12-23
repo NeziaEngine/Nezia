@@ -109,7 +109,17 @@ fn stop_all_releases_every_slot() {
         .filter_map(|_| engine.play_sound(c, g, 1.0, 1.0))
         .collect();
     assert_eq!(ids.len(), 64);
-    assert!(engine.play_sound(c, g, 1.0, 1.0).is_none(), "スロット上限");
+    // ボイスの上限は解決 (`update()`) で分かる: Playing は返るが、ボイスを持たずに終わる。
+    let dropped = engine.dropouts().dropped_play_calls;
+    let over = engine
+        .play_sound(c, g, 1.0, 1.0)
+        .expect("Playing は発行される");
+    engine.update();
+    assert_eq!(
+        engine.dropouts().dropped_play_calls,
+        dropped + 1,
+        "スロット上限"
+    );
 
     sleep(Duration::from_millis(30));
     assert!(engine.stop_all());
@@ -119,10 +129,23 @@ fn stop_all_releases_every_slot() {
     for &id in &ids {
         assert_eq!(ended(&got, id), Some(EndReason::StopAll));
     }
+    assert!(
+        event_ended_at(&got, over).is_some(),
+        "ボイスの無い Playing も終わる"
+    );
+    assert_eq!(
+        ended(&got, over),
+        None,
+        "ボイスが無いので VoiceEnded は無い"
+    );
 
     // 全スロットが回収され、再び 64 本発音できる (漏れがない)。
+    let dropped = engine.dropouts().dropped_play_calls;
     let again = (0..64)
         .filter(|_| engine.play_sound(c, g, 1.0, 1.0).is_some())
         .count();
     assert_eq!(again, 64);
+    engine.update();
+    assert_eq!(engine.dropouts().dropped_play_calls, dropped);
+    assert!(engine.stop_all());
 }

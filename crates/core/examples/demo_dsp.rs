@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = src;
 
     println!("  ▶ LPF OFF (2.5 秒)");
+    engine.update();
     thread::sleep(Duration::from_millis(2500));
 
     let lpf = engine
@@ -56,10 +57,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = engine.set_effect_param(lpf, LpfParam::Cutoff, 500.0);
     let _ = engine.set_effect_param(lpf, LpfParam::Q, 0.707);
     println!("  ▶ LPF ON  (cutoff=500Hz, Q=0.707, 2.5 秒)");
+    engine.update();
     thread::sleep(Duration::from_millis(2500));
 
     let _ = engine.remove_effect(lpf);
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(700));
 
     // ─── シナリオ2: HPF OFF → ON 比較 ────────────────────
@@ -69,6 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _src = engine.play_sound(clip, g, 0.5, 1.0).expect("play_sound");
 
     println!("  ▶ HPF OFF (2.5 秒)");
+    engine.update();
     thread::sleep(Duration::from_millis(2500));
 
     let hpf = engine
@@ -81,10 +85,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = engine.set_effect_param(hpf, HpfParam::Cutoff, 2000.0);
     let _ = engine.set_effect_param(hpf, HpfParam::Q, 0.707);
     println!("  ▶ HPF ON  (cutoff=2kHz, Q=0.707, 2.5 秒)");
+    engine.update();
     thread::sleep(Duration::from_millis(2500));
 
     let _ = engine.remove_effect(hpf);
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(700));
 
     // ─── シナリオ3: LPF cutoff スイープ ──────────────────
@@ -111,11 +117,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("\r  cutoff = {:6.0} Hz", cutoff);
         use std::io::Write as _;
         std::io::stdout().flush().ok();
+        engine.update();
         thread::sleep(dt);
     }
     println!("\r  完了                              ");
     let _ = engine.remove_effect(lpf);
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(700));
 
     // ─── シナリオ4: enabled トグル (高速 A/B) ───────────
@@ -143,11 +151,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "OFF (シャキッ)"
             }
         );
+        engine.update();
         thread::sleep(Duration::from_millis(500));
     }
 
     let _ = engine.remove_effect(lpf);
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(700));
 
     // ─── シナリオ5: Reverb (Bus 単位、wet スイープ) ────────
@@ -175,11 +185,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("\r  wet = {:.2}", wet);
         use std::io::Write as _;
         std::io::stdout().flush().ok();
+        engine.update();
         thread::sleep(dt);
     }
     println!("\r  完了                   ");
     let _ = engine.remove_effect(rev);
     let _ = engine.stop_all();
+    engine.update();
     thread::sleep(Duration::from_millis(700));
 
     // ─── シナリオ6: Reverb (room_size 比較) ─────────────
@@ -205,9 +217,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = engine.set_effect_param(rev, ReverbParam::Dry, 0.6);
         let _ = engine.set_effect_param(rev, ReverbParam::Width, 1.0);
         println!("  ▶ {label}");
+        engine.update();
         thread::sleep(Duration::from_millis(2500));
         let _ = engine.remove_effect(rev);
         let _ = engine.stop_all();
+        engine.update();
         thread::sleep(Duration::from_millis(500));
     }
 

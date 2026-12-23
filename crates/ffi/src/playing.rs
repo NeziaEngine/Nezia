@@ -3,10 +3,11 @@
 //! ボイスすべてに効く。`nezia_sound_play` の Playing はボイスが 1 つ)。
 //!
 //! 戻り値の決まり (制御系):
-//! - `Ok`: 送れた
-//! - `InvalidHandle`: Playing が終わっている (ID が古い)
-//! - `QueueFull`: コマンドキューが満杯で送れなかった (停止・一時停止は直接経路なので起きない)
+//! - `Ok`: 受け付けた (操作は要求として積み、`nezia_engine_update` / poll でボイスに当たる)
+//! - `InvalidHandle`: Playing が終わっている (ID が古い)、または引数のハンドル (カーブなど) が無効
 //! - `NullPointer`: `engine` が NULL
+//!
+//! 要求は満杯で落ちることがないので `QueueFull` は返さない。
 
 use std::slice;
 
@@ -39,7 +40,7 @@ pub(crate) fn playing_op(
         if op(&mut engine.inner, p) {
             NeziaResult::Ok
         } else {
-            NeziaResult::QueueFull
+            NeziaResult::InvalidHandle
         }
     })
 }
