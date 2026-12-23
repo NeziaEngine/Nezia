@@ -8,8 +8,11 @@
 >   Send 解放を Send 持ちボイスだけに絞る処理、すべての再生のスロットをメインスレッドで発行
 > - 済 (9d): Event 層の通知 (`EventEnded` / `UserNotify` / `EventFailed`)、`VoiceEnded` が Playing ID を
 >   運ぶ形への変更、コールバックのラッパー移管 (`CallbackRegistry` を削除)
-> - 未 (項目 10): 購読マスク、状態ビットセット系 (仮想化・発音開始・ループ境界)、
->   制御スレッド発の通知、daemon proto の改名
+> - 済 (10-1): 購読マスク、制御スレッド発の通知 (`EventStarted` / `PlayFailed` / `ContainerPicked`)、
+>   `SnapshotFadeCompleted`、`DeviceLost`、FFI の種類 6〜10 と `nezia_engine_set_notification_enabled`。
+>   設計から変えた点は末尾の「10-1 の実装メモ」
+> - 未: 状態ビットセット系 (発音開始・仮想化・ループ境界) は 10-2、daemon proto の改名と配信は 10-3。
+>   `FilteredVoiceOverflow` は項目 13 (Cone) で入れる
 
 **Notification** は「エンジン内で起きた出来事」をゲーム側へ知らせる仕組み。
 ゲームが呼ぶ **Event** (アクションのリスト、[event.md](event.md)) とは逆向きであり、
@@ -92,7 +95,6 @@ enum EndReason { Finished, Stopped, Stolen, StopAll, EmitterReleased, Failed }
 | 発生元 | 種類 | 頻度 | 仕組み | 既定 |
 |---|---|---|---|---|
 | サウンド | `VoiceEnded { reason }` | ライフサイクル | 終了ビットセット | 常に ON (内部用) |
-| サウンド | `PlayFailed { reason }` (ボイス上限など) | ライフサイクル | 小リング | ON |
 | サウンド | `VoiceStarted` (最初のサンプルを出した) | ライフサイクル | 状態ビットセット | OFF |
 | サウンド | `VoiceVirtualized` / `VoiceRestored` | 中 | 状態ビットセット | OFF |
 | サウンド | `LoopWrapped { count }` | **高** | カウンタ (購読時のみ確保) | OFF |
@@ -100,9 +102,11 @@ enum EndReason { Finished, Stopped, Stolen, StopAll, EmitterReleased, Failed }
 | サウンド | `StreamingUnderrun` / `CaptureOverflow` | 低 | 小リング | ON |
 | サウンド | `FilteredVoiceOverflow` (コーン / LPF の上限超過) | 低 | 小リング | ON |
 | サウンド | `EmitterReleased` | ライフサイクル | エミッター用ビットセット | 常に ON (内部用) |
-| 制御 | `EventStarted` / `EventEnded` / `EventFailed { reason }` | ライフサイクル | Playing 終了ビットセット + 小リング | ON |
+| 制御 | `EventStarted` / `EventFailed { reason }` | ライフサイクル | 制御側の列 + 小リング | ON |
+| 制御 | `EventEnded` | ライフサイクル | Playing 終了ビットセット | 常に ON (ラッパーの後始末用) |
+| 制御 | `PlayFailed { reason }` (ボイス上限など) | ライフサイクル | 制御側の列 | ON |
 | 制御 | `UserNotify { tag }` (Event の `Notify` アクション) | 任意 | 小リング | ON |
-| 制御 | `ContainerPicked { child }` | ライフサイクル | 小リング | OFF |
+| 制御 | `ContainerPicked { index }` (選んだ子の位置) | ライフサイクル | 制御側の列 | OFF |
 | システム | `DeviceLost` (cpal のエラー → atomic フラグ) | 低 | 状態フラグ | ON |
 
 `EventFailed` の理由: `UnknownId` (Dictionary に無い) / `TimedActionOverflow` / `VoiceLimit` など。
@@ -173,3 +177,32 @@ int32_t nezia_poll_notifications(NeziaEngine*, NeziaNotification* out, int32_t c
 | `CallbackRegistry` (core が関数ポインタ / クロージャを保持し呼ぶ) | core は通知を返すだけ。振り分けはラッパー |
 | daemon `SubscribeEvents` / `EngineEvent` | `SubscribeNotifications` / `Notification` |
 | `stop_all()` はコールバックを呼ばない | `VoiceEnded { reason: StopAll }` が全ボイスに出るので、ラッパー側で一様に扱える |
+
+## 10-1 の実装メモ
+
+設計から変えた点・決めた点:
+
+- **`EventEnded` も常に届く** (購読を外せない)。設計では「内部用」は `VoiceEnded` と
+  `EmitterReleased` だけだったが、ラッパーは `EventEnded` で Playing → コールバックの表を掃除する
+  (Unity の `NeziaAudioSource` の終了など) ので、外せると表が漏れる。`EmitterReleased` は
+  通知として公開していない (スロット回収だけに使う)。
+- **購読マスクは 2 か所で見る**。サウンドスレッドはコールバックの最初に 1 回読み、購読されて
+  いない種類を小リングに積まない。制御側も `outbox` に積む前に見る (積んだ後に購読をやめた分を捨てる)。
+  切り替えは「以後に起きたものから」効く。
+- **`EventStarted`** は制御側が `play_sound` / `post_event` の要求を解決したときに出す。受け付けた
+  (ID を返した) Playing には必ず `EventStarted` → … → `EventEnded` が 1 回ずつ届く。発音に失敗しても
+  `EventStarted` は届く。
+- **`PlayFailed` は制御側の失敗だけ**。理由は `SoundUnavailable` (解決時までに登録解除された) /
+  `BufferUnloaded` / `VoiceLimit` (`max_sources`)。サウンドスレッドでの失敗 (定義表の世代違い・
+  ワールドの上限) は今までどおり `VoiceEnded { reason: Failed }` で届く。Playing の上限
+  (`max_playing`) は `play_sound` / `post_event` が `None` を返すので通知は無い。
+- **`ContainerPicked { playing, index }`** の `index` は登録時の子の配列の何番目か。16 B に収めるため
+  子の `SoundId` ではなく位置にした。入れ子なら外側から順に 1 件ずつ届く。Container を鳴らすたびに
+  出るので既定は購読しない。
+- **`SnapshotFadeCompleted { snapshot }`** は即時適用 (fade 0) でも届く。フェード中に別の Snapshot を
+  当てて中断した方には届かない。Snapshot の世代を `Command::ApplySnapshot` と時刻付きアクションに
+  載せた (時刻付きアクションを 16 B に収めるため、フェードのフレーム数を `u32` にした)。
+- **`DeviceLost`** は cpal の `StreamError::DeviceNotAvailable` でフラグを立て、次の poll で 1 回だけ
+  届ける。実機でデバイスを抜く以外に試す方法が無いので、自動テストは無い。
+- 1 回の poll の中の順番: 制御側の通知 (`EventStarted` / `PlayFailed` / `ContainerPicked` /
+  遅延なしの `UserNotify`) → `VoiceEnded` → サウンドスレッドの小リング → `EventEnded`。

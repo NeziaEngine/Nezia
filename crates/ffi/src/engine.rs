@@ -129,6 +129,32 @@ pub unsafe extern "C" fn nezia_engine_stop_all(engine: *mut NeziaEngine) -> Nezi
     })
 }
 
+/// 通知の種類 `kind` (`NEZIA_NOTIFICATION_*`) の購読を切り替える。購読していない種類は
+/// 積まずに捨てる (以後に起きたものから効く)。既定では `CONTAINER_PICKED` 以外を購読している。
+///
+/// - `VOICE_ENDED` / `EVENT_ENDED` は後始末に要るので常に届く。`enabled = false` なら `InvalidArgument`。
+/// - 未知の `kind` は `InvalidArgument`。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_engine_set_notification_enabled(
+    engine: *mut NeziaEngine,
+    kind: u8,
+    enabled: bool,
+) -> NeziaResult {
+    guard_result(|| {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return NeziaResult::NullPointer;
+        };
+        let Some(kind) = nezia_core::NotificationKind::from_u8(kind) else {
+            return NeziaResult::InvalidArgument;
+        };
+        if engine.inner.set_notification_enabled(kind, enabled) {
+            NeziaResult::Ok
+        } else {
+            NeziaResult::InvalidArgument
+        }
+    })
+}
+
 /// 通知を取り出し、呼出側の配列 `out` (容量 `cap`) に一括コピーする。戻り値はコピーした件数
 /// (`engine` が NULL なら -1)。
 ///

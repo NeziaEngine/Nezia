@@ -134,6 +134,8 @@ pub enum Command {
     /// `fade_samples = 0` で即時切替。snapshot_index 解決失敗時は無視。
     ApplySnapshot {
         snapshot_index: u32,
+        /// Snapshot の世代 (`SnapshotFadeCompleted` に載せる)。
+        generation: u32,
         fade_samples: u64,
     },
 

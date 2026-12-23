@@ -9,6 +9,7 @@ use crate::command::Command;
 use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 use crate::event::PlayingId;
+use crate::notification::{Notification, NotificationKind, PlayFailReason};
 use crate::sound_object::{ClipParams, ClipSendTarget, SoundId};
 use crate::spatial::CURVE_INDEX_NONE;
 
@@ -122,7 +123,9 @@ impl EngineCore {
     }
 
     /// 再生の共通本体 (制御側。`play_sound*` と Event の `Play` の解決)。`playing` はボイスを
-    /// 生んだ Playing のスロット、`fence` は再生を呼んだ時点の順序柵の番号。
+    /// 生む Playing、`fence` は再生を呼んだ時点の順序柵の番号。
+    ///
+    /// ボイスを作れなければ `PlayFailed` を、Container が子を選べば `ContainerPicked` を通知する。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_sound(
         &mut self,
@@ -131,16 +134,35 @@ impl EngineCore {
         start_dsp_frame: u64,
         volume_scale: f32,
         pitch_scale: f32,
-        playing: u32,
+        playing: PlayingId,
         fence: u32,
     ) -> Option<EntityId> {
         // エミッターの生存は要求を積んだとき (`play_sound` / `post_event`) に確かめてある。
         // ここで見直さないのは、同じフレームの「再生 → `destroy_emitter(id, false)`」
         // (撃ちっぱなし) を鳴らすため。スロットは `ReleaseEmitter` (再生より後に送る) で
         // ボイスが尽きるまで再利用されない。
-        let clip = self.sound_objects.resolve(sound)?;
+        let picks = self.notify_mask.load() & NotificationKind::ContainerPicked.bit() != 0;
+        let pending = &mut self.pending_notifications;
+        let clip = self.sound_objects.resolve_with(sound, |index| {
+            if picks {
+                pending.push(Notification::ContainerPicked { playing, index });
+            }
+        });
+        let Some(clip) = clip else {
+            self.notify(Notification::PlayFailed {
+                playing,
+                reason: PlayFailReason::SoundUnavailable,
+            });
+            return None;
+        };
         // バッファが解放済みなら鳴らさない (定義表の buffer index は登録時のもの)。
-        self.buffer_pool.resolve(clip.buffer)?;
+        if self.buffer_pool.resolve(clip.buffer).is_none() {
+            self.notify(Notification::PlayFailed {
+                playing,
+                reason: PlayFailReason::BufferUnloaded,
+            });
+            return None;
+        }
         let curve_index = clip
             .curve
             .and_then(|c| self.curve_registry.resolve(c))
@@ -151,7 +173,7 @@ impl EngineCore {
             .emitters
             .spatial_override(emitter.index)
             .unwrap_or(clip.spatial);
-        self.spawn_with(
+        let voice = self.spawn_with(
             clip.volume * volume_scale,
             clip.pitch * pitch_scale,
             spatial,
@@ -164,10 +186,17 @@ impl EngineCore {
                 volume_scale,
                 pitch_scale,
                 start_dsp_frame,
-                playing,
+                playing: playing.index,
                 sound_slot: sound.index,
                 fence,
             },
-        )
+        );
+        if voice.is_none() {
+            self.notify(Notification::PlayFailed {
+                playing,
+                reason: PlayFailReason::VoiceLimit,
+            });
+        }
+        voice
     }
 }

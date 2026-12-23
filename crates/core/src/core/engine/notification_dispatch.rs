@@ -2,13 +2,14 @@
 //! Playing の終了判定) を行ってから呼び出し側へ渡す。
 //!
 //! ゲームループの毎フレーム末尾で `poll_notifications()` を呼ぶ想定。順番は
-//! 1. ボイス終了ビットセット (スロット番号順) → 2. 低頻度通知の小リング →
-//! 3. ソース状態スナップショットの取り込み。設計は `docs/design/core/notification.md`。
+//! 0. 制御側で出した通知 (`EventStarted` など) → 1. ボイス終了ビットセット (スロット番号順) →
+//! 2. 低頻度通知の小リング → 2.5 `EventEnded` → 3. ソース状態スナップショットの取り込み。
+//! 設計は `docs/design/core/notification.md`。
 
 use ringbuf::traits::Consumer;
 
 use crate::entity::EntityId;
-use crate::notification::Notification;
+use crate::notification::{Notification, NotificationKind};
 
 use super::EngineCore;
 
@@ -27,6 +28,18 @@ impl EngineCore {
         //    `EventEnded` がそれより先に届くことはない。
         let mut done = std::mem::take(&mut self.playing_done_scratch);
         self.playings.load_done(&mut done);
+        let mask = self.notify_mask.load();
+
+        // 0.5 制御側で出した通知 (`EventStarted` / `PlayFailed` / `ContainerPicked` /
+        //     遅延なしの `UserNotify`)。そのボイスの終了より先に届ける。
+        self.outbox.append(&mut self.pending_notifications);
+        if !self.device_lost_reported && self.device_lost.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.device_lost_reported = true;
+            if crate::notification::wants(mask, &Notification::DeviceLost) {
+                self.outbox.push(Notification::DeviceLost);
+            }
+        }
 
         // 1. ボイスの終了 (ビットセット)。end_state は Arc なので借用を分けて clone する。
         let end_state = std::sync::Arc::clone(&self.end_state);
@@ -49,10 +62,11 @@ impl EngineCore {
         // 1.6 差し替えで不要になった古い Clip 定義表を解放する (猶予を過ぎたもの)。
         self.sound_objects.collect_garbage();
 
-        // 2. 低頻度通知。メインで即時に出したもの (遅延なしの `Notify`) → 小リングの順。
-        self.outbox.append(&mut self.pending_notifications);
+        // 2. サウンドスレッドからの低頻度通知 (小リング)。積んだ後に購読をやめた分はここで捨てる。
         while let Some(n) = self.notification_consumer.try_pop() {
-            self.outbox.push(n);
+            if crate::notification::wants(mask, &n) {
+                self.outbox.push(n);
+            }
         }
 
         // 2.5 終わった Playing (ボイスも遅延付きのアクションも片付いたもの)。原因 (ボイスの
@@ -67,6 +81,25 @@ impl EngineCore {
             let snapshots = self.source_snapshots_output.output_buffer_mut();
             self.source_state_cache.refill_from(snapshots);
         }
+    }
+
+    /// 通知の種類ごとの購読を切り替える。購読していない種類は、サウンドスレッドでも
+    /// 制御側でも積まずに捨てる (以後に起きたものから効く)。
+    ///
+    /// `VoiceEnded` と `EventEnded` は後始末に要るので常に届き、`false` を渡しても変わらない
+    /// (戻り値 `false`)。既定では `ContainerPicked` 以外を購読している。
+    pub fn set_notification_enabled(&mut self, kind: NotificationKind, enabled: bool) -> bool {
+        if !enabled && kind.is_always_on() {
+            return false;
+        }
+        self.notify_mask.set(kind, enabled);
+        true
+    }
+
+    /// その種類の通知を購読しているか。
+    #[must_use]
+    pub fn is_notification_enabled(&self, kind: NotificationKind) -> bool {
+        kind.is_always_on() || self.notify_mask.load() & kind.bit() != 0
     }
 
     /// 処理済みの通知を `out` (空であること) と入れ替えて取り出す (確保は互いに再利用する)。

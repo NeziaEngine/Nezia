@@ -57,7 +57,7 @@ pub use entity::EntityId;
 
 /// エンジンからの通知。`SoundEngine::poll_notifications()` で受け取る
 /// (設計は `docs/design/core/notification.md`)。
-pub use notification::{EndReason, Notification};
+pub use notification::{EndReason, Notification, NotificationKind, PlayFailReason};
 
 /// ベンチマーク / プロファイリング用の DSP CPU 計測値とドロップアウトカウンタ。
 pub use metrics::{DropoutStats, DspStats};

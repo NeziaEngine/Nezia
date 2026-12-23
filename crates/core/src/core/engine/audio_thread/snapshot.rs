@@ -18,7 +18,7 @@ use crate::source::SourceWorld;
 /// 現在値キャプチャして `ActiveSnapshot` に展開する。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_snapshot(
-    snapshot_index: u32,
+    id: crate::snapshot::SnapshotId,
     fade_samples: u64,
     shared_snapshots: &Arc<ArcSwap<Vec<Option<Arc<crate::snapshot::Snapshot>>>>>,
     active: &mut crate::snapshot::ActiveSnapshot,
@@ -28,10 +28,7 @@ pub(super) fn apply_snapshot(
     worlds: &EffectWorlds,
 ) {
     let snapshots = shared_snapshots.load();
-    let Some(snapshot) = snapshots
-        .get(snapshot_index as usize)
-        .and_then(|s| s.as_ref())
-    else {
+    let Some(snapshot) = snapshots.get(id.index as usize).and_then(|s| s.as_ref()) else {
         return;
     };
 
@@ -39,6 +36,7 @@ pub(super) fn apply_snapshot(
     active.clear();
     active.fade_total_samples = fade_samples;
     active.fade_remaining_samples = fade_samples;
+    active.completion = Some(id);
 
     // ── バスゲイン ──
     for entry in &snapshot.bus_gains {
@@ -119,13 +117,14 @@ pub(super) fn apply_snapshot(
 }
 
 /// 1 コールバック分 (`samples` フレーム) 進めて補間値を BusWorld / 各 *World に書き戻す。
+/// フェードが終わったら、その Snapshot の ID を返す (`SnapshotFadeCompleted` の通知用)。
 pub(super) fn tick_snapshot_interpolation(
     active: &mut crate::snapshot::ActiveSnapshot,
     samples: u64,
     bus_world: &mut BusWorld,
     source_world: &mut SourceWorld,
     worlds: &mut EffectWorlds,
-) {
+) -> Option<crate::snapshot::SnapshotId> {
     // 進行率 t を計算。fade_total_samples == 0 のときは即時 (t = 1.0)。
     let t = if active.fade_total_samples == 0 {
         1.0_f32
@@ -256,8 +255,11 @@ pub(super) fn tick_snapshot_interpolation(
                 active.bus_muted_applied[i] = true;
             }
         }
+        let completed = active.completion.take();
         active.clear();
+        return completed;
     }
+    None
 }
 
 /// dB 空間で線形補間してから linear gain に戻す (Phase 3-2)。

@@ -223,7 +223,18 @@ impl SoundObjectWorld {
     }
 
     /// 再生のために Clip まで解決する (Container は子を選ぶ)。無効なら `None`。
+    #[cfg(test)]
     pub(crate) fn resolve(&mut self, id: SoundId) -> Option<ResolvedClip> {
+        self.resolve_with(id, |_| {})
+    }
+
+    /// [`resolve`](Self::resolve) と同じ。Container が子を選ぶたびに、外側から順に
+    /// `on_pick(子の位置)` を呼ぶ (`ContainerPicked` の通知用)。
+    pub(crate) fn resolve_with(
+        &mut self,
+        id: SoundId,
+        mut on_pick: impl FnMut(u32),
+    ) -> Option<ResolvedClip> {
         let mut cur = id;
         for _ in 0..MAX_DEPTH {
             if !self.is_live(cur) {
@@ -263,6 +274,7 @@ impl SoundObjectWorld {
                         last: pick,
                         rng,
                     };
+                    on_pick(pick);
                     cur = self.children[(start + pick) as usize];
                 }
             }

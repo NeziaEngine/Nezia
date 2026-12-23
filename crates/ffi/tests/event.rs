@@ -267,3 +267,42 @@ fn async_update_mode_runs_without_update_calls() {
         nezia_engine_free(engine);
     }
 }
+
+#[test]
+fn notification_subscription_and_event_started() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        // 常に届く種類は外せない。未知の種類は拒否する。
+        assert_eq!(
+            nezia_engine_set_notification_enabled(engine, NEZIA_NOTIFICATION_EVENT_ENDED, false),
+            NeziaResult::InvalidArgument
+        );
+        assert_eq!(
+            nezia_engine_set_notification_enabled(engine, 200, true),
+            NeziaResult::InvalidArgument
+        );
+
+        let c = clip(engine, 480, false);
+        let g = nezia_engine_global_emitter(engine);
+        let p = nezia_sound_play(engine, c, g, 0, 1.0, 1.0);
+        let got = poll_until(engine, |g| {
+            position(g, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some()
+        });
+        let s = position(&got, NEZIA_NOTIFICATION_EVENT_STARTED, p).expect("EVENT_STARTED");
+        assert!(s < position(&got, NEZIA_NOTIFICATION_EVENT_ENDED, p).unwrap());
+
+        assert_eq!(
+            nezia_engine_set_notification_enabled(engine, NEZIA_NOTIFICATION_EVENT_STARTED, false),
+            NeziaResult::Ok
+        );
+        let p = nezia_sound_play(engine, c, g, 0, 1.0, 1.0);
+        let got = poll_until(engine, |g| {
+            position(g, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some()
+        });
+        assert!(position(&got, NEZIA_NOTIFICATION_EVENT_STARTED, p).is_none());
+        nezia_engine_free(engine);
+    }
+}

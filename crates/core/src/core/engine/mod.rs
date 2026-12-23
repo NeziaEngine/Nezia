@@ -165,6 +165,12 @@ pub(crate) struct EngineCore {
     pub(super) profiler_host: Arc<std::sync::Mutex<profiler::ProfilerHost>>,
     /// 制御側が処理した通知 (ゲーム側が `poll_notifications()` で取り出す)。
     pub(super) outbox: Vec<Notification>,
+    /// 通知の購読マスク。サウンドスレッドと共有する。
+    pub(super) notify_mask: Arc<crate::notification::NotificationMask>,
+    /// 出力デバイスが失われたら cpal のエラーコールバックが立てる。
+    pub(super) device_lost: Arc<std::sync::atomic::AtomicBool>,
+    /// `DeviceLost` を通知済みか (1 回だけ届ける)。
+    pub(super) device_lost_reported: bool,
     pub(super) profiler_enabled: profiler::ProfilerEnabled,
     /// メインスレッド側の最新スナップショット（SoA）。
     /// `playing_position()` / `batch_playing_positions()` がここを参照する。
@@ -223,6 +229,8 @@ impl EngineCore {
         let notification_ring = HeapRb::<Notification>::new(NOTIFICATION_RING_CAPACITY);
         let (notification_producer, notification_consumer) = notification_ring.split();
         let end_state = Arc::new(VoiceEndState::new(config.max_sources));
+        let notify_mask = Arc::new(crate::notification::NotificationMask::new());
+        let device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let (listener_input, listener_output) =
             triple_buffer::triple_buffer(&ListenerState::default());
@@ -320,6 +328,7 @@ impl EngineCore {
         let mut audio_thread = AudioThread::new(
             command_consumer,
             notification_producer,
+            Arc::clone(&notify_mask),
             Arc::clone(&end_state),
             listener_output,
             emitter_world,
@@ -360,7 +369,15 @@ impl EngineCore {
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 audio_thread.process(data);
             },
-            |err| eprintln!("stream error: {err}"),
+            {
+                let device_lost = Arc::clone(&device_lost);
+                move |err| {
+                    if matches!(err, cpal::StreamError::DeviceNotAvailable) {
+                        device_lost.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    eprintln!("stream error: {err}");
+                }
+            },
             None,
         )?;
 
@@ -397,6 +414,9 @@ impl EngineCore {
             source_snapshots_output,
             profiler_host: Arc::new(std::sync::Mutex::new(profiler_host)),
             outbox: Vec::with_capacity(256),
+            notify_mask,
+            device_lost,
+            device_lost_reported: false,
             profiler_enabled,
             source_state_cache: SourceStateCache::with_capacity(config.max_sources),
             device_channels: device_channels as u16,

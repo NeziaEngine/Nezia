@@ -16,7 +16,8 @@
 | `ClipSpatial` | Clip の 3D 設定（`model` / `min_distance` / `max_distance` / `rolloff` / `doppler_level` / `curve`）|
 | `EmitterId` | エミッター（音を出す主体）のハンドル |
 | `EmitterOverride` | エミッター単位で Clip の値を上書きする設定 |
-| `Notification` / `EndReason` | `poll_notifications` で届く通知と、ボイスの終了理由 |
+| `Notification` / `EndReason` / `PlayFailReason` | `poll_notifications` で届く通知と、ボイスの終了理由・発音に失敗した理由 |
+| `NotificationKind` | 通知の種類 (購読の切り替えに使う。値は FFI の `NEZIA_NOTIFICATION_*` と同じ) |
 | `EventId` / `EventAction` | 登録済み Event（アクションのリスト）のハンドルと、そのアクション |
 | `AttenuationModel` | 距離減衰モデルの列挙体（`None` / `Linear` / `InverseDistance` / `Exponential`）|
 
@@ -31,6 +32,8 @@
 | `update_mode()` | `UpdateMode` | 起動したモード |
 | `update(&mut self)` | `()` | このフレームに積んだ要求 (再生・`post_event`・Playing やバスへの操作) を送る (同期: その場で解決、非同期: 制御スレッドを起こす) |
 | `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (再生終了など) を取り出して `f` に渡す (同期: 先に制御側の処理を行う、非同期: 処理済みの通知を受け取り制御スレッドを起こす) |
+| `set_notification_enabled(kind, enabled)` | `bool` | 通知の種類ごとの購読を切り替える (既定は `ContainerPicked` 以外を購読)。`VoiceEnded` / `EventEnded` は常に届き、外そうとすると `false` |
+| `is_notification_enabled(kind)` | `bool` | その種類を購読しているか |
 | `pending_requests()` | `usize` | まだ `update()` で解決していない要求の数 |
 
 ### バッファ

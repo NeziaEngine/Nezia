@@ -140,6 +140,8 @@ pub struct ActiveSnapshot {
     pub fade_total_samples: u64,
     /// 残り fade サンプル数。0 で完了。
     pub fade_remaining_samples: u64,
+    /// 完了を通知する Snapshot (適用時に入れ、完了時に取り出す)。中断されたら `clear` で消える。
+    pub completion: Option<super::SnapshotId>,
 }
 
 impl ActiveSnapshot {
@@ -163,6 +165,7 @@ impl ActiveSnapshot {
             send_gain_is_source: Vec::new(),
             fade_total_samples: 0,
             fade_remaining_samples: 0,
+            completion: None,
         }
     }
 
@@ -174,6 +177,7 @@ impl ActiveSnapshot {
     #[inline]
     pub fn is_active(&self) -> bool {
         self.fade_remaining_samples > 0
+            || self.completion.is_some()
             || !self.bus_gain_dense.is_empty()
             || !self.effect_kind.is_empty()
             || !self.send_gain_bus_dense.is_empty()
@@ -205,6 +209,7 @@ impl ActiveSnapshot {
         self.send_gain_is_source.clear();
         self.fade_total_samples = 0;
         self.fade_remaining_samples = 0;
+        self.completion = None;
     }
 }
 

@@ -106,7 +106,7 @@ impl EngineCore {
             let sound_action = match action {
                 ActionDef::Play { sound } => {
                     if let Some(voice) =
-                        self.spawn_sound(sound, emitter, frame, 1.0, 1.0, playing.index, fence)
+                        self.spawn_sound(sound, emitter, frame, 1.0, 1.0, playing, fence)
                     {
                         self.playings.add_voice(playing.index, voice.index);
                     }
@@ -117,8 +117,7 @@ impl EngineCore {
                     continue;
                 }
                 ActionDef::Notify { tag } if frame == 0 => {
-                    self.pending_notifications
-                        .push(crate::notification::Notification::UserNotify { playing, tag });
+                    self.notify(crate::notification::Notification::UserNotify { playing, tag });
                     continue;
                 }
                 ActionDef::Notify { tag } => SoundAction::Notify {
@@ -152,7 +151,8 @@ impl EngineCore {
                     };
                     SoundAction::ApplySnapshot {
                         snapshot: index,
-                        fade_samples: u64::from(self.seconds_to_frames(fade)),
+                        generation: snapshot.generation,
+                        fade_samples: self.seconds_to_frames(fade),
                     }
                 }
             };

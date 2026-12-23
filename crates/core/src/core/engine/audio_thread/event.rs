@@ -30,6 +30,8 @@ pub(super) struct ActionCtx<'a> {
     pub spatial_world: &'a SpatialWorld,
     pub buffers: &'a [Option<Arc<AudioBuffer>>],
     pub notifications: &'a mut HeapProd<Notification>,
+    /// このコールバックの購読マスク。
+    pub notify_bits: u64,
     pub metrics: &'a EngineMetrics,
     pub shared_snapshots: &'a Arc<ArcSwap<Vec<Option<Arc<crate::snapshot::Snapshot>>>>>,
     pub active_snapshot: &'a mut crate::snapshot::ActiveSnapshot,
@@ -93,11 +95,15 @@ pub(super) fn run_action(
         }
         SoundAction::ApplySnapshot {
             snapshot,
+            generation,
             fade_samples,
         } => {
             apply_snapshot(
-                snapshot,
-                fade_samples,
+                crate::snapshot::SnapshotId {
+                    index: snapshot,
+                    generation,
+                },
+                u64::from(fade_samples),
                 ctx.shared_snapshots,
                 ctx.active_snapshot,
                 ctx.bus_world,
@@ -110,6 +116,7 @@ pub(super) fn run_action(
             emit_notification(
                 ctx.notifications,
                 ctx.metrics,
+                ctx.notify_bits,
                 Notification::UserNotify {
                     playing: PlayingId {
                         index: playing,

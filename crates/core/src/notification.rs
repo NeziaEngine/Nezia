@@ -6,13 +6,16 @@
 //!   終了理由) で共有する。サウンドスレッドは `fetch_or` でビットを立てるだけで、
 //!   メインスレッドが `poll_notifications()` で `swap(0)` して取り出す。ボイスのスロットは
 //!   メインスレッドが回収するまで再利用されないため、**終了は原理的に取りこぼさない**。
-//! - 低頻度でペイロードを運ぶもの (`StreamingUnderrun` / `CaptureOverflow`) だけ
-//!   小さい SPSC リング ([`NOTIFICATION_RING_CAPACITY`]) で送る。
+//! - 低頻度でペイロードを運ぶもの (`StreamingUnderrun` / `CaptureOverflow` /
+//!   `SnapshotFadeCompleted` / 遅延付きの `UserNotify` など) だけ小さい SPSC リング
+//!   ([`NOTIFICATION_RING_CAPACITY`]) で送る。
+//! - 種類ごとの購読は [`NotificationMask`] (サウンドスレッドと共有する `AtomicU64`)。
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use crate::buffer_pool::BufferId;
 use crate::event::{EventFailReason, PlayingId};
+use crate::snapshot::SnapshotId;
 
 /// サウンドスレッド → メインスレッドの小リングの容量 (低頻度の通知専用)。
 pub(crate) const NOTIFICATION_RING_CAPACITY: usize = 512;
@@ -68,9 +71,144 @@ pub enum Notification {
         playing: PlayingId,
         reason: EventFailReason,
     },
+    /// Playing の処理が始まった (`play_sound` / `post_event` の要求を制御側が解決した)。
+    /// 受け付けた Playing には必ず 1 回届き、その後に必ず `EventEnded` が届く。
+    EventStarted { playing: PlayingId },
+    /// Playing の `Play` (暗黙の Play を含む) で、制御側がボイスを作れなかった。
+    /// サウンドスレッドで発音に失敗した場合は `VoiceEnded { reason: Failed }` で届く。
+    PlayFailed {
+        playing: PlayingId,
+        reason: PlayFailReason,
+    },
+    /// Container (Random) が子を選んだ。`index` は登録時の子の配列の何番目か。
+    /// Container が入れ子なら、外側から順に 1 件ずつ届く。既定は購読しない。
+    ContainerPicked { playing: PlayingId, index: u32 },
+    /// Snapshot のフェードが終わった (即時適用を含む)。フェード中に別の Snapshot を
+    /// 適用して中断した場合、中断された方には届かない。
+    SnapshotFadeCompleted { snapshot: SnapshotId },
+    /// 出力デバイスが失われた (抜かれた・無効になった)。以後は音が出ない。
+    DeviceLost,
 }
 
 const _: () = assert!(std::mem::size_of::<Notification>() <= 16);
+
+/// `PlayFailed` の理由。
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayFailReason {
+    /// サウンドオブジェクトが解決時までに登録解除された (Container の子を含む)。
+    SoundUnavailable = 0,
+    /// サウンドが参照するバッファが解放済み。
+    BufferUnloaded = 1,
+    /// ボイスの上限 (`max_sources`)。
+    VoiceLimit = 2,
+}
+
+/// 通知の種類。購読の切り替え (`set_notification_enabled`) と FFI の `kind` に使う。
+/// 値は FFI の `NEZIA_NOTIFICATION_*` と同じ。
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NotificationKind {
+    VoiceEnded = 0,
+    StreamingUnderrun = 1,
+    CaptureOverflow = 2,
+    EventEnded = 3,
+    UserNotify = 4,
+    EventFailed = 5,
+    EventStarted = 6,
+    PlayFailed = 7,
+    ContainerPicked = 8,
+    SnapshotFadeCompleted = 9,
+    DeviceLost = 10,
+}
+
+impl NotificationKind {
+    /// すべての種類 (値の順)。
+    pub const ALL: [Self; 11] = [
+        Self::VoiceEnded,
+        Self::StreamingUnderrun,
+        Self::CaptureOverflow,
+        Self::EventEnded,
+        Self::UserNotify,
+        Self::EventFailed,
+        Self::EventStarted,
+        Self::PlayFailed,
+        Self::ContainerPicked,
+        Self::SnapshotFadeCompleted,
+        Self::DeviceLost,
+    ];
+
+    /// 値から種類を得る (範囲外は `None`)。
+    #[must_use]
+    pub fn from_u8(v: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(v)).copied()
+    }
+
+    /// 常に届く種類か。ボイスと Playing の後始末 (ラッパーの表の掃除など) に要るので、
+    /// 購読をやめることはできない。
+    #[must_use]
+    pub const fn is_always_on(self) -> bool {
+        matches!(self, Self::VoiceEnded | Self::EventEnded)
+    }
+
+    #[inline]
+    pub(crate) const fn bit(self) -> u64 {
+        1u64 << self as u8
+    }
+}
+
+impl Notification {
+    /// 通知の種類。
+    #[must_use]
+    pub const fn kind(&self) -> NotificationKind {
+        match self {
+            Self::VoiceEnded { .. } => NotificationKind::VoiceEnded,
+            Self::StreamingUnderrun { .. } => NotificationKind::StreamingUnderrun,
+            Self::CaptureOverflow { .. } => NotificationKind::CaptureOverflow,
+            Self::EventEnded { .. } => NotificationKind::EventEnded,
+            Self::UserNotify { .. } => NotificationKind::UserNotify,
+            Self::EventFailed { .. } => NotificationKind::EventFailed,
+            Self::EventStarted { .. } => NotificationKind::EventStarted,
+            Self::PlayFailed { .. } => NotificationKind::PlayFailed,
+            Self::ContainerPicked { .. } => NotificationKind::ContainerPicked,
+            Self::SnapshotFadeCompleted { .. } => NotificationKind::SnapshotFadeCompleted,
+            Self::DeviceLost => NotificationKind::DeviceLost,
+        }
+    }
+}
+
+/// 購読マスク (種類ごとに 1 ビット)。制御側が書き、サウンドスレッドはコールバックの
+/// 最初に 1 回だけ読む (小リングに積む前に捨てる)。制御側も `outbox` に積む前に見る。
+pub(crate) struct NotificationMask(AtomicU64);
+
+impl NotificationMask {
+    /// 既定: `ContainerPicked` (Container を鳴らすたびに出る) 以外を購読する。
+    pub(crate) const DEFAULT: u64 = !NotificationKind::ContainerPicked.bit();
+
+    pub(crate) fn new() -> Self {
+        Self(AtomicU64::new(Self::DEFAULT))
+    }
+
+    #[inline]
+    pub(crate) fn load(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set(&self, kind: NotificationKind, enabled: bool) {
+        if enabled {
+            self.0.fetch_or(kind.bit(), Ordering::Relaxed);
+        } else if !kind.is_always_on() {
+            self.0.fetch_and(!kind.bit(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// `mask` (`NotificationMask::load` の値) で `n` を届けるか。
+#[inline]
+pub(crate) fn wants(mask: u64, n: &Notification) -> bool {
+    let kind = n.kind();
+    kind.is_always_on() || mask & kind.bit() != 0
+}
 
 /// ボイス終了の共有状態 (サウンドスレッドが書き、メインスレッドが読む)。
 ///
@@ -145,6 +283,42 @@ mod tests {
         let mut again = 0;
         s.drain(|_, _| again += 1);
         assert_eq!(again, 0);
+    }
+
+    #[test]
+    fn kinds_round_trip_and_mask_keeps_always_on_kinds() {
+        for (i, k) in NotificationKind::ALL.iter().enumerate() {
+            assert_eq!(*k as usize, i);
+            assert_eq!(NotificationKind::from_u8(i as u8), Some(*k));
+        }
+        assert_eq!(
+            NotificationKind::from_u8(NotificationKind::ALL.len() as u8),
+            None
+        );
+
+        let m = NotificationMask::new();
+        let picked = Notification::ContainerPicked {
+            playing: PlayingId {
+                index: 0,
+                generation: 0,
+            },
+            index: 1,
+        };
+        assert!(!wants(m.load(), &picked), "既定では購読しない");
+        m.set(NotificationKind::ContainerPicked, true);
+        assert!(wants(m.load(), &picked));
+
+        m.set(NotificationKind::VoiceEnded, false);
+        m.set(NotificationKind::EventEnded, false);
+        m.set(NotificationKind::DeviceLost, false);
+        let ended = Notification::EventEnded {
+            playing: PlayingId {
+                index: 0,
+                generation: 0,
+            },
+        };
+        assert!(wants(m.load(), &ended), "常に届く種類は外せない");
+        assert!(!wants(m.load(), &Notification::DeviceLost));
     }
 
     #[test]
