@@ -9,7 +9,8 @@
 use ringbuf::traits::Consumer;
 
 use crate::entity::EntityId;
-use crate::notification::{Notification, NotificationKind};
+use crate::event::PlayingId;
+use crate::notification::{Notification, NotificationKind, VoiceStateShared};
 
 use super::EngineCore;
 
@@ -42,18 +43,38 @@ impl EngineCore {
         }
 
         // 1. ボイスの終了 (ビットセット)。end_state は Arc なので借用を分けて clone する。
+        //    終わったボイスの鳴り始め・ループ回数は、`VoiceEnded` より先に出し切る。
         let end_state = std::sync::Arc::clone(&self.end_state);
+        let voice_state = std::sync::Arc::clone(&self.voice_state);
         end_state.drain(|slot, reason| {
             let Some(voice) = self.source_slots.free_slot(slot) else {
                 return;
             };
             self.release_source_sends(voice);
+            let started = self.voice_tracking.take_started(&voice_state, slot);
+            let loops = self.voice_tracking.take_loops(&voice_state, slot);
+            self.voice_tracking.forget_virtual(slot);
             // ボイスは必ず Playing から生まれる (play_sound / post_event)。
             if let Some(playing) = self.playings.voice_ended(slot) {
+                if started {
+                    self.push_wanted(mask, Notification::VoiceStarted { playing });
+                }
+                if loops != 0 {
+                    self.push_wanted(
+                        mask,
+                        Notification::LoopWrapped {
+                            playing,
+                            count: loops,
+                        },
+                    );
+                }
                 self.outbox
                     .push(Notification::VoiceEnded { playing, reason });
             }
         });
+
+        // 1.2 生きているボイスの状態の変化 (鳴り始め・仮想化 / 復帰・ループ回数)。
+        self.diff_voice_state(mask);
 
         // 1.5 解放されたエミッター (destroy 済みでボイスが尽きたもの) のスロットを回収する。
         let release = std::sync::Arc::clone(&self.emitter_release);
@@ -83,14 +104,102 @@ impl EngineCore {
         }
     }
 
+    /// 購読されていれば `outbox` に積む。
+    #[inline]
+    fn push_wanted(&mut self, mask: u64, n: Notification) {
+        if crate::notification::wants(mask, &n) {
+            self.outbox.push(n);
+        }
+    }
+
+    /// 生きているボイスの状態の変化を通知にする (`pump()` の中、ボイスの終了の後)。
+    fn diff_voice_state(&mut self, mask: u64) {
+        let voice_state = std::sync::Arc::clone(&self.voice_state);
+        let want_started = mask & NotificationKind::VoiceStarted.bit() != 0;
+        let want_virtual = crate::notification::NotificationMask::wants_virtual(mask);
+        // 鳴り始め: 立ちっぱなしのビットを取り出す (購読していなくても空にしておく)。
+        for w in 0..voice_state.words() {
+            let bits = voice_state.started[w].swap(0, std::sync::atomic::Ordering::Acquire);
+            let fresh = self.voice_tracking.mark_started(w, bits);
+            if want_started {
+                self.each_playing(w, fresh, |playing| Notification::VoiceStarted { playing });
+            }
+        }
+        // 仮想化 / 復帰: 前回の値と比べる。終わったボイス (Playing に結び付いていない
+        // スロット) は前回の値を 0 にして通知しない。
+        for w in 0..voice_state.words() {
+            let now = voice_state.virtual_bits[w].load(std::sync::atomic::Ordering::Acquire);
+            let prev = self.voice_tracking.virtual_prev[w];
+            let mut changed = now ^ prev;
+            let mut next = prev;
+            while changed != 0 {
+                let b = changed.trailing_zeros();
+                changed &= changed - 1;
+                let bit = 1u64 << b;
+                let slot = (w * 64) as u32 + b;
+                let Some(playing) = self.playings.playing_of_voice(slot) else {
+                    next &= !bit;
+                    continue;
+                };
+                next ^= bit;
+                if want_virtual {
+                    let n = if now & bit != 0 {
+                        Notification::VoiceVirtualized { playing }
+                    } else {
+                        Notification::VoiceRestored { playing }
+                    };
+                    self.push_wanted(mask, n);
+                }
+            }
+            self.voice_tracking.virtual_prev[w] = next;
+        }
+        // ループ回数: 購読したときに確保した領域と、前回の値を比べる。
+        if mask & NotificationKind::LoopWrapped.bit() != 0 {
+            let loops = voice_state.ensure_loops();
+            self.voice_tracking.ensure_loop_prev(loops);
+            for (slot, counter) in loops.iter().enumerate() {
+                let now = counter.load(std::sync::atomic::Ordering::Relaxed);
+                let prev = std::mem::replace(&mut self.voice_tracking.loop_prev[slot], now);
+                let count = now.wrapping_sub(prev);
+                if count != 0
+                    && let Some(playing) = self.playings.playing_of_voice(slot as u32)
+                {
+                    self.outbox.push(Notification::LoopWrapped {
+                        playing,
+                        count: u32::from(count),
+                    });
+                }
+            }
+        }
+    }
+
+    /// 語 `w` のビット `bits` の各ボイスについて、Playing があれば `make(playing)` を積む。
+    fn each_playing(&mut self, w: usize, mut bits: u64, make: impl Fn(PlayingId) -> Notification) {
+        while bits != 0 {
+            let b = bits.trailing_zeros();
+            bits &= bits - 1;
+            if let Some(playing) = self.playings.playing_of_voice((w * 64) as u32 + b) {
+                self.outbox.push(make(playing));
+            }
+        }
+    }
+
     /// 通知の種類ごとの購読を切り替える。購読していない種類は、サウンドスレッドでも
     /// 制御側でも積まずに捨てる (以後に起きたものから効く)。
     ///
     /// `VoiceEnded` と `EventEnded` は後始末に要るので常に届き、`false` を渡しても変わらない
-    /// (戻り値 `false`)。既定では `ContainerPicked` 以外を購読している。
+    /// (戻り値 `false`)。既定では頻度の高いもの (`ContainerPicked` / `VoiceStarted` /
+    /// `VoiceVirtualized` / `VoiceRestored` / `LoopWrapped`) 以外を購読している。
+    /// `LoopWrapped` は初めて購読したときにボイスごとの回数の領域を確保する。
     pub fn set_notification_enabled(&mut self, kind: NotificationKind, enabled: bool) -> bool {
         if !enabled && kind.is_always_on() {
             return false;
+        }
+        if enabled && kind == NotificationKind::LoopWrapped {
+            // ループ回数を数える領域は、購読したときに確保する (サウンドスレッドは確保後から数える)。
+            let voice_state = std::sync::Arc::clone(&self.voice_state);
+            self.voice_tracking
+                .ensure_loop_prev(voice_state.ensure_loops());
         }
         self.notify_mask.set(kind, enabled);
         true
@@ -128,6 +237,86 @@ impl EngineCore {
                 self.source_sends[slot] = None;
                 self.send_slots.free(send_id);
             }
+        }
+    }
+}
+
+/// ボイスの状態の差分を取るための、制御側の基準値 (スロット添字)。
+pub(crate) struct VoiceTracking {
+    /// 鳴り始めを通知済み (または見た) ボイスのビット。ボイスが終わったら消す。
+    started: Vec<u64>,
+    /// 前回の仮想化のビット。
+    pub(super) virtual_prev: Vec<u64>,
+    /// 前回のループ回数 (ループ回数を購読したときに確保)。
+    pub(super) loop_prev: Vec<u16>,
+}
+
+impl VoiceTracking {
+    pub(crate) fn new(words: usize) -> Self {
+        Self {
+            started: vec![0; words],
+            virtual_prev: vec![0; words],
+            loop_prev: Vec::new(),
+        }
+    }
+
+    pub(crate) fn memory_bytes(&self) -> usize {
+        (self.started.capacity() + self.virtual_prev.capacity()) * std::mem::size_of::<u64>()
+            + self.loop_prev.capacity() * std::mem::size_of::<u16>()
+    }
+
+    /// 語 `w` の鳴り始めのビットを記録し、初めて見たものを返す。
+    fn mark_started(&mut self, w: usize, bits: u64) -> u64 {
+        let Some(seen) = self.started.get_mut(w) else {
+            return 0;
+        };
+        let fresh = bits & !*seen;
+        *seen |= bits;
+        fresh
+    }
+
+    /// 終わったボイス: 共有の鳴り始めのビットを消し、まだ通知していない鳴り始めがあったかを返す。
+    /// (サウンドスレッドは終了を記録する前に鳴り始めを書くので、終了が見えたときには見える。)
+    fn take_started(&mut self, shared: &VoiceStateShared, slot: u32) -> bool {
+        let (w, bit) = ((slot / 64) as usize, 1u64 << (slot % 64));
+        let (Some(shared_word), Some(seen)) = (shared.started.get(w), self.started.get_mut(w))
+        else {
+            return false;
+        };
+        let pending = shared_word.fetch_and(!bit, std::sync::atomic::Ordering::Acquire) & bit != 0;
+        let fresh = pending && *seen & bit == 0;
+        *seen &= !bit;
+        fresh
+    }
+
+    /// 終わったボイス: 前回の poll から増えたループ回数を返し、基準をそろえる
+    /// (スロットの回数は通算なので、次にこのスロットを使うボイスはここから数える)。
+    fn take_loops(&mut self, shared: &VoiceStateShared, slot: u32) -> u32 {
+        let (Some(loops), Some(prev)) = (shared.loops.get(), self.loop_prev.get_mut(slot as usize))
+        else {
+            return 0;
+        };
+        let Some(now) = loops.get(slot as usize) else {
+            return 0;
+        };
+        let now = now.load(std::sync::atomic::Ordering::Relaxed);
+        u32::from(now.wrapping_sub(std::mem::replace(prev, now)))
+    }
+
+    /// 終わったボイス: 仮想化の基準を 0 にする (サウンドスレッドが次に公開する値と合わせる)。
+    fn forget_virtual(&mut self, slot: u32) {
+        if let Some(w) = self.virtual_prev.get_mut((slot / 64) as usize) {
+            *w &= !(1u64 << (slot % 64));
+        }
+    }
+
+    /// ループ回数の基準を確保する (購読したとき、1 回だけ)。今の値から数える。
+    fn ensure_loop_prev(&mut self, loops: &[std::sync::atomic::AtomicU16]) {
+        if self.loop_prev.is_empty() {
+            self.loop_prev = loops
+                .iter()
+                .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                .collect();
         }
     }
 }

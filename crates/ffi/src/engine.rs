@@ -130,7 +130,8 @@ pub unsafe extern "C" fn nezia_engine_stop_all(engine: *mut NeziaEngine) -> Nezi
 }
 
 /// 通知の種類 `kind` (`NEZIA_NOTIFICATION_*`) の購読を切り替える。購読していない種類は
-/// 積まずに捨てる (以後に起きたものから効く)。既定では `CONTAINER_PICKED` 以外を購読している。
+/// 積まずに捨てる (以後に起きたものから効く)。既定では頻度の高いもの (`CONTAINER_PICKED` / `VOICE_STARTED` / `VOICE_VIRTUALIZED` /
+/// `VOICE_RESTORED` / `LOOP_WRAPPED`) 以外を購読している。
 ///
 /// - `VOICE_ENDED` / `EVENT_ENDED` は後始末に要るので常に届く。`enabled = false` なら `InvalidArgument`。
 /// - 未知の `kind` は `InvalidArgument`。

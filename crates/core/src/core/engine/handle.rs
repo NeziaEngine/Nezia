@@ -377,7 +377,9 @@ impl SoundEngine {
     /// 制御側でも積まずに捨てる (以後に起きたものから効く)。
     ///
     /// `VoiceEnded` と `EventEnded` は後始末に要るので常に届き、`false` を渡しても変わらない
-    /// (戻り値 `false`)。既定では `ContainerPicked` 以外を購読している。
+    /// (戻り値 `false`)。既定では頻度の高いもの (`ContainerPicked` / `VoiceStarted` /
+    /// `VoiceVirtualized` / `VoiceRestored` / `LoopWrapped`) 以外を購読している。
+    /// `LoopWrapped` は初めて購読したときにボイスごとの回数の領域を確保する。
     pub fn set_notification_enabled(&mut self, kind: NotificationKind, enabled: bool) -> bool {
         self.core().set_notification_enabled(kind, enabled)
     }

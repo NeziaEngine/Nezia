@@ -111,6 +111,10 @@ pub const NEZIA_NOTIFICATION_PLAY_FAILED: u8 = 7;
 pub const NEZIA_NOTIFICATION_CONTAINER_PICKED: u8 = 8;
 pub const NEZIA_NOTIFICATION_SNAPSHOT_FADE_COMPLETED: u8 = 9;
 pub const NEZIA_NOTIFICATION_DEVICE_LOST: u8 = 10;
+pub const NEZIA_NOTIFICATION_VOICE_STARTED: u8 = 11;
+pub const NEZIA_NOTIFICATION_VOICE_VIRTUALIZED: u8 = 12;
+pub const NEZIA_NOTIFICATION_VOICE_RESTORED: u8 = 13;
+pub const NEZIA_NOTIFICATION_LOOP_WRAPPED: u8 = 14;
 
 /// ボイスの終了理由 (`NeziaNotification::reason`、`kind == VOICE_ENDED` のとき有効)。
 /// 0 = 自然終了 / 1 = 停止 / 2 = StopAll / 3 = 発音失敗。
@@ -131,6 +135,8 @@ pub type NeziaEndReason = u8;
 /// | `CONTAINER_PICKED` | Playing の index | generation | 選ばれた子の位置 (登録時の配列の何番目か) |
 /// | `SNAPSHOT_FADE_COMPLETED` | Snapshot の index | generation | — |
 /// | `DEVICE_LOST` | — | — | — |
+/// | `VOICE_STARTED` / `VOICE_VIRTUALIZED` / `VOICE_RESTORED` | ボイスを生んだ Playing の index | generation | — |
+/// | `LOOP_WRAPPED` | ボイスを生んだ Playing の index | generation | 前回の poll から先頭に戻った回数 |
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NeziaNotification {
@@ -145,6 +151,15 @@ pub struct NeziaNotification {
 const _: () = assert!(std::mem::size_of::<NeziaNotification>() == 16);
 
 impl NeziaNotification {
+    fn playing(kind: u8, playing: nezia_core::PlayingId) -> Self {
+        Self {
+            kind,
+            a: playing.index,
+            b: playing.generation,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn from_core(n: nezia_core::Notification) -> Self {
         use nezia_core::Notification as N;
         match n {
@@ -215,6 +230,17 @@ impl NeziaNotification {
             N::DeviceLost => Self {
                 kind: NEZIA_NOTIFICATION_DEVICE_LOST,
                 ..Self::default()
+            },
+            N::VoiceStarted { playing } => Self::playing(NEZIA_NOTIFICATION_VOICE_STARTED, playing),
+            N::VoiceVirtualized { playing } => {
+                Self::playing(NEZIA_NOTIFICATION_VOICE_VIRTUALIZED, playing)
+            }
+            N::VoiceRestored { playing } => {
+                Self::playing(NEZIA_NOTIFICATION_VOICE_RESTORED, playing)
+            }
+            N::LoopWrapped { playing, count } => Self {
+                c: count,
+                ..Self::playing(NEZIA_NOTIFICATION_LOOP_WRAPPED, playing)
             },
         }
     }

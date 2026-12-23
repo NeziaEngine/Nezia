@@ -137,6 +137,29 @@ fn stop_window(stop_frame: u64, fade_frames: u32, clock: u64, frames: u64) -> St
     w
 }
 
+/// `mix_report` (dense 添字) の「このコールバックでミックスした (仮想ボイスを含む)」印。
+/// 下位 16 ビットはループで先頭に戻った回数。
+pub(crate) const MIX_PLAYED: u32 = 1 << 31;
+
+/// `mix_report[i]` に印を付ける (戻った回数は飽和加算)。
+#[inline]
+fn report(mix_report: &mut [u32], i: usize, wraps: u32) {
+    if let Some(r) = mix_report.get_mut(i) {
+        let count = ((*r & 0xFFFF) + wraps).min(0xFFFF);
+        *r = MIX_PLAYED | count;
+    }
+}
+
+/// ループするボイスが `offset` まで進んだとき、先頭に戻る回数。
+#[inline]
+fn wraps(looping: bool, offset: f32, frame_count: f32) -> u32 {
+    if looping && frame_count > 0.0 && offset >= frame_count {
+        (offset / frame_count) as u32
+    } else {
+        0
+    }
+}
+
 impl SourceMixingSystem {
     /// 毎オーディオコールバックで呼び出す update 処理。
     ///
@@ -163,6 +186,7 @@ impl SourceMixingSystem {
         emitter_results: &EmitterResults,
         max_physical_voices: usize,
         virtualizer: &mut VoiceVirtualizer,
+        mix_report: &mut [u32],
     ) {
         let source_count = world.vol.len();
         if source_count == 0 {
@@ -240,6 +264,11 @@ impl SourceMixingSystem {
                 let frames_advanced = advance * virt_frames as f32;
                 let mut offset = world.sample_offset[source_i] + frames_advanced;
                 let frame_count_f = audio_buf.frame_count() as f32;
+                report(
+                    mix_report,
+                    source_i,
+                    wraps(world.looping[source_i], offset, frame_count_f),
+                );
                 if world.looping[source_i] && frame_count_f > 0.0 {
                     offset = offset.rem_euclid(frame_count_f);
                 }
@@ -272,6 +301,14 @@ impl SourceMixingSystem {
                 // 起きないが、防衛的に noop。
                 continue;
             }
+            // ループで先頭に戻る回数 (静的バッファのみ。ストリーミングはワーカーが管理する)。
+            let frame_count_f = audio_buf.frame_count() as f32;
+            let end_offset = world.sample_offset[source_i] + advance * total_frames as f32;
+            report(
+                mix_report,
+                source_i,
+                wraps(world.looping[source_i], end_offset, frame_count_f),
+            );
             let sub_byte_offset = sub_offset_frames * device_channels.max(1);
             let bus_buf = &mut bus_mix_buffer[bus_offset + sub_byte_offset
                 ..bus_offset + total_frames_full * device_channels.max(1)];

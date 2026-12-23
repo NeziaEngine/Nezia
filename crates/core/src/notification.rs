@@ -11,7 +11,8 @@
 //!   ([`NOTIFICATION_RING_CAPACITY`]) で送る。
 //! - 種類ごとの購読は [`NotificationMask`] (サウンドスレッドと共有する `AtomicU64`)。
 
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, Ordering};
 
 use crate::buffer_pool::BufferId;
 use crate::event::{EventFailReason, PlayingId};
@@ -88,6 +89,18 @@ pub enum Notification {
     SnapshotFadeCompleted { snapshot: SnapshotId },
     /// 出力デバイスが失われた (抜かれた・無効になった)。以後は音が出ない。
     DeviceLost,
+    /// Playing のボイスが鳴り始めた (最初のコールバックでミックスされた。仮想ボイスを含む)。
+    /// 予約再生なら予約の時刻に、一時停止したまま始めたボイスなら再開したときに届く。
+    /// 既定は購読しない。
+    VoiceStarted { playing: PlayingId },
+    /// Playing のボイスが仮想化された (ボイス数の上限で、ミックスされなくなった)。
+    /// 既定は購読しない。
+    VoiceVirtualized { playing: PlayingId },
+    /// 仮想化されていたボイスが、またミックスされるようになった。既定は購読しない。
+    VoiceRestored { playing: PlayingId },
+    /// ループするボイスが先頭に戻った。`count` は前回の poll から戻った回数。
+    /// ストリーミングのボイスは対象外。既定は購読しない (購読したときに数える領域を確保する)。
+    LoopWrapped { playing: PlayingId, count: u32 },
 }
 
 const _: () = assert!(std::mem::size_of::<Notification>() <= 16);
@@ -120,11 +133,15 @@ pub enum NotificationKind {
     ContainerPicked = 8,
     SnapshotFadeCompleted = 9,
     DeviceLost = 10,
+    VoiceStarted = 11,
+    VoiceVirtualized = 12,
+    VoiceRestored = 13,
+    LoopWrapped = 14,
 }
 
 impl NotificationKind {
     /// すべての種類 (値の順)。
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 15] = [
         Self::VoiceEnded,
         Self::StreamingUnderrun,
         Self::CaptureOverflow,
@@ -136,6 +153,10 @@ impl NotificationKind {
         Self::ContainerPicked,
         Self::SnapshotFadeCompleted,
         Self::DeviceLost,
+        Self::VoiceStarted,
+        Self::VoiceVirtualized,
+        Self::VoiceRestored,
+        Self::LoopWrapped,
     ];
 
     /// 値から種類を得る (範囲外は `None`)。
@@ -173,6 +194,10 @@ impl Notification {
             Self::ContainerPicked { .. } => NotificationKind::ContainerPicked,
             Self::SnapshotFadeCompleted { .. } => NotificationKind::SnapshotFadeCompleted,
             Self::DeviceLost => NotificationKind::DeviceLost,
+            Self::VoiceStarted { .. } => NotificationKind::VoiceStarted,
+            Self::VoiceVirtualized { .. } => NotificationKind::VoiceVirtualized,
+            Self::VoiceRestored { .. } => NotificationKind::VoiceRestored,
+            Self::LoopWrapped { .. } => NotificationKind::LoopWrapped,
         }
     }
 }
@@ -182,8 +207,19 @@ impl Notification {
 pub(crate) struct NotificationMask(AtomicU64);
 
 impl NotificationMask {
-    /// 既定: `ContainerPicked` (Container を鳴らすたびに出る) 以外を購読する。
-    pub(crate) const DEFAULT: u64 = !NotificationKind::ContainerPicked.bit();
+    /// 既定: 頻度の高いもの (`ContainerPicked` とボイスの状態 4 種) 以外を購読する。
+    pub(crate) const DEFAULT: u64 = !(NotificationKind::ContainerPicked.bit()
+        | NotificationKind::VoiceStarted.bit()
+        | NotificationKind::VoiceVirtualized.bit()
+        | NotificationKind::VoiceRestored.bit()
+        | NotificationKind::LoopWrapped.bit());
+
+    /// 仮想化 / 復帰のどちらかを購読しているか。
+    #[inline]
+    pub(crate) fn wants_virtual(mask: u64) -> bool {
+        mask & (NotificationKind::VoiceVirtualized.bit() | NotificationKind::VoiceRestored.bit())
+            != 0
+    }
 
     pub(crate) fn new() -> Self {
         Self(AtomicU64::new(Self::DEFAULT))
@@ -200,6 +236,52 @@ impl NotificationMask {
         } else if !kind.is_always_on() {
             self.0.fetch_and(!kind.bit(), Ordering::Relaxed);
         }
+    }
+}
+
+/// ボイスの状態の共有 (サウンドスレッドが書き、制御側が差分を取って通知にする)。
+/// スロット index は `VoiceEndState` と同じ (`EntityId.index`)。
+///
+/// - `started`: 鳴り始めたボイスのビット (立ちっぱなし)。サウンド: `fetch_or` /
+///   制御: `swap(0)`、終わったボイスは `fetch_and` で消す。
+/// - `virtual_bits`: 今仮想化されているボイスのビット (状態)。サウンド: 変わった語だけ
+///   `store` / 制御: 前回の値と比べる。
+/// - `loops`: ボイスごとのループ回数 (スロットで通算、`wrapping`)。購読したときに制御側が
+///   確保し、サウンドスレッドは確保済みのときだけ `fetch_add` する。
+pub(crate) struct VoiceStateShared {
+    pub(crate) started: Box<[AtomicU64]>,
+    pub(crate) virtual_bits: Box<[AtomicU64]>,
+    pub(crate) loops: OnceLock<Box<[AtomicU16]>>,
+    max_sources: usize,
+}
+
+impl VoiceStateShared {
+    pub(crate) fn new(max_sources: usize) -> Self {
+        let words = max_sources.div_ceil(64).max(1);
+        Self {
+            started: (0..words).map(|_| AtomicU64::new(0)).collect(),
+            virtual_bits: (0..words).map(|_| AtomicU64::new(0)).collect(),
+            loops: OnceLock::new(),
+            max_sources,
+        }
+    }
+
+    pub(crate) fn words(&self) -> usize {
+        self.started.len()
+    }
+
+    /// ループ回数の領域を確保する (制御側、購読したとき)。2 回目以降は何もしない。
+    pub(crate) fn ensure_loops(&self) -> &[AtomicU16] {
+        self.loops
+            .get_or_init(|| (0..self.max_sources).map(|_| AtomicU16::new(0)).collect())
+    }
+
+    pub(crate) fn memory_bytes(&self) -> usize {
+        (self.started.len() + self.virtual_bits.len()) * std::mem::size_of::<AtomicU64>()
+            + self
+                .loops
+                .get()
+                .map_or(0, |l| l.len() * std::mem::size_of::<AtomicU16>())
     }
 }
 
