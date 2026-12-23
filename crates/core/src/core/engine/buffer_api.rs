@@ -3,10 +3,10 @@ use std::path::Path;
 use crate::buffer_pool::BufferId;
 use crate::streaming::StreamingOpts;
 
-use super::SoundEngine;
+use super::EngineCore;
 use super::buffer_reader::BufferReader;
 
-impl SoundEngine {
+impl EngineCore {
     /// オーディオファイルをロードし、ハンドルを返す。
     pub fn load<P: AsRef<Path>>(
         &mut self,

@@ -337,7 +337,17 @@ pub struct NeziaEngineConfig {
     pub max_emitters: u32,
     /// 同時に実行中にできる Playing (`nezia_sound_play` / `nezia_event_post` 1 回分) の上限。
     pub max_playing: u32,
+    /// 制御側の処理を回すスレッド。`NEZIA_UPDATE_MODE_SYNC` (0、既定) はゲームスレッドが
+    /// `nezia_engine_poll_notifications` / `nezia_engine_update` の中で回す。
+    /// `NEZIA_UPDATE_MODE_ASYNC` (1) は NEZIA の制御スレッドが回す (ゲームエンジン統合向け)。
+    /// それ以外の値は同期として扱う。
+    pub update_mode: u32,
 }
+
+/// `NeziaEngineConfig::update_mode`: ゲームスレッドが制御側の処理を回す。
+pub const NEZIA_UPDATE_MODE_SYNC: u32 = 0;
+/// `NeziaEngineConfig::update_mode`: NEZIA の制御スレッドが制御側の処理を回す。
+pub const NEZIA_UPDATE_MODE_ASYNC: u32 = 1;
 
 impl NeziaEngineConfig {
     #[inline]
@@ -347,6 +357,11 @@ impl NeziaEngineConfig {
             max_physical_voices: self.max_physical_voices as usize,
             max_emitters: self.max_emitters as usize,
             max_playing: self.max_playing as usize,
+            update_mode: if self.update_mode == NEZIA_UPDATE_MODE_ASYNC {
+                nezia_core::UpdateMode::Async
+            } else {
+                nezia_core::UpdateMode::Sync
+            },
         }
     }
 
@@ -357,6 +372,10 @@ impl NeziaEngineConfig {
             max_physical_voices: c.max_physical_voices as u32,
             max_emitters: c.max_emitters as u32,
             max_playing: c.max_playing as u32,
+            update_mode: match c.update_mode {
+                nezia_core::UpdateMode::Sync => NEZIA_UPDATE_MODE_SYNC,
+                nezia_core::UpdateMode::Async => NEZIA_UPDATE_MODE_ASYNC,
+            },
         }
     }
 }

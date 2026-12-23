@@ -25,7 +25,7 @@ use crate::event::{EventId, PlayingId};
 use crate::sound_object::SoundId;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
 
-use super::SoundEngine;
+use super::EngineCore;
 
 /// ゲーム側が積む要求。`update()` が積まれた順に解決する。
 #[derive(Debug, Clone, Copy)]
@@ -122,7 +122,7 @@ impl ControlQueue {
     }
 }
 
-impl SoundEngine {
+impl EngineCore {
     // ── ゲーム側 ────────────────────────────────────────────────
 
     /// 解決の要らないコマンドを積む (`update()` でリングへ送る)。満杯で失敗することはない。
@@ -155,7 +155,7 @@ impl SoundEngine {
     /// 同期モードではゲームスレッドが毎フレーム呼ぶ (`poll_notifications()` も先頭で呼ぶので、
     /// フレームの終わりに `poll_notifications()` を呼んでいれば別に呼ばなくてよい)。
     /// 再生はここで初めてサウンドスレッドへ送られる。
-    pub fn update(&mut self) {
+    pub(crate) fn update(&mut self) {
         // 1. 前回送り切れなかった分を先に送る (順番を保つ)。
         self.flush_backlog();
         // 2. 積まれた要求を解決する。解決中に新しい要求は積まれない (解決は `emit` で直接送る)。

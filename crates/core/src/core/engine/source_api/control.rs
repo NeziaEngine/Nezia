@@ -2,9 +2,9 @@
 
 use crate::command::Command;
 
-use super::super::SoundEngine;
+use super::super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// すべてのボイスを停止し、未実行の遅延付きアクションを捨てる。
     ///
     /// 全ボイスが `VoiceEnded { reason: StopAll }` で終わり、すべての Playing が終わる。

@@ -3,10 +3,10 @@ use crate::effect::{
     EffectHost, EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget,
 };
 
-use super::SoundEngine;
+use super::EngineCore;
 use super::control::PlayingOp;
 
-impl SoundEngine {
+impl EngineCore {
     /// 対象の指定チェーン末尾にエフェクトを追加する。
     ///
     /// 拒否されるケース (戻り値 `None`):

@@ -56,6 +56,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 （公式 Integration を使う場合は内部で吸収されるため不要）。フレームの途中で送りたいときは
 `update()` を呼ぶ。
 
+`EngineConfig { update_mode: UpdateMode::Async, .. }` で起動すると、要求の解決と通知の処理を NEZIA の
+制御スレッドが行う (ゲームスレッドの負担が「要求を積むだけ」になる。ゲームエンジン統合向け)。
+その場合も毎フレーム `poll_notifications()` を呼んで通知を受け取る (呼ぶと制御スレッドが起き、
+そのフレームの要求をすぐ送る)。
+
 ```rust
 loop {
     // ... ゲームの更新処理 ...

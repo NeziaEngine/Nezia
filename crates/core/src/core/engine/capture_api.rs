@@ -4,9 +4,9 @@ use std::sync::atomic::Ordering;
 
 use crate::capture::CaptureReader;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// マスター出力 PCM のキャプチャを有効化し、リーダーハンドルを返す。
     ///
     /// 戻り値は **初回呼び出し時のみ Some**。リーダーは 1 個しか発行されないため、

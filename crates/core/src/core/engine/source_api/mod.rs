@@ -9,9 +9,9 @@ mod control;
 use crate::command::Command;
 use crate::entity::EntityId;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
+impl EngineCore {
     /// 発音の共通部分 (制御側): ボイスのスロットを発行し、ライブパラメータを priming し、
     /// `make(id)` のコマンドを送る。スロット上限なら `dropped_play_calls` を数えて `None`。
     pub(in crate::core::engine) fn spawn_with(

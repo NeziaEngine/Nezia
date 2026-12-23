@@ -14,7 +14,8 @@
 >   Playing への操作・バスやエフェクトの操作はすべて要求として積み、`update()` (`poll_notifications()`
 >   の先頭でも呼ぶ) が呼んだ順に解決してリングへ送る。リングが満杯なら持ち越す。
 >   末尾の「9a-2 の実装メモ」
-> - 9a-3: 非同期モード (NEZIA の制御スレッド) と Unity の切り替え
+> - **9a-3 済**: 非同期モード (`EngineConfig::update_mode = Async`、NEZIA の制御スレッド) と、Unity を
+>   非同期モードで起動する切り替え。末尾の「9a-3 の実装メモ」
 
 NEZIA ENGINE は **ゲームスレッド / 制御スレッド / サウンドスレッド** の 3 層で動く。
 
@@ -241,8 +242,39 @@ triple buffer は初期値を 3 回 clone して 3 面を作るが、`Vec::clone
 - **同期モードでの呼び出し**: `poll_notifications()` の先頭で `update()` を呼ぶ。Unity はフレームの
   最後 (`LateUpdate`、実行順 `int.MaxValue`) で poll するので、同じフレームの `Play()` はそのフレームの
   うちに送られる。daemon は要求を処理するたびに poll する。FFI は `nezia_engine_update` を追加。
-- **9a-3 への申し送り**: 制御側の状態 (サウンドオブジェクト・Event・Playing のボイス追跡・ボイスの
-  スロット・ライブパラメータ・持ち越し) はまだ `SoundEngine` の中にある。非同期モードでは
-  これを制御スレッドへ移し、要求の `Vec` を受け渡す。そのとき Playing の終了判定は「まだ解決して
-  いない要求が残っている Playing」を終わらせないようにする (同期モードでは poll の先頭で
-  解決するので起きない)。
+- **9a-3 への申し送り** (9a-3 で解決): 制御側の状態はまだ `SoundEngine` の中にある。非同期モードでは
+  Playing の終了判定が「まだ解決していない要求が残っている Playing」を終わらせないようにする。
+
+## 9a-3 の実装メモ
+
+- **エンジンの中身と公開ハンドルを分けた**。今までの `SoundEngine` の中身は `EngineCore`
+  (`pub(crate)`) になり、公開の `SoundEngine` (`core/engine/handle.rs`) が `Arc<Mutex<EngineCore>>`
+  と cpal の `Stream` (スレッドをまたげない) を持つ。公開 API は `EngineCore` のメソッドへの転送で、
+  シグネチャは変わらない。新しい公開 API を足したら転送も足す。
+- **制御側の 1 回分** は `EngineCore::pump()` (= `update()` + 通知の処理)。処理した通知は `outbox` に
+  積み、`poll_notifications()` が `Vec` ごと入れ替えて取り出す (確保は互いに再利用)。`f` はロックを
+  持たずに呼ぶ。
+- **同期モード** (既定、daemon): `poll_notifications()` がその場で `pump()` する。`update()` は要求の
+  解決だけ。ロックは常に空いている (uncontended なロック 1 回のコスト)。
+- **非同期モード** (Unity): 制御スレッド `nezia-control` (スタック 256 KB) が 5 ms ごとと
+  `update()` / `poll_notifications()` で unpark されたときに `pump()` する。ゲームスレッドの
+  API は要求を積むだけになり、Event の展開・Container の解決・ボイスのスロット回収・Playing の終了
+  判定・状態のスナップショット取り込みはゲームスレッドから外れる。
+- **要求と終了判定の競合は起きない**: 要求の列は `EngineCore` の中にあり、`pump()` は同じロックの中で
+  「要求の解決 → 終了判定」をするので、まだ解決していない Playing を終わらせることはない
+  (9a-2 の申し送り)。
+- **ロックの持ち方**: ゲームスレッドの API 呼び出しは制御スレッドの `pump()` が終わるまで待つことが
+  ある (要求の解決と通知の処理の長さ、通常は数十 µs 以下)。停止・一時停止・エミッターの姿勢は
+  直接経路 (共有 atomic) なのでロックは本来要らないが、
+  今は転送の都合で全 API がロックを 1 回取る。頻度の高い API (姿勢の一括更新・生存確認・位置) を
+  ロックなしにするのは計測してから。
+- **非同期モードでの見え方の違い**: Playing は poll を待たずに制御スレッドが終わらせるので、
+  `is_playing_alive` が `false` になるのは `EventEnded` を受け取る前のことがある。
+  `stop_playing_many` の戻り値 (生きている数) も同様。
+- **プロファイラ** の読み口は `EngineCore` と共有の `Arc<Mutex<ProfilerHost>>`。`profiler_frame()` は
+  読み口をロックしたガード (`ProfilerFrameGuard`、`Deref<Target = ProfilerFrame>`) を返す。
+  `snapshot_builder()` はエンジンをロックしたビルダーを返す (`commit()` まで)。
+- **FFI**: `NeziaEngineConfig::update_mode` (`NEZIA_UPDATE_MODE_SYNC` = 0 / `ASYNC` = 1)。
+- **Unity**: `NeziaEngine.Initialize` は常に `nezia_engine_new_with_config` で、`update_mode = 1` にする。
+  `LateUpdate` の最後の `PollNotifications` が処理済みの通知を受け取り、制御スレッドを起こす。
+

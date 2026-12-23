@@ -15,6 +15,19 @@
 /// 既定の Playing (実行中の Event) の上限。
 pub const DEFAULT_MAX_PLAYING: usize = 4096;
 
+/// 制御側の処理 (`update()` と通知の処理) をどのスレッドで回すか
+/// (`docs/design/core/threading.md` の「制御スレッドと実行モード」)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateMode {
+    /// ゲームスレッドが自分で回す (`poll_notifications()` / `update()` の中で)。
+    /// エンジン専用のスレッドを既に持つ呼び出し側 (daemon など) 向け。
+    #[default]
+    Sync,
+    /// NEZIA が制御スレッドを起動して回す。ゲームスレッドの API は要求を積むだけになり、
+    /// `poll_notifications()` は処理済みの通知を受け取るだけになる。ゲームエンジン統合向け。
+    Async,
+}
+
 /// エンジン初期化時のキャパシティ設定。
 #[derive(Debug, Clone, Copy)]
 #[must_use]
@@ -32,6 +45,8 @@ pub struct EngineConfig {
     /// Playing は `post_event` 1 回ごとに 1 件使い、ボイスと遅延付きのアクションが
     /// すべて終わるまで保持される。
     pub max_playing: usize,
+    /// 制御側の処理を回すスレッド。既定は [`UpdateMode::Sync`]。
+    pub update_mode: UpdateMode,
 }
 
 impl EngineConfig {
@@ -63,6 +78,7 @@ impl Default for EngineConfig {
             max_physical_voices: crate::source::DEFAULT_MAX_PHYSICAL_VOICES,
             max_emitters: crate::emitter::DEFAULT_MAX_EMITTERS,
             max_playing: DEFAULT_MAX_PLAYING,
+            update_mode: UpdateMode::Sync,
         }
     }
 }

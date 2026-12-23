@@ -12,9 +12,9 @@ use crate::notification::Notification;
 
 use ringbuf::traits::Observer;
 
-use super::{COMMAND_RING_CAPACITY, SoundEngine};
+use super::{COMMAND_RING_CAPACITY, EngineCore};
 
-impl SoundEngine {
+impl EngineCore {
     /// エンジン起動以降に audio thread が処理した累積フレーム数 (per-channel sample count)。
     ///
     /// Unity の `Time.time` / 動画フレーム位置と相関を取って、録音 PCM とビデオの

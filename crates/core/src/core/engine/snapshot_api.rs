@@ -11,16 +11,17 @@ use crate::snapshot::{
     SnapshotId,
 };
 
-use super::SoundEngine;
+use super::EngineCore;
 
 /// Snapshot を宣言的に組み立てるビルダー。`commit()` で `SnapshotId` を発行する。
+/// ビルダーの間はエンジンの中身をロックしている (組み立てたらすぐ `commit()` する)。
 pub struct SnapshotBuilder<'a> {
-    engine: &'a mut SoundEngine,
+    engine: std::sync::MutexGuard<'a, EngineCore>,
     snapshot: Snapshot,
 }
 
 impl<'a> SnapshotBuilder<'a> {
-    pub(super) fn new(engine: &'a mut SoundEngine) -> Self {
+    pub(crate) fn new(engine: std::sync::MutexGuard<'a, EngineCore>) -> Self {
         Self {
             engine,
             snapshot: Snapshot::new(),
@@ -86,24 +87,12 @@ impl<'a> SnapshotBuilder<'a> {
     }
 
     /// Snapshot を registry に登録してハンドルを返す。`MAX_SNAPSHOTS` 超過時は `None`。
-    pub fn commit(self) -> Option<SnapshotId> {
+    pub fn commit(mut self) -> Option<SnapshotId> {
         self.engine.snapshot_registry.create(self.snapshot)
     }
 }
 
-impl SoundEngine {
-    /// Snapshot ビルダーを取得する。
-    ///
-    /// ```ignore
-    /// let s = engine.snapshot_builder()
-    ///     .set_bus_gain(bgm, 0.3)
-    ///     .set_bus_gain(sfx, 1.0)
-    ///     .commit()?;
-    /// ```
-    pub fn snapshot_builder(&mut self) -> SnapshotBuilder<'_> {
-        SnapshotBuilder::new(self)
-    }
-
+impl EngineCore {
     /// Snapshot を破棄する。進行中の補間 (適用済み) には影響しない
     /// (`ActiveSnapshot` は apply 時に値を確定済みのため)。
     pub fn destroy_snapshot(&mut self, id: SnapshotId) -> bool {

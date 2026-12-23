@@ -9,6 +9,7 @@ mod effect_alloc;
 mod effect_api;
 mod emitter_api;
 mod event_api;
+mod handle;
 mod live_params;
 mod metrics_api;
 mod notification_dispatch;
@@ -61,6 +62,8 @@ pub(crate) use source_state_cache::SourceSnapshot;
 use source_state_cache::{SourceStateCache, build_source_snapshots_buffer};
 
 pub use buffer_reader::BufferReader;
+pub use handle::{ProfilerFrameGuard, SoundEngine};
+pub use snapshot_api::SnapshotBuilder;
 
 /// コマンドリングバッファの容量。
 pub(super) const COMMAND_RING_CAPACITY: usize = 128;
@@ -70,7 +73,8 @@ pub(super) const COMMAND_RING_CAPACITY: usize = 128;
 /// drain ジッタ (フレーム落ちを含めて 〜500ms) を吸収できる余裕がある。
 pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 
-/// サウンドエンジン。メインスレッド側で保持し、コマンドを発行する。
+/// エンジンの中身 (制御側)。公開ハンドル [`SoundEngine`](crate::SoundEngine) が `Mutex` で包み、
+/// 同期モードではゲームスレッドが、非同期モードでは制御スレッドも呼ぶ。
 ///
 /// API は責務ごとに以下のサブモジュールへ分離されている:
 /// - [`buffer_api`] — バッファのロード・アンロード
@@ -88,7 +92,7 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`direct_api`] — 停止・一時停止の直接経路 (エミッター / Playing) と順序柵
 /// - [`control`] — フレーム単位コマンドバッファと制御側の解決 (`update()`)
 /// - [`notification_dispatch`] — `poll_notifications()` での通知の取り出し
-pub struct SoundEngine {
+pub(crate) struct EngineCore {
     /// コマンドリングバッファのプロデューサ側（制御側だけが送る: `control.rs`）。
     pub(super) command_producer: ringbuf::HeapProd<Command>,
     /// フレーム単位コマンドバッファ (ゲーム側が積み、`update()` が解決する) と、
@@ -109,8 +113,6 @@ pub struct SoundEngine {
     pub(super) emitter_shared: Arc<EmitterShared>,
     /// destroy したエミッターのボイスが尽きたことの通知 (サウンドスレッドが立てる)。
     pub(super) emitter_release: Arc<EmitterReleaseState>,
-    /// cpal のストリームハンドル。Drop 時に再生が停止される。
-    _stream: Stream,
     /// AudioBuffer のスロット管理。
     pub(super) buffer_pool: AudioBufferPool,
     /// Phase 3-1: Custom Attenuation Curve のレジストリ。
@@ -159,7 +161,10 @@ pub struct SoundEngine {
     /// M3 可視化: プロファイラの遅延確保状態 (読み口含む) と有効フラグ。
     /// `set_profiling_enabled(&self)` から確保するため Mutex で包む (メインスレッド専用、
     /// サウンドスレッドは触らない)。
-    pub(super) profiler_host: std::sync::Mutex<profiler::ProfilerHost>,
+    /// 公開ハンドル (`SoundEngine::profiler_frame`) と共有する。
+    pub(super) profiler_host: Arc<std::sync::Mutex<profiler::ProfilerHost>>,
+    /// 制御側が処理した通知 (ゲーム側が `poll_notifications()` で取り出す)。
+    pub(super) outbox: Vec<Notification>,
     pub(super) profiler_enabled: profiler::ProfilerEnabled,
     /// メインスレッド側の最新スナップショット（SoA）。
     /// `playing_position()` / `batch_playing_positions()` がここを参照する。
@@ -188,16 +193,12 @@ pub struct SoundEngine {
     pub(super) capture_ring_bytes: u64,
 }
 
-impl SoundEngine {
-    /// サウンドエンジンを初期化し、オーディオ再生を開始する。
-    /// デフォルトのキャパシティ (`EngineConfig::default()`) で動く。
-    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        Self::with_config(EngineConfig::default())
-    }
-
-    /// `EngineConfig` を指定してサウンドエンジンを初期化する。
-    /// 設定が `validate()` で弾かれた場合はそのエラーメッセージで失敗する。
-    pub fn with_config(config: EngineConfig) -> Result<Self, Box<dyn std::error::Error>> {
+impl EngineCore {
+    /// エンジンの中身を作り、オーディオ再生を開始する。cpal のストリームは別に返す
+    /// (`Stream` はスレッドをまたげないので、ゲーム側の `SoundEngine` が持つ)。
+    pub(crate) fn with_config(
+        config: &EngineConfig,
+    ) -> Result<(Self, Stream), Box<dyn std::error::Error>> {
         config.validate()?;
         let host = cpal::default_host();
         let device = host
@@ -365,7 +366,7 @@ impl SoundEngine {
 
         stream.play()?;
 
-        Ok(Self {
+        let core = Self {
             command_producer,
             control: control::ControlQueue::new(),
             notification_consumer,
@@ -375,7 +376,6 @@ impl SoundEngine {
             emitters: EmitterAllocator::with_capacity(config.max_emitters),
             emitter_shared,
             emitter_release,
-            _stream: stream,
             buffer_pool: AudioBufferPool::new(shared_buffers),
             curve_registry: CurveRegistry::new(shared_curves),
             snapshot_registry: SnapshotRegistry::new(shared_snapshots),
@@ -395,7 +395,8 @@ impl SoundEngine {
             compressor_owners: HashMap::new(),
             live_params,
             source_snapshots_output,
-            profiler_host: std::sync::Mutex::new(profiler_host),
+            profiler_host: Arc::new(std::sync::Mutex::new(profiler_host)),
+            outbox: Vec::with_capacity(256),
             profiler_enabled,
             source_state_cache: SourceStateCache::with_capacity(config.max_sources),
             device_channels: device_channels as u16,
@@ -405,6 +406,7 @@ impl SoundEngine {
             metrics,
             audio_thread_static_bytes,
             capture_ring_bytes,
-        })
+        };
+        Ok((core, stream))
     }
 }

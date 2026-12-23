@@ -9,7 +9,7 @@ use crate::command::Command;
 use crate::emitter::EmitterId;
 use crate::event::{ActionDef, EventAction, EventId, PlayingId, SoundAction};
 
-use super::SoundEngine;
+use super::EngineCore;
 
 /// `ActionDef` の `SoundId` を、サウンドスレッドのスロット番号に直す (`ANY_SOUND` は `u32::MAX`)。
 #[inline]
@@ -17,7 +17,7 @@ fn slot(sound: crate::sound_object::SoundId) -> u32 {
     sound.index
 }
 
-impl SoundEngine {
+impl EngineCore {
     /// Event を登録する。参照するサウンドオブジェクト・Snapshot・`PostEvent` の Event は
     /// 先に登録されていること。秒の値 (遅延・フェード・位置) が負や非有限、入れ子が
     /// [`MAX_EVENT_DEPTH`](crate::MAX_EVENT_DEPTH) 段を超える場合は `None`。

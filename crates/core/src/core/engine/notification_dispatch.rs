@@ -10,18 +10,16 @@ use ringbuf::traits::Consumer;
 use crate::entity::EntityId;
 use crate::notification::Notification;
 
-use super::SoundEngine;
+use super::EngineCore;
 
-impl SoundEngine {
-    /// 通知を取り出して `f` に渡す。ゲームループの毎フレーム末尾で呼ぶ。
-    /// 先頭で `update()` を呼ぶ (このフレームに積んだ再生などをサウンドスレッドへ送る)。
+impl EngineCore {
+    /// 制御側の 1 回分の処理 (`update()` + 通知の処理)。処理した通知は `outbox` に積み、
+    /// ゲーム側が [`SoundEngine::poll_notifications`](crate::SoundEngine::poll_notifications)
+    /// で取り出す。同期モードではその中で、非同期モードでは制御スレッドが呼ぶ。
     ///
-    /// 内部処理 (ボイスのスロット回収、ボイス起点 Send の解放、Playing の終了判定) は
-    /// `f` の中身に関わらず必ず行う。`f` は呼び出したスレッドで同期的に実行されるので、
-    /// 軽い処理に留めること。再生の終わりを知るには `EventEnded { playing }` を使う
-    /// (Playing ID → 処理の振り分けは呼び出し側が持つ)。
-    pub fn poll_notifications(&mut self, mut f: impl FnMut(Notification)) {
-        // 同期モードの制御側: このフレームに積んだ要求を先に解決する (発音に失敗した Playing は
+    /// 内部処理 (ボイスのスロット回収、ボイス起点 Send の解放、Playing の終了判定) はここで行う。
+    pub(crate) fn pump(&mut self) {
+        // 積まれた要求を先に解決する (発音に失敗した Playing は
         // ボイスを持たないので、下の終了判定で `EventEnded` になる)。
         self.update();
         // 0. Playing の実行済み数を先に読む。サウンドスレッドは通知を積んでから実行済み数を
@@ -39,7 +37,8 @@ impl SoundEngine {
             self.release_source_sends(voice);
             // ボイスは必ず Playing から生まれる (play_sound / post_event)。
             if let Some(playing) = self.playings.voice_ended(slot) {
-                f(Notification::VoiceEnded { playing, reason });
+                self.outbox
+                    .push(Notification::VoiceEnded { playing, reason });
             }
         });
 
@@ -51,17 +50,16 @@ impl SoundEngine {
         self.sound_objects.collect_garbage();
 
         // 2. 低頻度通知。メインで即時に出したもの (遅延なしの `Notify`) → 小リングの順。
-        for n in self.pending_notifications.drain(..) {
-            f(n);
-        }
+        self.outbox.append(&mut self.pending_notifications);
         while let Some(n) = self.notification_consumer.try_pop() {
-            f(n);
+            self.outbox.push(n);
         }
 
         // 2.5 終わった Playing (ボイスも遅延付きのアクションも片付いたもの)。原因 (ボイスの
         //     終了・Notify) より後に届ける。
-        self.playings
-            .collect_ended(&done, |playing| f(Notification::EventEnded { playing }));
+        self.playings.collect_ended(&done, |playing| {
+            self.outbox.push(Notification::EventEnded { playing });
+        });
         self.playing_done_scratch = done;
 
         // 3. ソース状態スナップショットを取り込む（AoS → SoA への詰め替え）。
@@ -69,6 +67,11 @@ impl SoundEngine {
             let snapshots = self.source_snapshots_output.output_buffer_mut();
             self.source_state_cache.refill_from(snapshots);
         }
+    }
+
+    /// 処理済みの通知を `out` (空であること) と入れ替えて取り出す (確保は互いに再利用する)。
+    pub(crate) fn take_notifications(&mut self, out: &mut Vec<Notification>) {
+        std::mem::swap(&mut self.outbox, out);
     }
 
     /// 終了したボイス起点の Send ハンドルを解放する (Wwise / FMOD 互換の
