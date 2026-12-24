@@ -159,16 +159,16 @@ func cmdPlay(env *Env, args []string) int {
 	if err != nil {
 		return env.fail(client.MapRPCError(err))
 	}
-	s := resp.GetSource()
-	sh := client.Handle{Index: s.GetIndex(), Generation: s.GetGeneration()}
-	env.Format.OK(env.Stdout, output.KV{Key: "source", Value: sh.String()})
+	p := resp.GetPlaying()
+	ph := client.Handle{Index: p.GetIndex(), Generation: p.GetGeneration()}
+	env.Format.OK(env.Stdout, output.KV{Key: "playing", Value: ph.String()})
 	return client.ExitOK
 }
 
 func cmdStop(env *Env, args []string) int {
 	fs := flag.NewFlagSet("stop", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
-	all := fs.Bool("all", false, "stop all sources")
+	all := fs.Bool("all", false, "stop all playings")
 	pos, err := parseAnywhere(fs, args)
 	if err != nil {
 		return client.ExitAppErr
@@ -195,14 +195,14 @@ func cmdStop(env *Env, args []string) int {
 			return env.fail(err)
 		}
 		resp, err := c.PD.Stop(ctx, &neziav1.StopRequest{
-			Source: &neziav1.SourceHandle{Index: h.Index, Generation: h.Generation},
+			Playing: &neziav1.PlayingHandle{Index: h.Index, Generation: h.Generation},
 		})
 		if err != nil {
 			return env.fail(client.MapRPCError(err))
 		}
 		accepted = resp.GetAccepted()
 	default:
-		return env.fail(&client.CodedError{Code: "INVALID_ARGUMENT", Msg: "usage: stop <source> | stop --all", Exit: client.ExitAppErr})
+		return env.fail(&client.CodedError{Code: "INVALID_ARGUMENT", Msg: "usage: stop <playing> | stop --all", Exit: client.ExitAppErr})
 	}
 
 	// accepted=false はコマンドキュー満杯 or 既に無効なハンドル (daemon.proto)。

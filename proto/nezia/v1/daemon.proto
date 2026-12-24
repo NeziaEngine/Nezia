@@ -8,7 +8,7 @@ syntax = "proto3";
 //
 // このファイルは 0.2.0 の Tier 1 (骨格) + Tier 2 の一部:
 // 0.2.0 の Tier 1 (骨格) + Tier 2 (LoadMixer / Clip-centric / Random Container /
-// SubscribeEvents) を含む。
+// SubscribeNotifications) を含む。
 package nezia.v1;
 
 import "nezia/v1/common.proto";
@@ -19,10 +19,10 @@ service PreviewDaemon {
   // オーディオファイルをロードしハンドルを返す。失敗時は gRPC エラーを返す。
   rpc LoadBuffer(LoadBufferRequest) returns (LoadBufferResponse);
 
-  // ボイスをマスターバスに再生し、制御用ハンドルを返す。
+  // バッファを再生し、Playing のハンドルを返す。
   rpc Play(PlayRequest) returns (PlayResponse);
 
-  // 指定ハンドルのボイスを停止する。
+  // 指定した Playing を停止する。
   rpc Stop(StopRequest) returns (StopResponse);
 
   // すべてのボイスを停止する。
@@ -39,7 +39,7 @@ service PreviewDaemon {
   // Random Container を生成する。children から再生ごとにランダムに 1 つ選ぶ。
   rpc CreateContainer(CreateContainerRequest) returns (CreateContainerResponse);
 
-  // Container から子を 1 つ選んで再生する。選択結果の source handle を返す。
+  // Container から子を 1 つ選んで再生する。Playing のハンドルを返す。
   rpc PlayContainer(PlayContainerRequest) returns (PlayResponse);
 
   // Container を破棄する。再生中の Source には影響しない。
@@ -50,11 +50,11 @@ service PreviewDaemon {
   // エンジン (再生系) には触れず、ハンドラ内のブロッキングタスクで完結する。
   rpc ComputePeaks(ComputePeaksRequest) returns (ComputePeaksResponse);
 
-  // エンジンイベントを購読する。接続中は daemon → client へ push し続ける。
-  // 購読開始「以降」のイベントのみが流れる (過去分のリプレイはしない)。
-  // 配信バッファが溢れた場合、遅い購読者はドロップされずに古いイベントを
-  // 取りこぼす (lagged)。取りこぼしは events_dropped で通知する。
-  rpc SubscribeEvents(SubscribeEventsRequest) returns (stream EngineEvent);
+  // エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
+  // push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
+  // 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
+  // (lagged)。取りこぼしは SubscriberLagged で通知する。
+  rpc SubscribeNotifications(SubscribeNotificationsRequest) returns (stream Notification);
 }
 
 message LoadBufferRequest {
@@ -133,11 +133,11 @@ message SourceSendDef {
   float gain = 3;
 }
 message PlayResponse {
-  SourceHandle source = 1;
+  PlayingHandle playing = 1;
 }
 
 message StopRequest {
-  SourceHandle source = 1;
+  PlayingHandle playing = 1;
 }
 message StopResponse {
   // コマンドが受理されたか。false はコマンドキュー満杯 or 既に無効なハンドル。
@@ -166,42 +166,162 @@ message PingResponse {
   string version = 1;
 }
 
-message SubscribeEventsRequest {}
+message SubscribeNotificationsRequest {
+  // 受け取る種類。空なら既定の種類 (頻度の高い CONTAINER_PICKED / VOICE_STARTED /
+  // VOICE_VIRTUALIZED / VOICE_RESTORED / LOOP_WRAPPED 以外)。SUBSCRIBER_LAGGED は常に届く。
+  repeated NotificationKind kinds = 1;
+}
 
-// エンジンイベント。core の `Event` enum のうち外部ツールに意味のあるものを
-// 変換して流す (コールバック token 等の内部表現は露出しない)。
-message EngineEvent {
-  oneof event {
-    SourceStoppedEvent source_stopped = 1;
-    PlayFailedEvent play_failed = 2;
-    StreamingUnderrunEvent streaming_underrun = 3;
-    CaptureOverflowEvent capture_overflow = 4;
-    SubscriberLaggedEvent subscriber_lagged = 5;
+// 通知の種類。値は core の `NotificationKind` (FFI の `NEZIA_NOTIFICATION_*`) + 1
+// (proto3 の 0 は未指定に使う)。
+enum NotificationKind {
+  NOTIFICATION_KIND_UNSPECIFIED = 0;
+  NOTIFICATION_KIND_VOICE_ENDED = 1;
+  NOTIFICATION_KIND_STREAMING_UNDERRUN = 2;
+  NOTIFICATION_KIND_CAPTURE_OVERFLOW = 3;
+  NOTIFICATION_KIND_EVENT_ENDED = 4;
+  NOTIFICATION_KIND_USER_NOTIFY = 5;
+  NOTIFICATION_KIND_EVENT_FAILED = 6;
+  NOTIFICATION_KIND_EVENT_STARTED = 7;
+  NOTIFICATION_KIND_PLAY_FAILED = 8;
+  NOTIFICATION_KIND_CONTAINER_PICKED = 9;
+  NOTIFICATION_KIND_SNAPSHOT_FADE_COMPLETED = 10;
+  NOTIFICATION_KIND_DEVICE_LOST = 11;
+  NOTIFICATION_KIND_VOICE_STARTED = 12;
+  NOTIFICATION_KIND_VOICE_VIRTUALIZED = 13;
+  NOTIFICATION_KIND_VOICE_RESTORED = 14;
+  NOTIFICATION_KIND_LOOP_WRAPPED = 15;
+}
+
+// エンジンからの通知。core の `Notification` と 1:1 (設計は docs/design/core/notification.md)。
+// 1 回の poll の中では「原因 → 結果」の順 (例: VoiceEnded → EventEnded) に届く。
+message Notification {
+  oneof kind {
+    VoiceEnded voice_ended = 1;
+    StreamingUnderrun streaming_underrun = 2;
+    CaptureOverflow capture_overflow = 3;
+    EventEnded event_ended = 4;
+    UserNotify user_notify = 5;
+    EventFailed event_failed = 6;
+    EventStarted event_started = 7;
+    PlayFailed play_failed = 8;
+    ContainerPicked container_picked = 9;
+    SnapshotFadeCompleted snapshot_fade_completed = 10;
+    DeviceLost device_lost = 11;
+    VoiceStarted voice_started = 12;
+    VoiceVirtualized voice_virtualized = 13;
+    VoiceRestored voice_restored = 14;
+    LoopWrapped loop_wrapped = 15;
+    // daemon 固有: この購読者が配信に追いつけず、直近の通知を取りこぼした。
+    SubscriberLagged subscriber_lagged = 100;
   }
 }
 
-// ソースが停止しハンドルが無効化された (自然終了 / Stop / StopAll のいずれも含む)。
-// core の `Event::SourceDespawned` に対応する。
-message SourceStoppedEvent {
-  SourceHandle source = 1;
+// ボイスの終了理由 (core の `EndReason`)。
+enum EndReason {
+  END_REASON_UNSPECIFIED = 0;
+  END_REASON_FINISHED = 1;   // 末尾まで再生した
+  END_REASON_STOPPED = 2;    // Stop / Event の Stop
+  END_REASON_STOP_ALL = 3;   // StopAll
+  END_REASON_FAILED = 4;     // サウンドスレッドで発音に失敗した
 }
 
-// 発音要求がボイス数上限で拒否された (core の `Event::PlayFailed`)。
-message PlayFailedEvent {}
+// 制御側で発音に失敗した理由 (core の `PlayFailReason`)。
+enum PlayFailReason {
+  PLAY_FAIL_REASON_UNSPECIFIED = 0;
+  PLAY_FAIL_REASON_SOUND_UNAVAILABLE = 1;  // サウンドが登録解除された
+  PLAY_FAIL_REASON_BUFFER_UNLOADED = 2;    // バッファが解放済み
+  PLAY_FAIL_REASON_VOICE_LIMIT = 3;        // ボイスの上限
+}
+
+// Event のアクションを実行できなかった理由 (core の `EventFailReason`)。
+enum EventFailReason {
+  EVENT_FAIL_REASON_UNSPECIFIED = 0;
+  EVENT_FAIL_REASON_TIMED_ACTION_OVERFLOW = 1;  // 時刻付きアクションの表が満杯
+}
+
+// Playing のボイスが 1 つ終わった。
+message VoiceEnded {
+  PlayingHandle playing = 1;
+  EndReason reason = 2;
+}
 
 // ストリーミング再生のデコードが再生に追いつかなかった。
-message StreamingUnderrunEvent {
+message StreamingUnderrun {
   BufferId buffer = 1;
 }
 
 // マスターキャプチャのリングが溢れてサンプルを取りこぼした。
-message CaptureOverflowEvent {
+message CaptureOverflow {
   uint32 dropped_samples = 1;
 }
 
-// この購読者が配信に追いつけず、直近のイベントを取りこぼした。
-message SubscriberLaggedEvent {
-  uint64 events_dropped = 1;
+// Playing が終わった (ボイスも遅延付きのアクションもすべて片付いた)。ハンドルは無効になる。
+message EventEnded {
+  PlayingHandle playing = 1;
+}
+
+// Event の Notify アクションが実行された。
+message UserNotify {
+  PlayingHandle playing = 1;
+  uint32 tag = 2;
+}
+
+// Event のアクションを実行できなかった。
+message EventFailed {
+  PlayingHandle playing = 1;
+  EventFailReason reason = 2;
+}
+
+// Playing の処理が始まった。受け付けた Playing には必ず EventStarted → … → EventEnded が届く。
+message EventStarted {
+  PlayingHandle playing = 1;
+}
+
+// 制御側でボイスを作れなかった。
+message PlayFailed {
+  PlayingHandle playing = 1;
+  PlayFailReason reason = 2;
+}
+
+// Container が子を選んだ。index は登録時の子の配列の何番目か (入れ子なら外側から順に届く)。
+message ContainerPicked {
+  PlayingHandle playing = 1;
+  uint32 index = 2;
+}
+
+// Snapshot のフェードが終わった (即時適用を含む。中断された Snapshot には届かない)。
+message SnapshotFadeCompleted {
+  SnapshotHandle snapshot = 1;
+}
+
+// 出力デバイスが失われた。以後は音が出ない。
+message DeviceLost {}
+
+// Playing のボイスが鳴り始めた。
+message VoiceStarted {
+  PlayingHandle playing = 1;
+}
+
+// Playing のボイスが仮想化された (ボイス数の上限で、ミックスされなくなった)。
+message VoiceVirtualized {
+  PlayingHandle playing = 1;
+}
+
+// 仮想化されていたボイスが、またミックスされるようになった。
+message VoiceRestored {
+  PlayingHandle playing = 1;
+}
+
+// ループするボイスが先頭に戻った。count は前回の通知から戻った回数。
+message LoopWrapped {
+  PlayingHandle playing = 1;
+  uint32 count = 2;
+}
+
+// この購読者が配信に追いつけず、直近の通知を取りこぼした。
+message SubscriberLagged {
+  uint64 notifications_dropped = 1;
 }
 
 // ── LoadMixer ─────────────────────────────────────────────────────────────

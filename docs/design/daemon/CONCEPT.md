@@ -125,7 +125,7 @@ gRPC は **`nezia-cli` ↔ daemon の内部プロトコル**。外部フロン�
 
 - スキーマ駆動 (`.proto`) で daemon / cli 間の API が型レベルで一元管理される。
   breaking change が PR 段階で見える。
-- gRPC のストリーミング RPC が **Event の push** に自然に乗る (独自フレーミング不要)。
+- gRPC のストリーミング RPC が **Notification の push** に自然に乗る (独自フレーミング不要)。
   cli はこれを受けて `nezia-cli subscribe` の stdout ストリームとして外部フロントへ中継する。
 - **gRPC を外部フロントに露出しない**ことで、`Grpc.Net.Client` の Unity Mono 互換性や
   HTTP/2 サポートといった懸念が**そもそも発生しない** (gRPC を話すのは Rust の cli だけ)。
@@ -142,7 +142,7 @@ gRPC は **`nezia-cli` ↔ daemon の内部プロトコル**。外部フロン�
 | 種別 | 用途 | 例 |
 |---|---|---|
 | Unary RPC | 単発リクエスト / レスポンス | `LoadBuffer`, `Play`, `Stop`, `LoadMixer` |
-| Server-streaming RPC | daemon → cli の継続的 push (cli が stdout へ中継) | `SubscribeEvents` (`SourceFinished` / `Error` 等) |
+| Server-streaming RPC | daemon → cli の継続的 push (cli が stdout へ中継) | `SubscribeNotifications` (core の `Notification` と 1:1) |
 | (将来) Bidi-streaming | 双方向制御が必要になった場合に検討 | — |
 
 Client-streaming は当面用途なし。
@@ -278,6 +278,9 @@ Phase 4-α / Phase 4-3 を参照。0.2.0 の到達目標は **Unity IP-6 Asset P
 - [x] Clip-centric パラメータ反映 (`PlayRequest.clip` — priority / spatial / source effect chain / source send。custom attenuation curve も #62 で対応)
 - [x] Random Container プレビュー (`CreateContainer` / `PlayContainer` / `DestroyContainer`)
 - [x] `SubscribeEvents` (SourceStopped / PlayFailed / StreamingUnderrun / CaptureOverflow)
+  → 0.3.x (項目 10-3) で `SubscribeNotifications` に改名し、core の `Notification` 15 種類を
+  1:1 で配信する。購読者は `kinds` で種類を選ぶ (空 = 既定の種類)。daemon のエンジンは全種類を
+  出し、購読者ごとに絞り込む。`Play` / `Stop` のハンドルは `SourceHandle` → `PlayingHandle`
 
 0.2.0 で実装しないもの:
 - 共有メモリ telemetry (Phase 4-3 で追加)

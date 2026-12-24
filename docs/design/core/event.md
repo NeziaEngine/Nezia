@@ -22,7 +22,7 @@
 >   ラッパーが通知 (`EVENT_ENDED`) を Playing → Source の表で振り分けて受け取る (終了コールバックを廃止)。
 >   あわせて core 側の漏れを直した: エフェクトの取り付け先 `EffectTarget::Playing`、プロファイラの行に
 >   Playing の index。daemon は 9d-2 で新 API に追従済みで、proto の改名 (`SourceHandle` →
->   Playing、`SubscribeEvents` → `SubscribeNotifications`) と Event 系の通知の配信は項目 10 で行う
+>   `PlayingHandle`、`SubscribeEvents` → `SubscribeNotifications`) と Event 系の通知の配信は項目 10-3 で済
 
 **Event** はゲームが呼ぶ **アクションのリスト**。ゲームはエミッター上で Event を呼び、
 Event が決められた種類のアクションを実行する (Wwise 型、

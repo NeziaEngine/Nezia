@@ -172,6 +172,20 @@ impl NotificationKind {
         matches!(self, Self::VoiceEnded | Self::EventEnded)
     }
 
+    /// 既定で購読する種類か。頻度の高いもの (`ContainerPicked` とボイスの状態 4 種) は
+    /// 既定では購読しない。
+    #[must_use]
+    pub const fn is_default_enabled(self) -> bool {
+        !matches!(
+            self,
+            Self::ContainerPicked
+                | Self::VoiceStarted
+                | Self::VoiceVirtualized
+                | Self::VoiceRestored
+                | Self::LoopWrapped
+        )
+    }
+
     #[inline]
     pub(crate) const fn bit(self) -> u64 {
         1u64 << self as u8
@@ -377,6 +391,13 @@ mod tests {
             NotificationKind::from_u8(NotificationKind::ALL.len() as u8),
             None
         );
+        for k in NotificationKind::ALL {
+            assert_eq!(
+                NotificationMask::DEFAULT & k.bit() != 0,
+                k.is_default_enabled(),
+                "{k:?}"
+            );
+        }
 
         let m = NotificationMask::new();
         let picked = Notification::ContainerPicked {

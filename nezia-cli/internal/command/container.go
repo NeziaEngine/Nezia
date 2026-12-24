@@ -105,9 +105,9 @@ func cmdContainerPlay(env *Env, args []string) int {
 	if err != nil {
 		return env.fail(client.MapRPCError(err))
 	}
-	s := resp.GetSource()
-	sh := client.Handle{Index: s.GetIndex(), Generation: s.GetGeneration()}
-	env.Format.OK(env.Stdout, output.KV{Key: "source", Value: sh.String()})
+	p := resp.GetPlaying()
+	ph := client.Handle{Index: p.GetIndex(), Generation: p.GetGeneration()}
+	env.Format.OK(env.Stdout, output.KV{Key: "playing", Value: ph.String()})
 	return client.ExitOK
 }
 

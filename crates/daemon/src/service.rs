@@ -10,17 +10,16 @@ use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
 
 use crate::engine::{EngineError, EngineHandle, PlayReply};
-use crate::proto::v1::engine_event;
+use crate::proto::v1 as pb;
+use crate::proto::v1::notification::Kind;
 use crate::proto::v1::preview_daemon_server::PreviewDaemon;
 use crate::proto::v1::{
-    BufferId as ProtoBufferId, BusHandle as ProtoBusHandle, CaptureOverflowEvent,
-    ComputePeaksRequest, ComputePeaksResponse, ContainerHandle as ProtoContainerHandle,
-    CreateContainerRequest, CreateContainerResponse, DestroyContainerRequest,
-    DestroyContainerResponse, EngineEvent, LoadBufferRequest, LoadBufferResponse, LoadMixerRequest,
-    LoadMixerResponse, NamedBus, PingRequest, PingResponse, PlayContainerRequest, PlayFailedEvent,
-    PlayRequest, PlayResponse, SourceHandle as ProtoSourceHandle, SourceStoppedEvent,
-    StopAllRequest, StopAllResponse, StopRequest, StopResponse, StreamingUnderrunEvent,
-    SubscribeEventsRequest, SubscriberLaggedEvent,
+    BufferId as ProtoBufferId, BusHandle as ProtoBusHandle, ComputePeaksRequest,
+    ComputePeaksResponse, ContainerHandle as ProtoContainerHandle, CreateContainerRequest,
+    CreateContainerResponse, DestroyContainerRequest, DestroyContainerResponse, LoadBufferRequest,
+    LoadBufferResponse, LoadMixerRequest, LoadMixerResponse, NamedBus, PingRequest, PingResponse,
+    PlayContainerRequest, PlayRequest, PlayResponse, PlayingHandle, StopAllRequest,
+    StopAllResponse, StopRequest, StopResponse, SubscribeNotificationsRequest,
 };
 
 pub struct PreviewService {
@@ -60,60 +59,111 @@ fn from_proto_buffer(id: &ProtoBufferId) -> nezia_core::BufferId {
     }
 }
 
-/// proto の `SourceHandle` は 0.3.x から Playing ID を運ぶ (proto の改名は 9d-3)。
-fn to_proto_source(id: nezia_core::PlayingId) -> ProtoSourceHandle {
-    ProtoSourceHandle {
+fn to_proto_playing(id: nezia_core::PlayingId) -> PlayingHandle {
+    PlayingHandle {
         index: id.index,
         generation: id.generation,
     }
 }
 
-fn from_proto_source(handle: &ProtoSourceHandle) -> nezia_core::PlayingId {
+fn from_proto_playing(handle: &PlayingHandle) -> nezia_core::PlayingId {
     nezia_core::PlayingId {
         index: handle.index,
         generation: handle.generation,
     }
 }
 
-/// core の通知を proto へ変換する。
-///
-/// `VoiceEnded` は理由が `Failed` なら `PlayFailed`、それ以外は `SourceStopped` に写す
-/// (proto の名前は 0.3.x 後半で `SubscribeNotifications` 系に改名予定)。
-fn to_proto_event(n: nezia_core::Notification) -> Option<engine_event::Event> {
-    use nezia_core::{EndReason, Notification};
+/// proto の `NotificationKind` の値 (core の値 + 1) を core の種類にする。
+fn from_proto_kind(v: i32) -> Option<nezia_core::NotificationKind> {
+    u8::try_from(v.checked_sub(1)?)
+        .ok()
+        .and_then(nezia_core::NotificationKind::from_u8)
+}
+
+/// 購読者が受け取る種類のビット (core の `NotificationKind` の値)。空なら既定の種類。
+/// 未知の種類 (未指定の 0 を含む) があれば、その値を `Err` で返す。
+fn subscription_mask(kinds: &[i32]) -> Result<u32, i32> {
+    if kinds.is_empty() {
+        return Ok(nezia_core::NotificationKind::ALL
+            .iter()
+            .filter(|k| k.is_default_enabled())
+            .fold(0, |m, k| m | 1 << *k as u8));
+    }
+    kinds.iter().try_fold(0u32, |m, &v| {
+        from_proto_kind(v).map(|k| m | 1 << k as u8).ok_or(v)
+    })
+}
+
+/// core の通知を proto へ変換する (1:1)。
+fn to_proto_notification(n: nezia_core::Notification) -> Kind {
+    use nezia_core::{EndReason, EventFailReason, Notification as N, PlayFailReason};
+    let playing = |p| Some(to_proto_playing(p));
     match n {
-        Notification::VoiceEnded {
-            reason: EndReason::Failed,
-            ..
-        } => Some(engine_event::Event::PlayFailed(PlayFailedEvent {})),
-        Notification::VoiceEnded { playing, .. } => {
-            Some(engine_event::Event::SourceStopped(SourceStoppedEvent {
-                source: Some(to_proto_source(playing)),
-            }))
+        N::VoiceEnded { playing: p, reason } => Kind::VoiceEnded(pb::VoiceEnded {
+            playing: playing(p),
+            reason: match reason {
+                EndReason::Finished => pb::EndReason::Finished,
+                EndReason::Stopped => pb::EndReason::Stopped,
+                EndReason::StopAll => pb::EndReason::StopAll,
+                EndReason::Failed => pb::EndReason::Failed,
+            } as i32,
+        }),
+        N::StreamingUnderrun { buffer } => Kind::StreamingUnderrun(pb::StreamingUnderrun {
+            buffer: Some(to_proto_buffer(buffer)),
+        }),
+        N::CaptureOverflow { dropped_samples } => {
+            Kind::CaptureOverflow(pb::CaptureOverflow { dropped_samples })
         }
-        Notification::StreamingUnderrun { buffer } => Some(engine_event::Event::StreamingUnderrun(
-            StreamingUnderrunEvent {
-                buffer: Some(to_proto_buffer(buffer)),
-            },
-        )),
-        Notification::CaptureOverflow { dropped_samples } => {
-            Some(engine_event::Event::CaptureOverflow(CaptureOverflowEvent {
-                dropped_samples,
-            }))
-        } // daemon はまだ Event を呼ばない (9d-3 で proto に載せる)。
-        // Event 系の通知の配信は proto の改名 (項目 10-3) で行う。
-        Notification::EventEnded { .. }
-        | Notification::UserNotify { .. }
-        | Notification::EventFailed { .. }
-        | Notification::EventStarted { .. }
-        | Notification::PlayFailed { .. }
-        | Notification::ContainerPicked { .. }
-        | Notification::SnapshotFadeCompleted { .. }
-        | Notification::DeviceLost
-        | Notification::VoiceStarted { .. }
-        | Notification::VoiceVirtualized { .. }
-        | Notification::VoiceRestored { .. }
-        | Notification::LoopWrapped { .. } => None,
+        N::EventEnded { playing: p } => Kind::EventEnded(pb::EventEnded {
+            playing: playing(p),
+        }),
+        N::UserNotify { playing: p, tag } => Kind::UserNotify(pb::UserNotify {
+            playing: playing(p),
+            tag,
+        }),
+        N::EventFailed { playing: p, reason } => Kind::EventFailed(pb::EventFailed {
+            playing: playing(p),
+            reason: match reason {
+                EventFailReason::TimedActionOverflow => pb::EventFailReason::TimedActionOverflow,
+            } as i32,
+        }),
+        N::EventStarted { playing: p } => Kind::EventStarted(pb::EventStarted {
+            playing: playing(p),
+        }),
+        N::PlayFailed { playing: p, reason } => Kind::PlayFailed(pb::PlayFailed {
+            playing: playing(p),
+            reason: match reason {
+                PlayFailReason::SoundUnavailable => pb::PlayFailReason::SoundUnavailable,
+                PlayFailReason::BufferUnloaded => pb::PlayFailReason::BufferUnloaded,
+                PlayFailReason::VoiceLimit => pb::PlayFailReason::VoiceLimit,
+            } as i32,
+        }),
+        N::ContainerPicked { playing: p, index } => Kind::ContainerPicked(pb::ContainerPicked {
+            playing: playing(p),
+            index,
+        }),
+        N::SnapshotFadeCompleted { snapshot } => {
+            Kind::SnapshotFadeCompleted(pb::SnapshotFadeCompleted {
+                snapshot: Some(pb::SnapshotHandle {
+                    index: snapshot.index,
+                    generation: snapshot.generation,
+                }),
+            })
+        }
+        N::DeviceLost => Kind::DeviceLost(pb::DeviceLost {}),
+        N::VoiceStarted { playing: p } => Kind::VoiceStarted(pb::VoiceStarted {
+            playing: playing(p),
+        }),
+        N::VoiceVirtualized { playing: p } => Kind::VoiceVirtualized(pb::VoiceVirtualized {
+            playing: playing(p),
+        }),
+        N::VoiceRestored { playing: p } => Kind::VoiceRestored(pb::VoiceRestored {
+            playing: playing(p),
+        }),
+        N::LoopWrapped { playing: p, count } => Kind::LoopWrapped(pb::LoopWrapped {
+            playing: playing(p),
+            count,
+        }),
     }
 }
 
@@ -156,7 +206,7 @@ impl PreviewDaemon for PreviewService {
             .map_err(map_engine_error)?
         {
             PlayReply::Source(Some(id)) => Ok(Response::new(PlayResponse {
-                source: Some(to_proto_source(id)),
+                playing: Some(to_proto_playing(id)),
             })),
             PlayReply::Source(None) => Err(Status::resource_exhausted(
                 "could not spawn source (invalid buffer or voice capacity reached)",
@@ -197,13 +247,13 @@ impl PreviewDaemon for PreviewService {
     }
 
     async fn stop(&self, request: Request<StopRequest>) -> Result<Response<StopResponse>, Status> {
-        let source = request
+        let playing = request
             .into_inner()
-            .source
+            .playing
             .as_ref()
-            .map(from_proto_source)
-            .ok_or_else(|| Status::invalid_argument("source is required"))?;
-        let accepted = self.engine.stop(source).await.map_err(map_engine_error)?;
+            .map(from_proto_playing)
+            .ok_or_else(|| Status::invalid_argument("playing is required"))?;
+        let accepted = self.engine.stop(playing).await.map_err(map_engine_error)?;
         Ok(Response::new(StopResponse { accepted }))
     }
 
@@ -305,7 +355,7 @@ impl PreviewDaemon for PreviewService {
             .map_err(map_engine_error)?
         {
             PlayReply::Source(Some(id)) => Ok(Response::new(PlayResponse {
-                source: Some(to_proto_source(id)),
+                playing: Some(to_proto_playing(id)),
             })),
             PlayReply::Source(None) => Err(Status::resource_exhausted(
                 "could not play container (stale handle, invalid child, or voice capacity)",
@@ -339,32 +389,34 @@ impl PreviewDaemon for PreviewService {
         Ok(Response::new(DestroyContainerResponse { destroyed }))
     }
 
-    type SubscribeEventsStream = Pin<Box<dyn Stream<Item = Result<EngineEvent, Status>> + Send>>;
+    type SubscribeNotificationsStream =
+        Pin<Box<dyn Stream<Item = Result<pb::Notification, Status>> + Send>>;
 
-    async fn subscribe_events(
+    async fn subscribe_notifications(
         &self,
-        _request: Request<SubscribeEventsRequest>,
-    ) -> Result<Response<Self::SubscribeEventsStream>, Status> {
-        let mut rx = self.engine.subscribe_events();
+        request: Request<SubscribeNotificationsRequest>,
+    ) -> Result<Response<Self::SubscribeNotificationsStream>, Status> {
+        let mask = subscription_mask(&request.into_inner().kinds)
+            .map_err(|v| Status::invalid_argument(format!("unknown notification kind {v}")))?;
+        let mut rx = self.engine.subscribe_notifications();
         // broadcast → gRPC ストリームへの中継タスク。クライアント切断で
         // mpsc の send が失敗し、タスクは自然に終了する。
-        let (tx, out) = tokio::sync::mpsc::channel::<Result<EngineEvent, Status>>(64);
+        let (tx, out) = tokio::sync::mpsc::channel::<Result<pb::Notification, Status>>(64);
         tokio::spawn(async move {
             loop {
-                let item = match rx.recv().await {
-                    Ok(ev) => match to_proto_event(ev) {
-                        Some(event) => EngineEvent { event: Some(event) },
-                        None => continue,
-                    },
+                let kind = match rx.recv().await {
+                    Ok(n) if mask & (1 << n.kind() as u8) != 0 => to_proto_notification(n),
+                    Ok(_) => continue,
                     // 購読者が配信に追いつけなかった: 取りこぼし数を通知して継続。
-                    Err(broadcast::error::RecvError::Lagged(n)) => EngineEvent {
-                        event: Some(engine_event::Event::SubscriberLagged(
-                            SubscriberLaggedEvent { events_dropped: n },
-                        )),
-                    },
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        Kind::SubscriberLagged(pb::SubscriberLagged {
+                            notifications_dropped: n,
+                        })
+                    }
                     // エンジンスレッド終了 → ストリームを閉じる。
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
+                let item = pb::Notification { kind: Some(kind) };
                 if tx.send(Ok(item)).await.is_err() {
                     break; // クライアント切断。
                 }
@@ -401,4 +453,76 @@ fn compute_peak_bins(samples: &[i16], channels: usize, bins: usize) -> Vec<f32> 
         *p = p.min(1.0);
     }
     peaks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nezia_core::{EndReason, Notification as N, NotificationKind, PlayingId};
+
+    const P: PlayingId = PlayingId {
+        index: 3,
+        generation: 7,
+    };
+
+    #[test]
+    fn proto_kinds_are_core_kinds_plus_one() {
+        assert_eq!(
+            from_proto_kind(pb::NotificationKind::Unspecified as i32),
+            None
+        );
+        assert_eq!(
+            from_proto_kind(pb::NotificationKind::VoiceEnded as i32),
+            Some(NotificationKind::VoiceEnded)
+        );
+        assert_eq!(
+            from_proto_kind(pb::NotificationKind::LoopWrapped as i32),
+            Some(NotificationKind::LoopWrapped)
+        );
+        for k in NotificationKind::ALL {
+            assert_eq!(from_proto_kind(k as i32 + 1), Some(k));
+        }
+        assert_eq!(
+            from_proto_kind(NotificationKind::ALL.len() as i32 + 1),
+            None
+        );
+    }
+
+    #[test]
+    fn empty_subscription_means_the_default_kinds() {
+        let m = subscription_mask(&[]).unwrap();
+        assert_ne!(m & 1 << NotificationKind::EventEnded as u8, 0);
+        assert_eq!(m & 1 << NotificationKind::LoopWrapped as u8, 0);
+
+        let m = subscription_mask(&[pb::NotificationKind::LoopWrapped as i32]).unwrap();
+        assert_eq!(m, 1 << NotificationKind::LoopWrapped as u8);
+        assert!(subscription_mask(&[999]).is_err());
+        assert!(subscription_mask(&[0]).is_err(), "未指定は拒否する");
+    }
+
+    #[test]
+    fn notifications_map_one_to_one() {
+        let n = to_proto_notification(N::VoiceEnded {
+            playing: P,
+            reason: EndReason::StopAll,
+        });
+        let Kind::VoiceEnded(v) = n else {
+            panic!("{n:?}")
+        };
+        assert_eq!(v.playing, Some(to_proto_playing(P)));
+        assert_eq!(v.reason, pb::EndReason::StopAll as i32);
+
+        let n = to_proto_notification(N::LoopWrapped {
+            playing: P,
+            count: 5,
+        });
+        assert!(matches!(
+            n,
+            Kind::LoopWrapped(pb::LoopWrapped { count: 5, .. })
+        ));
+        assert!(matches!(
+            to_proto_notification(N::DeviceLost),
+            Kind::DeviceLost(_)
+        ));
+    }
 }

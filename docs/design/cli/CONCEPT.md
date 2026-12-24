@@ -122,17 +122,17 @@ nezia-core/
 nezia-cli ping                                  # 疎通 + バージョン照合
 nezia-cli load <path>                           # → LoadBuffer
 nezia-cli play <buffer> [--volume 1.0] [--pitch 1.0] [--loop]
-nezia-cli stop <source> | stop --all
+nezia-cli stop <playing> | stop --all
 nezia-cli daemon start|stop|status              # ヘッドレスセッション管理
 nezia-cli batch                                 # stdin 常駐モード
 nezia-cli schema                                # 全コマンド仕様の機械可読出力
-nezia-cli subscribe                             # (Tier 2) イベント JSONL ストリーム
+nezia-cli subscribe [--kinds a,b]               # (Tier 2) 通知 JSONL ストリーム
 nezia-cli mixer load <path> / bus list          # (Tier 2)
 ```
 
 - RPC への写像は薄く保ち、cli 独自のロジック (リトライ・キャッシュ等) は持たない。
   例外は `daemon` / `batch` / `schema` の 3 つで、これらは front door としての付加価値。
-- ハンドル (`BufferId` / `SourceHandle` の `{index, generation}`) は
+- ハンドル (`BufferId` / `PlayingHandle` の `{index, generation}`) は
   **`<index>-<generation>`** 形式の短い文字列に畳む (例: `3-1`)。
   トークンが短く、コピーで往復可能。
 
@@ -146,7 +146,7 @@ $ nezia-cli load /path/to/explosion.wav
 {"ok":true,"buffer":"3-1"}
 
 $ nezia-cli play 3-1 --volume 0.8
-{"ok":true,"source":"12-4"}
+{"ok":true,"playing":"12-4"}
 
 $ nezia-cli play 99-0
 {"ok":false,"error":{"code":"INVALID_HANDLE","msg":"buffer 99-0 not found"}}
@@ -163,7 +163,8 @@ err INVALID_HANDLE: buffer 99-0 not found
 
 共通ルール:
 
-- **1 メッセージ = 1 行**。ストリーム (`subscribe`) は 1 イベント 1 行の JSONL。
+- **1 メッセージ = 1 行**。ストリーム (`subscribe`) は 1 通知 1 行の JSONL
+  (例: `{"ok":true,"notification":"voice_ended","playing":"12-4","reason":"finished"}`)。
 - 成功形は `{"ok":true, ...}`、失敗形は `{"ok":false,"error":{"code","msg"}}` に統一。
 - 診断・ログの類は stderr へ。stdout は契約された出力のみ (パイプ・パースを汚さない)。
 
@@ -197,7 +198,7 @@ $ nezia-cli batch
 load /path/to/explosion.wav          ← stdin
 {"ok":true,"buffer":"3-1"}           ← stdout
 play 3-1 --pitch 1.2
-{"ok":true,"source":"12-4"}
+{"ok":true,"playing":"12-4"}
 ```
 
 - プロセス起動と gRPC 接続を 1 回に抑え、「調整して聴き直す」反復を高速化する。

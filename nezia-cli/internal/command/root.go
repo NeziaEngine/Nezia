@@ -31,12 +31,12 @@ Commands:
   peaks <path> [--bins n]    波形ピーク列を計算する (Editor の波形表示用)
       --streaming            ストリーミングバッファとしてロード (長尺 BGM 向け、即応答)
       --buffer-seconds <f>   ストリーミングリング容量の目安 (省略 = daemon 既定)
-  play <buffer> [flags]      buffer を再生し source handle を返す
+  play <buffer> [flags]      buffer を再生し playing handle を返す
       --volume <f> --pitch <f> --loop
       --bus <name>           出力先バス (mixer load の論理名、省略 = Master)
       --clip <file.json>     クリップ音響パラメータ (優先度/3D/effects/sends)
-  stop <source>              source を停止する
-  stop --all                 全 source を停止する
+  stop <playing>             playing (再生 1 回分) を停止する
+  stop --all                 全 playing を停止する
   daemon start                ヘッドレス daemon を起動 (pid/port を返す)
   daemon stop [--pid n]      daemon を停止 (省略時は自動検出)
   daemon status [--pid n]    daemon の稼働状況を取得
@@ -44,7 +44,8 @@ Commands:
   container create <buf...>  Random Container を生成 (play ごとにランダム選択)
   container play <c> [flags] container から 1 つ選んで再生 (--volume 等は play と同じ)
   container destroy <c>      container を破棄
-  subscribe                  エンジンイベントを JSONL でストリーム受信
+  subscribe [--kinds a,b]    エンジンの通知を JSONL でストリーム受信
+                             (--kinds 省略 = 既定の種類。例: voice_started,loop_wrapped)
   batch                      stdin から 1 行 1 コマンドを読み常駐実行
   schema                     全コマンド仕様を機械可読 JSON で出力
   version                    cli 自身のバージョン
@@ -174,7 +175,7 @@ func Dispatch(env *Env, name string, args []string) int {
 	case "mixer":
 		return cmdMixer(env, args)
 	case "subscribe":
-		return cmdSubscribe(env)
+		return cmdSubscribe(env, args)
 	case "schema":
 		return cmdSchema(env)
 	case "version":

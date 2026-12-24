@@ -61,8 +61,8 @@ Sound Dictionary (ハッシュ値でソートした配列 + 二分探索) に一
 「イベント」という語はミドルウェアごとに意味が異なる (FMOD の Event は再生できる
 音のオブジェクトで、むしろ CRI の Cue に近い)。NEZIA では **Event = ゲームが呼ぶ
 アクションのリスト**、**Notification = エンジンからの通知** と使い分ける。
-現行コードの通知型 `Event` (`event` モジュール / イベントリング / `SubscribeEvents`) は
-0.3.x で `Notification` に改名する。
+0.2.x の通知型 `Event` (`event` モジュール / イベントリング / daemon の `SubscribeEvents`) は
+0.3.x で `Notification` (daemon は `SubscribeNotifications`) に改名した。
 
 #### 方針
 
