@@ -306,3 +306,56 @@ fn notification_subscription_and_event_started() {
         nezia_engine_free(engine);
     }
 }
+
+#[test]
+fn names_register_and_post() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        let c = clip(engine, 480, false);
+        let entry = NeziaNameEntry {
+            name: 0x1234,
+            kind: NEZIA_NAMED_SOUND,
+            index: c.index,
+            generation: c.generation,
+        };
+        let mut failed = 0;
+        let null = std::ptr::null_mut();
+        assert_eq!(
+            nezia_names_register(engine, &entry, 1, null),
+            NeziaResult::Ok
+        );
+        assert_eq!(
+            nezia_names_register(engine, &entry, 1, &mut failed),
+            NeziaResult::InvalidArgument
+        );
+        assert_eq!(failed, 0x1234);
+        // サウンドのハンドルは Event としては無効。
+        let wrong = NeziaNameEntry {
+            name: 0x5678,
+            kind: NEZIA_NAMED_EVENT,
+            ..entry
+        };
+        assert_eq!(
+            nezia_names_register(engine, &wrong, 1, &mut failed),
+            NeziaResult::InvalidHandle
+        );
+        assert_eq!(failed, 0x5678);
+
+        let g = nezia_engine_global_emitter(engine);
+        let ok = nezia_event_post_by_name(engine, 0x1234, g);
+        let unknown = nezia_event_post_by_name(engine, 0x9999, g);
+        let got = poll_until(engine, |g| {
+            [ok, unknown]
+                .iter()
+                .all(|&p| position(g, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some())
+        });
+        assert!(position(&got, NEZIA_NOTIFICATION_VOICE_ENDED, ok).is_some());
+        assert!(position(&got, NEZIA_NOTIFICATION_EVENT_FAILED, ok).is_none());
+        let f = position(&got, NEZIA_NOTIFICATION_EVENT_FAILED, unknown).expect("EVENT_FAILED");
+        assert_eq!(got[f].reason, 1);
+        nezia_engine_free(engine);
+    }
+}

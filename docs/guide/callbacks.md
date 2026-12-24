@@ -33,7 +33,7 @@ core を直接使う場合のみ自前のループに組み込むこと。
 | `EventEnded { playing }` | Playing が終わった（ボイスも遅延付きのアクションもすべて片付いた）|
 | `VoiceEnded { playing, reason }` | Playing のボイスが 1 つ終わった。`reason` は `Finished`（自然終了）/ `Stopped`（停止）/ `StopAll` / `Failed`（同時発音数の上限などで発音できなかった） |
 | `UserNotify { playing, tag }` | Event の `Notify` アクションが実行された |
-| `EventFailed { playing, reason }` | Event のアクションを実行できなかった（遅延付きアクションの表が満杯など）|
+| `EventFailed { playing, reason }` | Event のアクションを実行できなかった（遅延付きアクションの表が満杯、`post_event_by_name` の名前が未登録）|
 | `StreamingUnderrun { buffer }` | ストリーミングの読み込みが再生に追いつかなかった |
 | `CaptureOverflow { dropped_samples }` | マスター出力キャプチャのリングが溢れた |
 

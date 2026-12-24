@@ -25,6 +25,7 @@ use cpal::Stream;
 
 use crate::bus::{SendId, SendPosition};
 use crate::config::{EngineConfig, UpdateMode};
+use crate::dictionary::{LogicalId, NamedObject, RegisterNamesError};
 use crate::effect::{EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget};
 use crate::emitter::{EmitterId, EmitterOverride, EmitterTransform};
 use crate::entity::EntityId;
@@ -594,6 +595,38 @@ impl SoundEngine {
     #[must_use]
     pub fn post_event(&mut self, event: EventId, emitter: EmitterId) -> Option<PlayingId> {
         self.core().post_event(event, emitter)
+    }
+
+    /// Event / サウンドオブジェクトに名前 (論理 ID) を付ける。Event とサウンドは 1 つの名前空間。
+    ///
+    /// アセットの読み込み単位でまとめて呼ぶこと (呼び出しごとに全体を 1 回ソートする)。
+    /// 1 件でも失敗すれば何も登録しない。対象の登録を解除すると名前も使えなくなり、
+    /// 別の対象に付け直せる。
+    ///
+    /// # Errors
+    /// 名前が重複 (またはハッシュが衝突) していれば `Conflict`、対象が未登録なら `InvalidTarget`。
+    pub fn register_names(
+        &mut self,
+        names: &[(LogicalId, NamedObject)],
+    ) -> Result<(), RegisterNamesError> {
+        self.core().register_names(names)
+    }
+
+    /// 名前が指す Event / サウンドオブジェクト。登録されていなければ `None`。
+    #[must_use]
+    pub fn find_name(&self, name: LogicalId) -> Option<NamedObject> {
+        self.core().find_name(name)
+    }
+
+    /// 名前で呼ぶ。名前が Event なら [`post_event`](Self::post_event)、サウンドオブジェクトなら
+    /// [`play_sound`](Self::play_sound) (音量・ピッチは 1.0 倍) と同じ。
+    ///
+    /// 名前は `update()` で引く。見つからなければ Playing に
+    /// `EventFailed { reason: UnknownId }` が届き、続けて `EventEnded` で終わる。
+    /// エミッターが無効、または Playing の上限なら `None`。
+    #[must_use]
+    pub fn post_event_by_name(&mut self, name: LogicalId, emitter: EmitterId) -> Option<PlayingId> {
+        self.core().post_event_by_name(name, emitter)
     }
 
     /// Playing がまだ終わっていなければ `true`。
