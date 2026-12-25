@@ -11,6 +11,7 @@ fn main() {
         "src/buffer_reader.rs",
         "src/playing.rs",
         "src/event.rs",
+        "src/dictionary.rs",
         "src/sound_object.rs",
         "src/bus.rs",
         "src/spatial.rs",

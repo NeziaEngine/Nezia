@@ -238,6 +238,7 @@ enum PlayFailReason {
 enum EventFailReason {
   EVENT_FAIL_REASON_UNSPECIFIED = 0;
   EVENT_FAIL_REASON_TIMED_ACTION_OVERFLOW = 1;  // 時刻付きアクションの表が満杯
+  EVENT_FAIL_REASON_UNKNOWN_ID = 2;  // 名前 (論理 ID) が登録されていない
 }
 
 // Playing のボイスが 1 つ終わった。

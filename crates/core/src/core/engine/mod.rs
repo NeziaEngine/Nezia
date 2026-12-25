@@ -4,6 +4,7 @@ mod buffer_reader;
 mod bus_api;
 mod capture_api;
 mod control;
+mod dictionary_api;
 mod direct_api;
 mod effect_alloc;
 mod effect_api;
@@ -88,6 +89,7 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`capture_api`] — マスター出力キャプチャと出力フォーマット
 /// - [`metrics_api`] — ベンチマーク用メトリクスの読み出し
 /// - [`playing_api`] — Playing 単位の制御 (音量・ピッチ・位置・一時停止・3D・Send・状態の取得)
+/// - [`dictionary_api`] — 名前 (論理 ID) の登録・`post_event_by_name`
 /// - [`event_api`] — Event の登録・`post_event`・`stop_playing`
 /// - [`direct_api`] — 停止・一時停止の直接経路 (エミッター / Playing) と順序柵
 /// - [`control`] — フレーム単位コマンドバッファと制御側の解決 (`update()`)
@@ -137,6 +139,8 @@ pub(crate) struct EngineCore {
     pub(super) sound_objects: crate::sound_object::SoundObjectWorld,
     /// Event の定義の登録簿。
     pub(super) events: crate::event::EventWorld,
+    /// 名前 (論理 ID) → Event / サウンドオブジェクト。
+    pub(super) dictionary: crate::dictionary::SoundDictionary,
     /// 実行中の Event (Playing)。同期モードでは制御スレッドの代わりにメインが更新する。
     pub(super) playings: crate::event::PlayingWorld,
     /// 直接経路 (停止・一時停止) の共有状態。サウンドスレッドと共有。
@@ -417,6 +421,7 @@ impl EngineCore {
             source_sends: vec![None; crate::bus::MAX_SENDS],
             sound_objects: crate::sound_object::SoundObjectWorld::new(clip_table, chain_table),
             events: crate::event::EventWorld::new(),
+            dictionary: crate::dictionary::SoundDictionary::new(),
             playing_done_scratch: Vec::with_capacity(config.max_playing),
             playings,
             direct,

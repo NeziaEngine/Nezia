@@ -122,4 +122,6 @@ pub enum EventFailReason {
     /// サウンドスレッドの時刻付きアクションの表 (`MAX_TIMED_ACTIONS`) が満杯で、
     /// 遅延付きのアクションを捨てた。
     TimedActionOverflow = 0,
+    /// `post_event_by_name` の名前が登録されていない (または対象の登録が解除された)。
+    UnknownId = 1,
 }

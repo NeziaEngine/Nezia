@@ -125,6 +125,7 @@ fn to_proto_notification(n: nezia_core::Notification) -> Kind {
             playing: playing(p),
             reason: match reason {
                 EventFailReason::TimedActionOverflow => pb::EventFailReason::TimedActionOverflow,
+                EventFailReason::UnknownId => pb::EventFailReason::UnknownId,
             } as i32,
         }),
         N::EventStarted { playing: p } => Kind::EventStarted(pb::EventStarted {

@@ -292,6 +292,7 @@ type EventFailReason int32
 const (
 	EventFailReason_EVENT_FAIL_REASON_UNSPECIFIED           EventFailReason = 0
 	EventFailReason_EVENT_FAIL_REASON_TIMED_ACTION_OVERFLOW EventFailReason = 1 // 時刻付きアクションの表が満杯
+	EventFailReason_EVENT_FAIL_REASON_UNKNOWN_ID            EventFailReason = 2 // 名前 (論理 ID) が登録されていない
 )
 
 // Enum value maps for EventFailReason.
@@ -299,10 +300,12 @@ var (
 	EventFailReason_name = map[int32]string{
 		0: "EVENT_FAIL_REASON_UNSPECIFIED",
 		1: "EVENT_FAIL_REASON_TIMED_ACTION_OVERFLOW",
+		2: "EVENT_FAIL_REASON_UNKNOWN_ID",
 	}
 	EventFailReason_value = map[string]int32{
 		"EVENT_FAIL_REASON_UNSPECIFIED":           0,
 		"EVENT_FAIL_REASON_TIMED_ACTION_OVERFLOW": 1,
+		"EVENT_FAIL_REASON_UNKNOWN_ID":            2,
 	}
 )
 
@@ -3631,10 +3634,11 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x1cPLAY_FAIL_REASON_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"PLAY_FAIL_REASON_SOUND_UNAVAILABLE\x10\x01\x12$\n" +
 	" PLAY_FAIL_REASON_BUFFER_UNLOADED\x10\x02\x12 \n" +
-	"\x1cPLAY_FAIL_REASON_VOICE_LIMIT\x10\x03*a\n" +
+	"\x1cPLAY_FAIL_REASON_VOICE_LIMIT\x10\x03*\x83\x01\n" +
 	"\x0fEventFailReason\x12!\n" +
 	"\x1dEVENT_FAIL_REASON_UNSPECIFIED\x10\x00\x12+\n" +
-	"'EVENT_FAIL_REASON_TIMED_ACTION_OVERFLOW\x10\x01*@\n" +
+	"'EVENT_FAIL_REASON_TIMED_ACTION_OVERFLOW\x10\x01\x12 \n" +
+	"\x1cEVENT_FAIL_REASON_UNKNOWN_ID\x10\x02*@\n" +
 	"\rChainPosition\x12\x16\n" +
 	"\x12CHAIN_POSITION_PRE\x10\x00\x12\x17\n" +
 	"\x13CHAIN_POSITION_POST\x10\x012\xab\x06\n" +

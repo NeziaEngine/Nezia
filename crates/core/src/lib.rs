@@ -5,6 +5,7 @@ mod capture;
 mod command;
 mod config;
 mod core;
+mod dictionary;
 mod direct;
 mod effect;
 mod emitter;
@@ -72,6 +73,9 @@ pub use event::{
     ActionScope, EventAction, EventFailReason, EventId, MAX_EVENT_DEPTH, MAX_TIMED_ACTIONS,
     PlayingId,
 };
+
+/// Sound Dictionary (名前 → Event / サウンドオブジェクト)。設計は `docs/design/core/dictionary.md`。
+pub use dictionary::{LogicalId, NamedObject, RegisterNamesError};
 
 /// サウンドオブジェクト (Clip / Random Container) のハンドルと登録用の定義。
 pub use sound_object::{

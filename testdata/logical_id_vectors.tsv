@@ -1,0 +1,14 @@
+# 論理 ID (FNV-1a 32bit、ASCII 小文字化) の共通テストベクタ。Rust / Go / C# の実装が同じ値になることを確かめる。
+# 形式: 16 進 8 桁 <TAB> 名前 (UTF-8)
+811c9dc5	
+e40c292c	a
+e40c292c	A
+a394ce04	sfx/explosion
+a394ce04	SFX/Explosion
+f72f9223	MasterBus
+5dde3efe	bgm/title_01
+c47cd337	play footstep
+cfb72aae	爆発
+cdc605fd	SE/爆発
+3e9e1b21	É
+c57e275d	[@Z`{
