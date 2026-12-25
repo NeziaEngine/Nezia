@@ -398,7 +398,7 @@ pub enum Event {
 | 複数同時 streaming の worker pool 化 | `StreamingTable` の SoA 化前提が既に入っており、worker 集約は dispatcher を 1 個追加するだけ |
 | ネットワークストリーミング | `MediaSource` を symphonia の `MediaSource` trait 実装に差し替えるだけで decode loop は再利用可能 |
 | クロスフェード | Phase 4 の Container 機能で 2 本同時再生 + gain 補間。streaming 自体には変更不要 |
-| 圧縮済みメモリ常駐（ADPCM 等） | `AudioBufferInner` に第 3 バリアント追加。`read_window` の実装差替で吸収 |
+| 圧縮済みメモリ常駐（ADPCM） | `AudioBufferInner` に第 3 バリアント追加。詳細は [adpcm.md](adpcm.md) |
 | Source 単位 LPF（距離連動）との合成 | `read_window` が contiguous slice を返すため、Pre-Spatial chain は streaming でもそのまま機能 |
 
 ---
