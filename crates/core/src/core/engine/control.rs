@@ -26,6 +26,7 @@ use crate::event::{EventFailReason, EventId, PlayingId};
 use crate::notification::Notification;
 use crate::sound_object::SoundId;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
+use crate::switch::SwitchGroupId;
 
 use super::EngineCore;
 
@@ -62,6 +63,17 @@ pub(crate) enum Request {
         now: u64,
         fence: u32,
     },
+    /// Switch Group の全体の値。
+    Switch { group: SwitchGroupId, value: u16 },
+    /// Switch Group のエミッターごとの上書き (`None` で外す)。`slot` はゲーム側で割り当て済みの枠。
+    EmitterSwitch {
+        emitter_slot: u32,
+        slot: u8,
+        group: SwitchGroupId,
+        value: Option<u16>,
+    },
+    /// エミッターの上書きをすべて外す (エミッターの破棄)。
+    ClearEmitterSwitches { emitter_slot: u32 },
     /// Playing のボイスへの操作。
     Playing { playing: PlayingId, op: PlayingOp },
 }
@@ -263,6 +275,16 @@ impl EngineCore {
                     });
                 }
             },
+            Request::Switch { group, value } => self.switches.set_global(group, value),
+            Request::EmitterSwitch {
+                emitter_slot,
+                slot,
+                group,
+                value,
+            } => self.switches.set_override(emitter_slot, slot, group, value),
+            Request::ClearEmitterSwitches { emitter_slot } => {
+                self.switches.clear_overrides(emitter_slot);
+            }
             Request::Playing { playing, op } => self.apply_playing_op(playing, op),
         }
     }

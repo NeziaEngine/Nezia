@@ -31,6 +31,7 @@ mod snapshot;
 mod sound_object;
 mod spatial;
 mod streaming;
+mod switch;
 mod types;
 
 // extern "C" 関数と ABI 型をクレートルートで再公開する。
@@ -54,4 +55,5 @@ pub use snapshot::*;
 pub use sound_object::*;
 pub use spatial::*;
 pub use streaming::*;
+pub use switch::*;
 pub use types::*;
