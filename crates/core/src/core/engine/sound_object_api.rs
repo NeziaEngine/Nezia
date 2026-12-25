@@ -10,8 +10,9 @@ use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 use crate::event::PlayingId;
 use crate::notification::{Notification, NotificationKind, PlayFailReason};
-use crate::sound_object::{ClipParams, ClipSendTarget, SoundId};
+use crate::sound_object::{ClipParams, ClipSendTarget, Resolved, SoundId};
 use crate::spatial::CURVE_INDEX_NONE;
+use crate::switch::SwitchGroupId;
 
 use super::EngineCore;
 
@@ -61,6 +62,24 @@ impl EngineCore {
     #[must_use]
     pub fn register_random(&mut self, children: &[SoundId]) -> Option<SoundId> {
         self.sound_objects.register_random(children)
+    }
+
+    #[must_use]
+    pub fn register_switch(
+        &mut self,
+        group: SwitchGroupId,
+        cases: &[(u16, SoundId)],
+        default: Option<SoundId>,
+    ) -> Option<SoundId> {
+        if !self.switches.is_live(group) {
+            return None;
+        }
+        self.sound_objects.register_switch(group, cases, default)
+    }
+
+    #[must_use]
+    pub fn register_sequence_step(&mut self, children: &[SoundId]) -> Option<SoundId> {
+        self.sound_objects.register_sequence_step(children)
     }
 
     /// 登録を解除する。鳴っている音には影響しない (発音時に必要な値はボイスへ写してある)。
@@ -143,17 +162,27 @@ impl EngineCore {
         // ボイスが尽きるまで再利用されない。
         let picks = self.notify_mask.load() & NotificationKind::ContainerPicked.bit() != 0;
         let pending = &mut self.pending_notifications;
-        let clip = self.sound_objects.resolve_with(sound, |index| {
-            if picks {
-                pending.push(Notification::ContainerPicked { playing, index });
+        let switches = &self.switches;
+        let resolved = self.sound_objects.resolve_with(
+            sound,
+            |group| switches.value(group, emitter.index),
+            |index| {
+                if picks {
+                    pending.push(Notification::ContainerPicked { playing, index });
+                }
+            },
+        );
+        let clip = match resolved {
+            Resolved::Clip(clip) => clip,
+            // Switch に当てはまる子が無い: そう作られているので失敗ではない。
+            Resolved::Silent => return None,
+            Resolved::Unavailable => {
+                self.notify(Notification::PlayFailed {
+                    playing,
+                    reason: PlayFailReason::SoundUnavailable,
+                });
+                return None;
             }
-        });
-        let Some(clip) = clip else {
-            self.notify(Notification::PlayFailed {
-                playing,
-                reason: PlayFailReason::SoundUnavailable,
-            });
-            return None;
         };
         // バッファが解放済みなら鳴らさない (定義表の buffer index は登録時のもの)。
         if self.buffer_pool.resolve(clip.buffer).is_none() {

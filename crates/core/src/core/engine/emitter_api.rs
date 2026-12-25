@@ -37,6 +37,14 @@ impl EngineCore {
         if !self.emitters.destroy(id) {
             return false;
         }
+        // 破棄より前に積まれた再生には上書きが効くよう、外すのも要求の順に行う。
+        if self.switches.release_all(id) {
+            self.control
+                .frame
+                .push(super::control::Request::ClearEmitterSwitches {
+                    emitter_slot: id.index,
+                });
+        }
         self.queue_command(Command::ReleaseEmitter {
             slot: id.index,
             stop,

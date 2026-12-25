@@ -81,8 +81,10 @@ pub enum Notification {
         playing: PlayingId,
         reason: PlayFailReason,
     },
-    /// Container (Random) が子を選んだ。`index` は登録時の子の配列の何番目か。
+    /// Container (Random / Switch / Sequence の Step) が子を選んだ。`index` は登録時の子の配列の何番目か。
     /// Container が入れ子なら、外側から順に 1 件ずつ届く。既定は購読しない。
+    ///
+    /// Switch が既定の子を選んだときは、登録した `cases` の件数。
     ContainerPicked { playing: PlayingId, index: u32 },
     /// Snapshot のフェードが終わった (即時適用を含む)。フェード中に別の Snapshot を
     /// 適用して中断した場合、中断された方には届かない。
