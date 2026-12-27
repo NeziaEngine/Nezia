@@ -8,7 +8,8 @@
 >   `post_event_by_name`、`EventFailed { reason: UnknownId }`。FFI は `nezia_names_register` /
 >   `nezia_event_post_by_name` (名前はハッシュ値で渡す)。Go のハッシュ (`nezia-cli/internal/logicalid`)。
 >   末尾の「11-1 の実装メモ」
-> - 11-2 (Unity): `logicalName`、`NeziaEventAsset`、C# のハッシュ
+> - **11-2 済 (Unity)**: `logicalName`、`NeziaEventAsset`、`NeziaEngine.PostEvent`、C# のハッシュ。
+>   末尾の「11-2 の実装メモ」
 > - 未実装: `EngineConfig::keep_names` (名前を表示する側がまだ無いため、使う側と一緒に入れる)
 
 ゲームが `"sfx/explosion"` のような **名前 (論理 ID)** で Event やサウンドを呼べるようにする。
@@ -66,10 +67,10 @@
 ## Unity 側 (薄く保つ)
 
 - `NeziaSoundAsset` と `NeziaEventAsset` (0.3.x で新設) に **`logicalName`** フィールドを持たせる。
-  既定値はアセット名。重複は Editor で警告する。
+  既定値はアセット名 (音声ファイルは importer の設定)。重複は Editor で警告する。
 - 呼び方:
-  - アセットを渡す: `Nezia.PostEvent(eventAsset, gameObject)`
-  - 名前を渡す: `Nezia.PostEvent("sfx/explosion", gameObject)` (ハッシュ計算は数十 ns、確保なし)
+  - アセットを渡す: `NeziaEngine.PostEvent(eventAsset, gameObject)`
+  - 名前を渡す: `NeziaEngine.PostEvent("sfx/explosion", gameObject)` (ハッシュ計算は数十 ns、確保なし)
 
 ## 11-1 の実装メモ
 
@@ -85,3 +86,14 @@
   (受け付けた Playing には必ず開始と終了が届く、という決まりを保つ)。
 - **共通のテストベクタ**: `testdata/logical_id_vectors.tsv`。ASCII 以外は UTF-8 のバイト列を
   そのままハッシュする (`É` と `é` は別の名前)。
+
+## 11-2 の実装メモ (Unity)
+
+- **呼び口は `NeziaEngine.PostEvent`**: `Nezia` は名前空間と同じ名前なので、クラスにできない。
+- **登録は最初に使ったとき**: サウンドの登録には PCM のデコードが要るので、アセットを読み込んだだけでは
+  登録しない。「読み込み済みで未登録」の名前だけをラッパーの表に持ち、名前で呼ばれたら (または参照で
+  再生されたら) 登録して core に渡し、表から外す。そのため名前は 1 件ずつ登録される。
+- **呼べるのは読み込み済みのアセットだけ**: Editor では、シーンから参照していなくても Editor が
+  読み込んでいれば呼べる。ビルドで見つからない場合は、参照か Addressables などでの読み込みが要る。
+- **重複の扱い**: 明示した名前をアセット名より優先し、同じなら先に読み込んだ方。重なった名前で
+  呼ばれたときに 1 回だけ警告する (アセット名の重なりは普通に起きるので、使うまで警告しない)。

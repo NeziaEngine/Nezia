@@ -22,7 +22,7 @@ Wwise の Game Object、FMOD の 3D 属性を持つ Event インスタンスに�
 | 層 | 見え方 |
 |---|---|
 | core / FFI | エミッター ID を明示的に扱う (統合層が変換するための土台) |
-| Unity | **GameObject がそのままエミッター**。`Nezia.PostEvent(evt, gameObject)` で統合層が自動で対応付ける。`NeziaAudioSource` を付けた GameObject は最初の Play でエミッターを取得、付いていない GameObject は軽いコンポーネントを自動で付ける (Wwise の `AkGameObj` と同じ) |
+| Unity | **GameObject がそのままエミッター**。`NeziaEngine.PostEvent(evt, gameObject)` で統合層が自動で対応付ける。軽いコンポーネント (`NeziaGameObject`) を自動で付け、最初の Event でエミッターを取得する (Wwise の `AkGameObj` と同じ)。`NeziaAudioSource` は自分専用のエミッターを別に持つ (Source の上書きを Event の音に掛けないため) |
 | 位置を持たない音 (UI・BGM) | 対象を省略すると **グローバルエミッター** (スロット 0、エンジンが最初から持つ) で鳴らす |
 
 ## データ構造 (`max_emitters` = 1024)
