@@ -325,6 +325,10 @@ pub(crate) fn publish_profiler_frame(
     let spatial_enableds = spatial_world.spatial_enableds();
     let playings = source_world.playings();
     for dense in 0..source_world.len() {
+        // Sequence は今の子の行だけを載せる。
+        if source_world.sequence_at(dense).is_hidden() {
+            continue;
+        }
         let Some(id) = source_world.entity_at_dense(dense) else {
             continue;
         };
@@ -342,7 +346,7 @@ pub(crate) fn publish_profiler_frame(
             pitch: pitches[dense],
             sample_offset: offsets[dense],
             state: match states[dense] {
-                SourceState::Stopped => 0,
+                SourceState::Stopped | SourceState::Finished => 0,
                 SourceState::Playing => 1,
                 SourceState::Scheduled => 2,
                 SourceState::Pausing => 3,

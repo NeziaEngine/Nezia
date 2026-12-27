@@ -141,7 +141,11 @@ pub(super) fn despawn_effect(
             let _ = bus_world.remove_effect(d as usize, position, id);
         }
         Owner::Source(d) => {
-            let _ = source_world.remove_pre_effect(d as usize, id);
+            // ボイスの行は他のボイスの終了や Sequence の子の交代で変わるので、記録した行に
+            // 無ければ全体から探す。
+            if !source_world.remove_pre_effect(d as usize, id) {
+                let _ = (0..source_world.len()).any(|i| source_world.remove_pre_effect(i, id));
+            }
         }
     }
 

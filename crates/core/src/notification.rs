@@ -52,6 +52,7 @@ impl EndReason {
 pub enum Notification {
     /// Playing のボイスが 1 つ終わった (自然終了 / 停止 / StopAll / 発音失敗)。
     /// 暗黙の Play (`play_sound`) の Playing はボイスが 1 つなので、終わり方の理由はここで分かる。
+    /// Sequence の Continuous も、子の数によらずボイス 1 つとして扱う (全体が終わったときに 1 回)。
     VoiceEnded {
         playing: PlayingId,
         reason: EndReason,
@@ -100,7 +101,8 @@ pub enum Notification {
     VoiceVirtualized { playing: PlayingId },
     /// 仮想化されていたボイスが、またミックスされるようになった。既定は購読しない。
     VoiceRestored { playing: PlayingId },
-    /// ループするボイスが先頭に戻った。`count` は前回の poll から戻った回数。
+    /// ループするボイスが先頭に戻った (Sequence の Continuous では、最後の子から先頭の子へ戻った
+    /// ときも数える)。`count` は前回の poll から戻った回数。
     /// ストリーミングのボイスは対象外。既定は購読しない (購読したときに数える領域を確保する)。
     LoopWrapped { playing: PlayingId, count: u32 },
 }
@@ -115,7 +117,7 @@ pub enum PlayFailReason {
     SoundUnavailable = 0,
     /// サウンドが参照するバッファが解放済み。
     BufferUnloaded = 1,
-    /// ボイスの上限 (`max_sources`)。
+    /// ボイスの上限 (`max_sources`)、または同時に再生できる Sequence の上限 (`max_sequences`)。
     VoiceLimit = 2,
 }
 

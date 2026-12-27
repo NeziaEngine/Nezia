@@ -53,11 +53,11 @@ impl VoiceVirtualizer {
             return;
         }
         // Playing ソースが max_physical_voices 以下なら全部物理化して即終了 (高速経路)。
-        let playing_count = world
-            .states()
-            .iter()
-            .filter(|s| **s == SourceState::Playing)
-            .count();
+        // Sequence の子の間の無音を待っている行は鳴らないので数えない。
+        let sounding = |w: &SourceWorld, i: usize| {
+            w.state[i] == SourceState::Playing && !w.sequence[i].is_gap()
+        };
+        let playing_count = (0..n).filter(|&i| sounding(world, i)).count();
         if playing_count <= max_physical_voices {
             let virtuals = world.is_virtuals_mut();
             virtuals[..n].fill(false);
@@ -71,12 +71,11 @@ impl VoiceVirtualizer {
         {
             let vols = &world.vol;
             let priorities = world.priorities();
-            let states = world.states();
             let left_gains = &spatial.left_gains;
             let right_gains = &spatial.right_gains;
 
             for i in 0..n {
-                if states[i] != SourceState::Playing {
+                if !sounding(world, i) {
                     continue;
                 }
                 let gain_avg = 0.5 * (left_gains[i] + right_gains[i]);
@@ -143,7 +142,10 @@ mod tests {
     #[test]
     fn under_budget_keeps_all_physical() {
         let (mut world, spatial) = make_world(MAX_PHYSICAL_VOICES);
-        { let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES); v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES); };
+        {
+            let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES);
+            v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES);
+        };
         for &v in world.is_virtuals() {
             assert!(!v);
         }
@@ -152,7 +154,10 @@ mod tests {
     #[test]
     fn over_budget_virtualizes_excess() {
         let (mut world, spatial) = make_world(MAX_PHYSICAL_VOICES + 8);
-        { let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES); v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES); };
+        {
+            let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES);
+            v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES);
+        };
         let phys = world.is_virtuals().iter().filter(|v| !**v).count();
         let virt = world.is_virtuals().iter().filter(|v| **v).count();
         assert_eq!(phys, MAX_PHYSICAL_VOICES);
@@ -183,7 +188,10 @@ mod tests {
                 high_prio_id = Some(id);
             }
         }
-        { let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES); v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES); };
+        {
+            let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES);
+            v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES);
+        };
         let high_dense = world.resolve(high_prio_id.unwrap()).unwrap();
         assert!(
             !world.is_virtuals()[high_dense],
@@ -213,7 +221,10 @@ mod tests {
                 loud_id = Some(id);
             }
         }
-        { let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES); v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES); };
+        {
+            let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES);
+            v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES);
+        };
         let dense = world.resolve(loud_id.unwrap()).unwrap();
         assert!(
             !world.is_virtuals()[dense],
@@ -231,7 +242,10 @@ mod tests {
             let id = world.entity_at_dense(dense).unwrap();
             world.set_state(id, SourceState::Pausing);
         }
-        { let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES); v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES); };
+        {
+            let mut v = VoiceVirtualizer::with_capacity(crate::source::DEFAULT_MAX_SOURCES);
+            v.rebalance(&mut world, &spatial, MAX_PHYSICAL_VOICES);
+        };
         for dense in 0..MAX_PHYSICAL_VOICES {
             assert!(
                 !world.is_virtuals()[dense],

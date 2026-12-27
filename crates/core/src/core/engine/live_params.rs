@@ -92,6 +92,19 @@ impl SourceLiveParams {
         self.spatial_enabled[i].store(pack_u32(id.generation, 0), Ordering::Relaxed);
     }
 
+    /// Sequence のボイス: 値を「未設定」にする (世代が合わないので、サウンドスレッドは子の値を使う)。
+    /// ゲーム側が `store_*` すると、その値がすべての子に効く。
+    pub(crate) fn unset(&self, id: EntityId) {
+        let i = id.index as usize;
+        if i >= self.volume.len() {
+            return;
+        }
+        let stale = pack_u32(id.generation.wrapping_sub(1), 0);
+        self.volume[i].store(stale, Ordering::Relaxed);
+        self.pitch[i].store(stale, Ordering::Relaxed);
+        self.spatial_enabled[i].store(stale, Ordering::Relaxed);
+    }
+
     /// メインスレッド: volume を書き込む。
     pub(crate) fn store_volume(&self, id: EntityId, vol: f32) {
         let i = id.index as usize;

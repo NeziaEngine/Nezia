@@ -86,15 +86,15 @@ pub struct SourceMixingSystem;
 
 /// このコールバックでの停止の扱い (`stop_window` の結果)。
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct StopWindow {
+pub(crate) struct StopWindow {
     /// コールバックの冒頭で止まっている (何も鳴らさない)。
-    done_before: bool,
+    pub done_before: bool,
     /// このコールバックを鳴らしたあとで止める。
-    done_after: bool,
+    pub done_after: bool,
     /// フェードアウトのゲイン (コールバック内は一定)。
-    gain: f32,
+    pub gain: f32,
     /// コールバックの先頭から数えて、鳴らしてよいフレーム数 (フェードなしの停止)。
-    frame_limit: usize,
+    pub frame_limit: usize,
 }
 
 /// 停止フレーム `stop_frame` (`0` で停止予定なし) と フェード長から、
@@ -143,7 +143,7 @@ pub(crate) const MIX_PLAYED: u32 = 1 << 31;
 
 /// `mix_report[i]` に印を付ける (戻った回数は飽和加算)。
 #[inline]
-fn report(mix_report: &mut [u32], i: usize, wraps: u32) {
+pub(crate) fn report(mix_report: &mut [u32], i: usize, wraps: u32) {
     if let Some(r) = mix_report.get_mut(i) {
         let count = ((*r & 0xFFFF) + wraps).min(0xFFFF);
         *r = MIX_PLAYED | count;
@@ -213,201 +213,304 @@ impl SourceMixingSystem {
         // Scheduled は state != Playing で virtualizer から自然に除外される。
         virtualizer.rebalance(world, spatial, max_physical_voices);
 
-        // Source 起点 Send 用の Compressor sidechain_buffer raw ptr を 1 度だけ取得。
-        // mix_static / mix_streaming へ &mut EffectWorlds を渡すために raw ptr を別経路で
-        // 持ち回る (借用衝突を回避)。bus_mix_buffer も同様。
-        // SAFETY: 本ループ中 sidechain_buffer / bus_mix_buffer のサイズは変わらない
-        //   (audio thread 上 spawn/despawn は前段の process_command で完了済み)。
-        //   send 宛先と本線 bus_buf が同一バスを指す場合は加算ミックス (`+=`) のみで
-        //   正常動作する (順序は決定的だが意味は変わらない)。
-        let (sidechain_ptr, sidechain_len) = {
-            let buf = effect_worlds.compressor.sidechain_buffer_mut();
-            (buf.as_mut_ptr(), buf.len())
-        };
-        let bus_mix_ptr = bus_mix_buffer.as_mut_ptr();
-        let bus_mix_len = bus_mix_buffer.len();
-
         // Phase 2: ミキシング。
+        let mut ctx = MixCtx {
+            spatial,
+            effect_world,
+            effect_worlds,
+            mono_scratch,
+            bus_mix_buffer,
+            bus_stride,
+            device_channels,
+            device_sample_rate,
+            buffers,
+        };
+        let frames = sample_count.min(bus_stride) / device_channels.max(1);
         for source_i in 0..source_count {
-            if world.state[source_i] != SourceState::Playing {
+            // Sequence のボイスは、コールバックの途中で次の子へつなぐので別に鳴らす
+            // (`audio_thread/sequence.rs`)。
+            if world.state[source_i] != SourceState::Playing || !world.sequence[source_i].is_none()
+            {
                 continue;
             }
             // Event の停止 (サンプル単位)。停止フレームから先は鳴らさないか、フェードアウトする。
-            let stop = stop_window(
-                world.stop_frame[source_i],
-                world.fade_frames[source_i],
-                clock_at_callback_start,
-                frames_in_callback,
-            );
+            let stop = Self::stop_at(world, source_i, clock_at_callback_start, frames_in_callback);
             if stop.done_before {
                 world.state[source_i] = SourceState::Stopped;
                 continue;
             }
-            let buf_idx = world.audio_buffer_index[source_i] as usize;
-            let Some(audio_buf) = buffers.get(buf_idx).and_then(|b| b.as_ref()) else {
-                continue;
-            };
-
-            let pitch = world.pitch[source_i];
-            // SP-10: Doppler ピッチ倍率を再生レートに反映する。
-            let doppler = spatial.doppler_pitches[source_i];
-            let rate_ratio = audio_buf.sample_rate as f32 / device_sample_rate;
-            let advance = pitch * doppler * rate_ratio;
-
-            // Voice Virtualization: 仮想ボイスは sample_offset だけ前進してミキシングをスキップ。
-            // streaming は frame_count=0 (worker 管理) のため looping wrap は適用されない。
-            if world.is_virtual[source_i] {
-                // Phase 3-4: 予約再生で当該 callback 途中に発音開始した場合、virtualizer に
-                // 落ちた瞬間も「鳴っていない frame 数」だけ前進させる必要がある。
-                let sub = start_offset_scratch.get(source_i).copied().unwrap_or(0) as usize;
-                let virt_frames = (sample_count / device_channels.max(1)).saturating_sub(sub);
-                let frames_advanced = advance * virt_frames as f32;
-                let mut offset = world.sample_offset[source_i] + frames_advanced;
-                let frame_count_f = audio_buf.frame_count() as f32;
-                report(
-                    mix_report,
-                    source_i,
-                    wraps(world.looping[source_i], offset, frame_count_f),
-                );
-                if world.looping[source_i] && frame_count_f > 0.0 {
-                    offset = offset.rem_euclid(frame_count_f);
-                }
-                world.sample_offset[source_i] = offset;
-                if stop.done_after {
-                    world.state[source_i] = SourceState::Stopped;
-                }
-                continue;
+            // Phase 3-4: 予約再生はコールバックの途中から鳴らし始めることがある。
+            let from = start_offset_scratch.get(source_i).copied().unwrap_or(0) as usize;
+            let out = mix_voice(
+                world,
+                &mut ctx,
+                source_i,
+                from,
+                frames.min(stop.frame_limit),
+                stop.gain,
+            );
+            if out.mixed {
+                report(mix_report, source_i, out.wraps);
             }
-
-            let src_channels = audio_buf.channels as usize;
-            let left_gain = spatial.left_gains[source_i] * stop.gain;
-            let right_gain = spatial.right_gains[source_i] * stop.gain;
-
-            let bus_offset = world.output_bus[source_i] as usize * bus_stride;
-            let process_len = sample_count.min(bus_stride);
-            // Phase 3-4: 予約再生でこの callback の途中から発音を始める場合、bus_buf を
-            // (sub_offset_frames * device_channels) byte 進めた先頭から書き込む。前段で
-            // bus_mix_buffer 全体は clear_mix_buffers でゼロクリア済みなので、書き込まなかった
-            // 区間 [0, sub_offset_frames) は無音のまま残る。
-            let sub_offset_frames =
-                start_offset_scratch.get(source_i).copied().unwrap_or(0) as usize;
-            let total_frames_full = (process_len / device_channels.max(1)).min(stop.frame_limit);
-            let total_frames = total_frames_full.saturating_sub(sub_offset_frames);
             if stop.done_after {
                 world.state[source_i] = SourceState::Stopped;
             }
-            if total_frames == 0 {
-                // sub_offset がこの callback 全体を覆うことは activate_scheduled の判定上
-                // 起きないが、防衛的に noop。
-                continue;
-            }
-            // ループで先頭に戻る回数 (静的バッファのみ。ストリーミングはワーカーが管理する)。
-            let frame_count_f = audio_buf.frame_count() as f32;
-            let end_offset = world.sample_offset[source_i] + advance * total_frames as f32;
-            report(
-                mix_report,
-                source_i,
-                wraps(world.looping[source_i], end_offset, frame_count_f),
-            );
-            let sub_byte_offset = sub_offset_frames * device_channels.max(1);
-            let bus_buf = &mut bus_mix_buffer[bus_offset + sub_byte_offset
-                ..bus_offset + total_frames_full * device_channels.max(1)];
-
-            let pre_count = world.pre_count[source_i] as usize;
-            let chain_copy: [crate::effect::EffectId; crate::effect::MAX_EFFECTS_PER_SOURCE] =
-                world.pre_chain[source_i];
-
-            // Source 起点 Send (User-Defined Aux Send) を解決して raw ptr 化する。
-            // 宛先は Bus mix_buffer の `dest_dense` 区間か Compressor sidechain_buffer の
-            // 同区間。sub_byte_offset を本線と揃えて先頭を一致させる (PlayScheduled で
-            // 途中発音した場合に send 側もその offset から書き始める)。
-            let send_count = world.send_count_at(source_i);
-            let mut send_outputs: [SendOutput; MAX_SENDS_PER_SOURCE] =
-                [SendOutput::NULL; MAX_SENDS_PER_SOURCE];
-            let mut active_sends = 0usize;
-            for slot in 0..send_count {
-                let (dest_dense, gain, _pos_u8, kind_u8) = world.send_at(source_i, slot);
-                let kind = match SendDestKind::from_u8(kind_u8) {
-                    Some(k) => k,
-                    None => continue,
-                };
-                let (base_ptr, base_len, area_start) = match kind {
-                    SendDestKind::Bus => {
-                        let start = dest_dense as usize * MAX_MIX_BUFFER_SIZE;
-                        (bus_mix_ptr, bus_mix_len, start)
-                    }
-                    SendDestKind::CompressorSidechain => {
-                        let start = dest_dense as usize * MAX_MIX_BUFFER_SIZE;
-                        (sidechain_ptr, sidechain_len, start)
-                    }
-                };
-                let area_end = area_start + MAX_MIX_BUFFER_SIZE;
-                if area_end > base_len {
-                    continue;
-                }
-                let write_start = area_start + sub_byte_offset;
-                let write_end = area_start + total_frames_full * device_channels.max(1);
-                if write_start >= write_end || write_end > base_len {
-                    continue;
-                }
-                // SAFETY: write_start..write_end は base buffer 内の有効範囲で、本線
-                //   bus_buf と同一区間を指す可能性はあるが、`apply_send_outputs` は
-                //   `+=` のみで書き込むためアトミック性以外の挙動上の問題はない
-                //   (audio thread は単一スレッドなのでアトミック性も不要)。
-                let dest_ptr = unsafe { base_ptr.add(write_start) };
-                let dest_len = write_end - write_start;
-                send_outputs[active_sends] = SendOutput {
-                    dest_ptr,
-                    dest_len,
-                    gain,
-                };
-                active_sends += 1;
-            }
-            let send_outputs_slice: &[SendOutput] = &send_outputs[..active_sends];
-
-            // ── per-source 1 度の cold dispatch: 静的か streaming か ──
-            if let Some(samples) = audio_buf.static_samples() {
-                let src_frame_count = audio_buf.frame_count();
-                let new_offset = mix_static(
-                    samples,
-                    src_channels,
-                    src_frame_count,
-                    world.sample_offset[source_i],
-                    advance,
-                    world.looping[source_i],
-                    left_gain,
-                    right_gain,
-                    bus_buf,
-                    device_channels,
-                    total_frames,
-                    pre_count,
-                    &chain_copy,
-                    mono_scratch,
-                    effect_world,
-                    effect_worlds,
-                    send_outputs_slice,
-                );
-                world.sample_offset[source_i] = new_offset;
-            } else if let Some(stream) = audio_buf.streaming_state() {
-                let consumed = mix_streaming(
-                    stream,
-                    src_channels,
-                    advance,
-                    left_gain,
-                    right_gain,
-                    bus_buf,
-                    device_channels,
-                    total_frames,
-                    pre_count,
-                    &chain_copy,
-                    mono_scratch,
-                    effect_world,
-                    effect_worlds,
-                    send_outputs_slice,
-                );
-                // streaming の sample_offset は累積消費フレーム数 (file-frame ではない)。
-                world.sample_offset[source_i] += consumed as f32;
-            }
         }
+    }
+
+    /// dense のボイスの、このコールバックでの停止の扱い。
+    #[inline]
+    pub(crate) fn stop_at(world: &SourceWorld, i: usize, clock: u64, frames: u64) -> StopWindow {
+        stop_window(world.stop_frame[i], world.fade_frames[i], clock, frames)
+    }
+}
+
+/// [`mix_voice`] が使う、ボイスに共通の状態。
+pub(crate) struct MixCtx<'a> {
+    pub spatial: &'a SpatialWorld,
+    pub effect_world: &'a EffectWorld,
+    pub effect_worlds: &'a mut EffectWorlds,
+    pub mono_scratch: &'a mut [f32],
+    pub bus_mix_buffer: &'a mut [f32],
+    pub bus_stride: usize,
+    pub device_channels: usize,
+    pub device_sample_rate: f32,
+    pub buffers: &'a [Option<Arc<AudioBuffer>>],
+}
+
+/// [`mix_voice`] の結果。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct MixOutcome {
+    /// ミックスした (仮想ボイスとして進めた場合を含む)。
+    pub mixed: bool,
+    /// ループで先頭に戻った回数。
+    pub wraps: u32,
+    /// バッファの終わりに着いた。
+    pub end: Option<VoiceEnd>,
+}
+
+/// バッファの終わりに着いた位置。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct VoiceEnd {
+    /// コールバックの先頭から数えた、最初の鳴っていないフレーム。
+    pub frame: usize,
+    /// `frame` の時点で、バッファの終わりを何出力フレーム分過ぎているか (`0.0..1.0`)。
+    /// 次の子をこの分だけ進めて始めると、サンプルより細かい単位でも継ぎ目が合う。
+    pub overshoot: f32,
+}
+
+/// ボイスが 1 出力フレームで進むバッファのフレーム数。
+#[inline]
+pub(crate) fn advance_of(
+    world: &SourceWorld,
+    spatial: &SpatialWorld,
+    i: usize,
+    buffer: &AudioBuffer,
+    device_sample_rate: f32,
+) -> f32 {
+    // SP-10: Doppler ピッチ倍率を再生レートに反映する。
+    world.pitch[i] * spatial.doppler_pitches[i] * (buffer.sample_rate as f32 / device_sample_rate)
+}
+
+/// ボイス 1 体を、コールバックの `[from, to)` フレームにミックスして再生位置を進める。
+///
+/// 停止・予約・状態の遷移は呼び出し側が扱う。`gain` は空間ゲインに掛ける (フェード)。
+pub(crate) fn mix_voice(
+    world: &mut SourceWorld,
+    ctx: &mut MixCtx<'_>,
+    source_i: usize,
+    from: usize,
+    to: usize,
+    gain: f32,
+) -> MixOutcome {
+    let buf_idx = world.audio_buffer_index[source_i] as usize;
+    let Some(audio_buf) = ctx.buffers.get(buf_idx).and_then(|b| b.as_ref()) else {
+        // バッファが解放された。ボイスはここで終わり。
+        return MixOutcome {
+            end: Some(VoiceEnd {
+                frame: from,
+                overshoot: 0.0,
+            }),
+            ..MixOutcome::default()
+        };
+    };
+    let total_frames = to.saturating_sub(from);
+    if total_frames == 0 {
+        return MixOutcome::default();
+    }
+    let advance = advance_of(
+        world,
+        ctx.spatial,
+        source_i,
+        audio_buf,
+        ctx.device_sample_rate,
+    );
+    let looping = world.looping[source_i];
+    let frame_count_f = audio_buf.frame_count() as f32;
+    let start_offset = world.sample_offset[source_i];
+    // ループで先頭に戻る回数 (静的バッファのみ。ストリーミングはワーカーが管理する)。
+    let end_offset = start_offset + advance * total_frames as f32;
+    let mut out = MixOutcome {
+        mixed: true,
+        wraps: wraps(looping, end_offset, frame_count_f),
+        end: None,
+    };
+
+    // Voice Virtualization: 仮想ボイスは sample_offset だけ前進してミキシングをスキップ。
+    // streaming は frame_count=0 (worker 管理) のため looping wrap は適用されない。
+    if world.is_virtual[source_i] {
+        world.sample_offset[source_i] = if looping && frame_count_f > 0.0 {
+            end_offset.rem_euclid(frame_count_f)
+        } else {
+            end_offset
+        };
+        if !looping && !audio_buf.is_streaming() && end_offset >= frame_count_f {
+            let n = virtual_end(start_offset, advance, frame_count_f).min(total_frames);
+            out.end = Some(VoiceEnd {
+                frame: from + n,
+                overshoot: overshoot(start_offset + advance * n as f32, frame_count_f, advance),
+            });
+        }
+        return out;
+    }
+
+    let device_channels = ctx.device_channels.max(1);
+    let src_channels = audio_buf.channels as usize;
+    let left_gain = ctx.spatial.left_gains[source_i] * gain;
+    let right_gain = ctx.spatial.right_gains[source_i] * gain;
+
+    // Source 起点 Send 用の Compressor sidechain_buffer の raw ptr。
+    // mix_static / mix_streaming へ &mut EffectWorlds を渡すために raw ptr を別経路で
+    // 持ち回る (借用衝突を回避)。bus_mix_buffer も同様。
+    // SAFETY: この関数の間 sidechain_buffer / bus_mix_buffer のサイズは変わらない
+    //   (audio thread 上 spawn/despawn はミックスの外で行う)。
+    //   send 宛先と本線 bus_buf が同一バスを指す場合は加算ミックス (`+=`) のみで
+    //   正常動作する (順序は決定的だが意味は変わらない)。
+    let (sidechain_ptr, sidechain_len) = {
+        let buf = ctx.effect_worlds.compressor.sidechain_buffer_mut();
+        (buf.as_mut_ptr(), buf.len())
+    };
+    let bus_mix_ptr = ctx.bus_mix_buffer.as_mut_ptr();
+    let bus_mix_len = ctx.bus_mix_buffer.len();
+
+    // `[from, to)` だけに書く。書き込まなかった区間は、前段の clear_mix_buffers で
+    // ゼロクリア済みなので無音のまま残る。
+    let bus_offset = world.output_bus[source_i] as usize * ctx.bus_stride;
+    let bus_buf = &mut ctx.bus_mix_buffer
+        [bus_offset + from * device_channels..bus_offset + to * device_channels];
+
+    let pre_count = world.pre_count[source_i] as usize;
+    let chain_copy: [crate::effect::EffectId; crate::effect::MAX_EFFECTS_PER_SOURCE] =
+        world.pre_chain[source_i];
+
+    // Source 起点 Send (User-Defined Aux Send) を解決して raw ptr 化する。
+    // 宛先は Bus mix_buffer の `dest_dense` 区間か Compressor sidechain_buffer の
+    // 同区間で、本線と同じ `[from, to)` に書く。
+    let mut send_outputs: [SendOutput; MAX_SENDS_PER_SOURCE] =
+        [SendOutput::NULL; MAX_SENDS_PER_SOURCE];
+    let mut active_sends = 0usize;
+    for slot in 0..world.send_count_at(source_i) {
+        let (dest_dense, gain, _pos_u8, kind_u8) = world.send_at(source_i, slot);
+        let Some(kind) = SendDestKind::from_u8(kind_u8) else {
+            continue;
+        };
+        let (base_ptr, base_len) = match kind {
+            SendDestKind::Bus => (bus_mix_ptr, bus_mix_len),
+            SendDestKind::CompressorSidechain => (sidechain_ptr, sidechain_len),
+        };
+        let area_start = dest_dense as usize * MAX_MIX_BUFFER_SIZE;
+        if area_start + MAX_MIX_BUFFER_SIZE > base_len {
+            continue;
+        }
+        let write_start = area_start + from * device_channels;
+        let write_end = area_start + to * device_channels;
+        if write_end > base_len {
+            continue;
+        }
+        // SAFETY: write_start..write_end は base buffer 内の有効範囲で、本線
+        //   bus_buf と同一区間を指す可能性はあるが、`apply_send_outputs` は
+        //   `+=` のみで書き込むためアトミック性以外の挙動上の問題はない
+        //   (audio thread は単一スレッドなのでアトミック性も不要)。
+        let dest_ptr = unsafe { base_ptr.add(write_start) };
+        send_outputs[active_sends] = SendOutput {
+            dest_ptr,
+            dest_len: write_end - write_start,
+            gain,
+        };
+        active_sends += 1;
+    }
+    let send_outputs_slice: &[SendOutput] = &send_outputs[..active_sends];
+
+    // ── per-source 1 度の cold dispatch: 静的か streaming か ──
+    if let Some(samples) = audio_buf.static_samples() {
+        let (new_offset, produced) = mix_static(
+            samples,
+            src_channels,
+            audio_buf.frame_count(),
+            start_offset,
+            advance,
+            looping,
+            left_gain,
+            right_gain,
+            bus_buf,
+            ctx.device_channels,
+            total_frames,
+            pre_count,
+            &chain_copy,
+            ctx.mono_scratch,
+            ctx.effect_world,
+            ctx.effect_worlds,
+            send_outputs_slice,
+        );
+        world.sample_offset[source_i] = new_offset;
+        if !looping && new_offset >= frame_count_f {
+            out.end = Some(VoiceEnd {
+                frame: from + produced,
+                overshoot: overshoot(new_offset, frame_count_f, advance),
+            });
+        }
+    } else if let Some(stream) = audio_buf.streaming_state() {
+        let (consumed, end) = mix_streaming(
+            stream,
+            src_channels,
+            advance,
+            left_gain,
+            right_gain,
+            bus_buf,
+            ctx.device_channels,
+            total_frames,
+            pre_count,
+            &chain_copy,
+            ctx.mono_scratch,
+            ctx.effect_world,
+            ctx.effect_worlds,
+            send_outputs_slice,
+        );
+        // streaming の sample_offset は累積消費フレーム数 (file-frame ではない)。
+        world.sample_offset[source_i] += consumed as f32;
+        out.end = end.filter(|_| !looping).map(|n| VoiceEnd {
+            frame: from + n,
+            overshoot: 0.0,
+        });
+    }
+    out
+}
+
+/// 仮想ボイスが終わりに着くまでの出力フレーム数。
+#[inline]
+fn virtual_end(offset: f32, advance: f32, frame_count: f32) -> usize {
+    if advance <= 0.0 {
+        return 0;
+    }
+    ((frame_count - offset) / advance).ceil().max(0.0) as usize
+}
+
+/// バッファの終わりを過ぎた量を出力フレームに直す。
+#[inline]
+fn overshoot(offset: f32, frame_count: f32, advance: f32) -> f32 {
+    if advance > 0.0 {
+        ((offset - frame_count) / advance).clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }

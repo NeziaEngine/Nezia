@@ -52,6 +52,7 @@
 | `register_random(&[SoundId])` | `Option<SoundId>` | 登録済みの子（1 個以上）から再生のたびに 1 つ選ぶ Random Container を登録 |
 | `register_switch(group, &[(値, SoundId)], default)` | `Option<SoundId>` | Switch Group の値に対応する子を鳴らす Switch Container を登録。`default` は当てはまらないときの子（`None` なら無音） |
 | `register_sequence_step(&[SoundId])` | `Option<SoundId>` | 再生するたびに次の子を 1 つ鳴らす Sequence Container を登録 |
+| `register_sequence_continuous(&[SoundId], &SequenceParams)` | `Option<SoundId>` | 子を続けて鳴らす Sequence Container を登録。`join` は `Gap(秒)`（0 ですき間なし）か `Crossfade(秒)`、`looping` で全体をループ。ボイスを 2 つ使い、同時に鳴らせるのは `EngineConfig::max_sequences`（既定 64）まで |
 | `register_switch_group(初期値)` / `unregister_switch_group(group)` | `Option<SwitchGroupId>` / `bool` | Switch Group（値は `u16`）を登録 / 解除 |
 | `set_switch(group, 値)` | `bool` | Switch Group の全体の値を変える。この後に呼んだ再生から効く |
 | `set_emitter_switch(emitter, group, 値)` / `clear_emitter_switch(emitter, group)` | `bool` | エミッターごとの上書き（1 エミッター 4 件まで）/ 解除 |

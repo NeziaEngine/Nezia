@@ -54,8 +54,12 @@ impl EngineCore {
             let started = self.voice_tracking.take_started(&voice_state, slot);
             let loops = self.voice_tracking.take_loops(&voice_state, slot);
             self.voice_tracking.forget_virtual(slot);
+            let companion = self.sequence_slots.voice_ended(slot);
             // ボイスは必ず Playing から生まれる (play_sound / post_event)。
-            if let Some(playing) = self.playings.voice_ended(slot) {
+            // Sequence の 2 つ目のボイスは、Playing から外すだけで通知しない。
+            if let Some(playing) = self.playings.voice_ended(slot)
+                && !companion
+            {
                 if started {
                     self.push_wanted(mask, Notification::VoiceStarted { playing });
                 }

@@ -32,37 +32,48 @@ impl SpatialSystem {
         curves: &[Option<Arc<AttenuationCurve>>],
         results: &EmitterResults,
     ) {
-        let sound_speed = world.sound_speed.max(1e-3);
         for i in 0..n {
-            let slot = world.emitter_slots[i] as usize;
-            let gain = results.gain[slot];
-            let pitch = results.pitch[slot];
-            let enabled = world.spatial_enabled[i];
-            apply_gains(
-                world,
-                vols,
-                curves,
-                i,
-                enabled,
-                results.dist[slot],
-                results.local_x[slot],
-                results.local_z[slot],
-            );
-            world.left_gains[i] *= gain;
-            world.right_gains[i] *= gain;
-            let level = world.doppler_levels[i];
-            let doppler = if enabled && level > 0.0 {
-                doppler_ratio(
-                    results.v_listener[slot],
-                    results.v_source[slot],
-                    level,
-                    sound_speed,
-                )
-            } else {
-                1.0
-            };
-            world.doppler_pitches[i] = doppler * pitch;
+            Self::compute_gain_at(world, vols, i, curves, results);
         }
+    }
+
+    /// ボイス 1 体分の計算。Sequence がコールバックの途中で次の子を始めるときにも使う。
+    #[inline]
+    pub(crate) fn compute_gain_at(
+        world: &mut SpatialWorld,
+        vols: &[f32],
+        i: usize,
+        curves: &[Option<Arc<AttenuationCurve>>],
+        results: &EmitterResults,
+    ) {
+        let slot = world.emitter_slots[i] as usize;
+        let gain = results.gain[slot];
+        let pitch = results.pitch[slot];
+        let enabled = world.spatial_enabled[i];
+        apply_gains(
+            world,
+            vols,
+            curves,
+            i,
+            enabled,
+            results.dist[slot],
+            results.local_x[slot],
+            results.local_z[slot],
+        );
+        world.left_gains[i] *= gain;
+        world.right_gains[i] *= gain;
+        let level = world.doppler_levels[i];
+        let doppler = if enabled && level > 0.0 {
+            doppler_ratio(
+                results.v_listener[slot],
+                results.v_source[slot],
+                level,
+                world.sound_speed.max(1e-3),
+            )
+        } else {
+            1.0
+        };
+        world.doppler_pitches[i] = doppler * pitch;
     }
 }
 

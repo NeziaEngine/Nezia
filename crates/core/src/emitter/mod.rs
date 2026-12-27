@@ -18,7 +18,9 @@ mod world;
 
 pub(crate) use allocator::EmitterAllocator;
 pub use overrides::{EmitterOverride, SpatialOverride};
-pub(crate) use overrides::{OverrideRow, OverrideTable};
+pub(crate) use overrides::{
+    OV_CURVE, OV_DOPPLER, OV_LOOP, OV_PRIORITY, OV_SPATIAL, OverrideRow, OverrideTable,
+};
 pub(crate) use shared::{EmitterReleaseState, EmitterShared, Field};
 pub(crate) use world::{EmitterResults, EmitterSpatialSystem, EmitterWorld};
 

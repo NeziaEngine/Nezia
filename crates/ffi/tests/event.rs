@@ -368,7 +368,11 @@ fn switch_and_sequence_containers() {
     }
     unsafe {
         assert_eq!(
-            nezia_engine_set_notification_enabled(engine, NEZIA_NOTIFICATION_CONTAINER_PICKED, true),
+            nezia_engine_set_notification_enabled(
+                engine,
+                NEZIA_NOTIFICATION_CONTAINER_PICKED,
+                true
+            ),
             NeziaResult::Ok
         );
         let (a, b) = (clip(engine, 480, false), clip(engine, 480, false));
@@ -418,6 +422,45 @@ fn switch_and_sequence_containers() {
             nezia_switch_set(engine, group, 1),
             NeziaResult::InvalidHandle
         );
+        nezia_engine_free(engine);
+    }
+}
+
+/// Sequence (Continuous): 子を続けて鳴らし、ゲーム側にはボイス 1 つとして見える。
+#[test]
+fn sequence_continuous_ends_once() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        let (a, b) = (clip(engine, 480, false), clip(engine, 480, false));
+        let mut params = NeziaSequenceParams {
+            join_seconds: 0.002,
+            join: NEZIA_SEQUENCE_JOIN_CROSSFADE,
+            looping: 0,
+            _pad: [0; 2],
+        };
+        let register = |p: *const NeziaSequenceParams, n| {
+            nezia_sound_register_sequence_continuous(engine, [a, b].as_ptr(), n, p)
+        };
+        let seq = register(&params, 2);
+        assert_ne!(seq.index, u32::MAX);
+        assert_eq!(register(std::ptr::null(), 2).index, u32::MAX);
+        assert_eq!(register(&params, 0).index, u32::MAX);
+        params.join = 9;
+        assert_eq!(register(&params, 2).index, u32::MAX, "知らないつなぎ方");
+
+        let g = nezia_engine_global_emitter(engine);
+        let p = nezia_sound_play(engine, seq, g, 0, 1.0, 1.0);
+        let got = poll_until(engine, |got| {
+            position(got, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some()
+        });
+        let ends = got
+            .iter()
+            .filter(|n| n.kind == NEZIA_NOTIFICATION_VOICE_ENDED)
+            .count();
+        assert_eq!(ends, 1);
         nezia_engine_free(engine);
     }
 }

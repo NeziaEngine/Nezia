@@ -56,6 +56,9 @@ pub struct StreamingState {
     pub status: AtomicU8,
     /// sound thread が underrun を検出したときに立てるフラグ。main 側がドレインしてイベント発火。
     pub underrun_flag: AtomicBool,
+    /// 先頭への巻き戻しの依頼。Sequence の子として鳴り終わったときにサウンドスレッドが立て、
+    /// ワーカが巻き戻したら下ろす。立っている間、リングが空でも「終わり」とは扱わない。
+    pub rewind: AtomicBool,
     pub cmd_tx: SyncSender<StreamCmd>,
     /// 自身を指す `BufferId` を `(generation as u64) << 32 | index as u64` でパック。
     /// `AudioBufferPool::insert_with_streaming` が slot allocation 直後に書き込み、
@@ -84,6 +87,20 @@ impl StreamingState {
     pub fn set_buffer_id(&self, id: crate::buffer_pool::BufferId) {
         let packed = ((id.generation as u64) << 32) | (id.index as u64);
         self.buffer_id_packed.store(packed, Ordering::Relaxed);
+    }
+
+    /// ファイルの終わりまでデコード済みで、これ以上リングに書かれないか (sound thread から呼ぶ)。
+    #[inline]
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        // 依頼を先に読む。ワーカは状態を `ACTIVE` にしてから依頼を下ろすので、下りているのを
+        // 見たら、状態も必ず巻き戻した後の値になる (逆順だと古い `EOF` を見て終わりと誤る)。
+        let rewinding = self.rewind.load(Ordering::Acquire);
+        match self.status.load(Ordering::Acquire) {
+            status::EOF => !rewinding,
+            status::STOPPED => true,
+            _ => false,
+        }
     }
 
     /// underrun フラグを立てる (sound thread から呼ぶ)。
@@ -188,6 +205,7 @@ pub fn spawn_streaming_worker<P: AsRef<Path>>(
         ring,
         status: AtomicU8::new(status::ACTIVE),
         underrun_flag: AtomicBool::new(false),
+        rewind: AtomicBool::new(false),
         cmd_tx,
         buffer_id_packed: AtomicU64::new(0),
     });
@@ -249,6 +267,25 @@ fn run_worker(
     let mut carry: Vec<f32> = Vec::new();
 
     loop {
+        // ── 巻き戻しの依頼 (サウンドスレッドから。コマンドキューは使わない) ──
+        // 依頼は EOF まで読み切った後にだけ来るので、サウンドスレッドはリングを触っていない。
+        if state.rewind.load(Ordering::Acquire) {
+            let _ = format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time: Time::new(0, 0.0),
+                    track_id: Some(track_id),
+                },
+            );
+            decoder.reset();
+            state.ring.flush();
+            carry.clear();
+            current_frame = 0;
+            at_eof = false;
+            state.status.store(status::ACTIVE, Ordering::Release);
+            state.rewind.store(false, Ordering::Release);
+        }
+
         // ── コマンド処理 (非ブロック) ──
         loop {
             match cmd_rx.try_recv() {
@@ -295,7 +332,7 @@ fn run_worker(
         if at_eof && loop_region.is_none() {
             state.status.store(status::EOF, Ordering::Release);
             // sound thread が ring を読み切るまで待ち、cmd を受け続ける。
-            if let Ok(cmd) = cmd_rx.recv_timeout(Duration::from_millis(50)) {
+            if let Ok(cmd) = cmd_rx.recv_timeout(Duration::from_millis(10)) {
                 match cmd {
                     StreamCmd::Stop => {
                         state.status.store(status::STOPPED, Ordering::Release);

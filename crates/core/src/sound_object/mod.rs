@@ -13,7 +13,7 @@ mod table;
 mod world;
 
 pub(crate) use table::{ChainTable, ChunkTableReader, ClipTable};
-pub(crate) use world::{Resolved, SoundObjectWorld};
+pub(crate) use world::{Resolved, ResolvedClip, SoundObjectWorld};
 
 use crate::buffer_pool::BufferId;
 use crate::bus::SendPosition;
@@ -82,6 +82,46 @@ pub struct ClipSend {
 pub struct SoundId {
     pub index: u32,
     pub generation: u32,
+}
+
+/// Sequence Container (Continuous) の子の数の上限。入れ子の子を平らにした数で数える
+/// (解決済みの子のリストを、再生ごとに固定長で確保しておくため)。
+pub const MAX_SEQUENCE_CHILDREN: usize = 64;
+
+/// Sequence Container (Continuous) の、子と子のつなぎ方。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SequenceJoin {
+    /// 無音を `秒` はさむ。`0.0` ならサンプル単位ですき間なくつなぐ。
+    Gap(f32),
+    /// 前の子の終わりと次の子の始まりを `秒` 重ねる (等パワー)。どちらかの子の長さの半分が
+    /// 上限。ストリーミングの子の前後では重ねず、すき間なくつなぐ (長さが分からないため)。
+    Crossfade(f32),
+}
+
+/// Sequence Container (Continuous) の設定。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SequenceParams {
+    pub join: SequenceJoin,
+    /// 最後の子の次に、先頭の子へ戻る。
+    pub looping: bool,
+}
+
+impl Default for SequenceParams {
+    /// すき間なくつなぎ、ループしない。
+    fn default() -> Self {
+        Self {
+            join: SequenceJoin::Gap(0.0),
+            looping: false,
+        }
+    }
+}
+
+impl SequenceParams {
+    /// 秒数が 0 以上の有限値か。
+    pub(crate) fn is_valid(&self) -> bool {
+        let (SequenceJoin::Gap(s) | SequenceJoin::Crossfade(s)) = self.join;
+        s.is_finite() && s >= 0.0
+    }
 }
 
 /// Clip の 3D 設定 (登録用)。
