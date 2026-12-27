@@ -15,6 +15,9 @@
 /// 既定の Playing (実行中の Event) の上限。
 pub const DEFAULT_MAX_PLAYING: usize = 4096;
 
+/// 既定の、同時に再生できる Sequence (Continuous) の上限。
+pub const DEFAULT_MAX_SEQUENCES: usize = 64;
+
 /// 制御側の処理 (`update()` と通知の処理) をどのスレッドで回すか
 /// (`docs/design/core/threading.md` の「制御スレッドと実行モード」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -45,6 +48,8 @@ pub struct EngineConfig {
     /// Playing は `post_event` 1 回ごとに 1 件使い、ボイスと遅延付きのアクションが
     /// すべて終わるまで保持される。
     pub max_playing: usize,
+    /// 同時に再生できる Sequence (Continuous) の上限。既定 64 (約 24 KB)。`0` なら使わない。
+    pub max_sequences: usize,
     /// 制御側の処理を回すスレッド。既定は [`UpdateMode::Sync`]。
     pub update_mode: UpdateMode,
 }
@@ -67,6 +72,9 @@ impl EngineConfig {
         if self.max_playing == 0 || self.max_playing > u32::MAX as usize {
             return Err("max_playing must be in 1..=u32::MAX");
         }
+        if self.max_sequences > crate::source::SequenceTag::MAX_SLOTS {
+            return Err("max_sequences is too large");
+        }
         Ok(())
     }
 }
@@ -78,6 +86,7 @@ impl Default for EngineConfig {
             max_physical_voices: crate::source::DEFAULT_MAX_PHYSICAL_VOICES,
             max_emitters: crate::emitter::DEFAULT_MAX_EMITTERS,
             max_playing: DEFAULT_MAX_PLAYING,
+            max_sequences: DEFAULT_MAX_SEQUENCES,
             update_mode: UpdateMode::Sync,
         }
     }

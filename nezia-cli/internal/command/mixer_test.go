@@ -148,7 +148,7 @@ func (m *mixerDaemon) PlayContainer(
 	req *neziav1.PlayContainerRequest,
 ) (*neziav1.PlayResponse, error) {
 	m.lastContainerPlay = req
-	return &neziav1.PlayResponse{Source: &neziav1.SourceHandle{Index: 9, Generation: 1}}, nil
+	return &neziav1.PlayResponse{Playing: &neziav1.PlayingHandle{Index: 9, Generation: 1}}, nil
 }
 
 func TestContainerCreateAndPlay(t *testing.T) {
@@ -171,7 +171,7 @@ func TestContainerCreateAndPlay(t *testing.T) {
 	if fake.lastContainerPlay.GetBus() != "SFX" || fake.lastContainerPlay.GetVolume() != 0.5 {
 		t.Errorf("play=%v", fake.lastContainerPlay)
 	}
-	if got := stdout2.String(); got != "ok source=9-1\n" {
+	if got := stdout2.String(); got != "ok playing=9-1\n" {
 		t.Errorf("stdout=%q", got)
 	}
 }

@@ -30,6 +30,54 @@ pub struct SourceComponent {
     pub sound: u32,
     /// 順序柵の再生番号 (再生を呼んだ時点の停止番号、`direct.rs`)。これより後の停止だけが効く。
     pub fence: u32,
+    /// Sequence の再生に属するボイスの印 ([`SequenceTag`])。属さなければ `SequenceTag::NONE`。
+    pub(crate) sequence: SequenceTag,
+}
+
+/// 開始しない予約 (Sequence の、次の出番を待っている行)。
+pub(crate) const START_PARKED: u64 = u64::MAX;
+
+/// Sequence の再生に属するボイスの印 (`SequenceWorld` のスロット番号 + 状態のビット)。
+///
+/// Sequence は 1 回の再生でボイスの行を 2 つ使う。「今の子」以外の行 (次の出番を待っている、
+/// またはフェードアウト中) は `HIDDEN` で、再生位置の問い合わせやプロファイラに出さない。
+/// 子の間の無音を待っている行は `GAP` で、物理ボイスを使わない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SequenceTag(u16);
+
+impl SequenceTag {
+    pub(crate) const NONE: Self = Self(0);
+    /// 使えるスロット番号の上限 (この値を含まない)。
+    pub(crate) const MAX_SLOTS: usize = 0x3FFF;
+    const HIDDEN: u16 = 1 << 15;
+    const GAP: u16 = 1 << 14;
+
+    pub(crate) fn current(slot: u16) -> Self {
+        Self(slot + 1)
+    }
+    pub(crate) fn hidden(slot: u16) -> Self {
+        Self((slot + 1) | Self::HIDDEN)
+    }
+    pub(crate) fn gap(slot: u16) -> Self {
+        Self((slot + 1) | Self::GAP)
+    }
+    #[inline]
+    pub(crate) fn is_none(self) -> bool {
+        self.0 == 0
+    }
+    #[inline]
+    pub(crate) fn is_hidden(self) -> bool {
+        self.0 & Self::HIDDEN != 0
+    }
+    #[inline]
+    pub(crate) fn is_gap(self) -> bool {
+        self.0 & Self::GAP != 0
+    }
+    /// `SequenceWorld` のスロット番号。
+    #[inline]
+    pub(crate) fn slot(self) -> Option<u16> {
+        (self.0 & (Self::GAP - 1)).checked_sub(1)
+    }
 }
 
 /// ボイスが Playing に属さないことを表す値。
@@ -49,6 +97,7 @@ impl Default for SourceComponent {
             playing: PLAYING_NONE,
             sound: u32::MAX,
             fence: 0,
+            sequence: SequenceTag::NONE,
         }
     }
 }
@@ -68,6 +117,8 @@ pub enum SourceState {
     /// callback 冒頭で `start_dsp_frame <= clock_at_callback_start + frames_in_callback`
     /// になった時点で `Playing` へ遷移し、必要なら sub-callback offset を伴って発音する。
     Scheduled,
+    /// Sequence が最後まで鳴り終わった。次の lifecycle で「自然終了」として消える。
+    Finished,
 }
 
 /// Source ワールド。
@@ -125,6 +176,8 @@ pub struct SourceWorld {
     pub(super) sound: Vec<u32>,
     /// 順序柵の再生番号。
     pub(super) fence: Vec<u32>,
+    /// Sequence の再生に属するボイスの印。
+    pub(super) sequence: Vec<SequenceTag>,
 
     // ── Source 起点 Send (User-Defined Aux Send) ──
     /// Wwise / FMOD 互換の per-event aux send。各ソースから他バス / Compressor sidechain
@@ -168,6 +221,7 @@ impl SourceWorld {
             playing: Vec::with_capacity(max_sources),
             sound: Vec::with_capacity(max_sources),
             fence: Vec::with_capacity(max_sources),
+            sequence: Vec::with_capacity(max_sources),
             sends: SendTable::new(max_sources, MAX_SENDS),
         }
     }
@@ -205,6 +259,7 @@ impl SourceWorld {
         self.playing.push(params.playing);
         self.sound.push(params.sound);
         self.fence.push(params.fence);
+        self.sequence.push(params.sequence);
         self.sends.push_empty_row();
     }
 
@@ -262,6 +317,7 @@ impl SourceWorld {
         self.playing.swap_remove(dense_index);
         self.sound.swap_remove(dense_index);
         self.fence.swap_remove(dense_index);
+        self.sequence.swap_remove(dense_index);
         // Send 部分は SendTable に委譲 (lookup 整合も内部で維持)。
         self.sends.swap_remove_row(dense_index);
     }
@@ -301,6 +357,7 @@ impl SourceWorld {
             + vec_cap_bytes(&self.playing)
             + vec_cap_bytes(&self.sound)
             + vec_cap_bytes(&self.fence)
+            + vec_cap_bytes(&self.sequence)
             + self.sends.memory_bytes()
     }
 
@@ -395,10 +452,13 @@ impl SourceWorld {
         &mut self.vol
     }
 
-    /// 密配列の (entity, sample_offset) を順に走査するイテレータ。
+    /// 密配列の (entity, sample_offset) を順に走査するイテレータ (Sequence は今の子の行だけ)。
     pub fn snapshots(&self) -> impl Iterator<Item = (EntityId, f32)> + '_ {
         let len = self.sample_offset.len();
         (0..len).filter_map(move |dense| {
+            if self.sequence[dense].is_hidden() {
+                return None;
+            }
             let id = self.entities.entity_at_dense(dense)?;
             Some((id, self.sample_offset[dense]))
         })
@@ -489,6 +549,10 @@ impl SourceWorld {
         }
     }
 
+    pub(crate) fn looping_at(&self, dense: usize) -> bool {
+        self.looping[dense]
+    }
+
     /// dense のボイスが参照するバッファのスロット。
     pub(crate) fn audio_buffer_index_at(&self, dense: usize) -> u32 {
         self.audio_buffer_index[dense]
@@ -507,8 +571,50 @@ impl SourceWorld {
         &self.fence
     }
 
+    /// dense のボイスの Sequence の印。
+    #[inline]
+    pub(crate) fn sequence_at(&self, dense: usize) -> SequenceTag {
+        self.sequence
+            .get(dense)
+            .copied()
+            .unwrap_or(SequenceTag::NONE)
+    }
+    pub(crate) fn set_sequence_tag(&mut self, dense: usize, tag: SequenceTag) {
+        if let Some(t) = self.sequence.get_mut(dense) {
+            *t = tag;
+        }
+    }
+
+    /// Sequence の行を、次の出番まで待たせる (鳴らさず、終わりもしない)。
+    pub(crate) fn park(&mut self, dense: usize) {
+        self.state[dense] = SourceState::Scheduled;
+        self.start_dsp_frame[dense] = START_PARKED;
+    }
+
+    /// Sequence の行に次の子を読み込む。停止の予定・Playing・順序柵は引き継ぐ。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn load_child(
+        &mut self,
+        dense: usize,
+        vol: f32,
+        pitch: f32,
+        audio_buffer_index: u32,
+        output_bus: u32,
+        looping: bool,
+        priority: u8,
+    ) {
+        self.vol[dense] = vol;
+        self.pitch[dense] = pitch;
+        self.sample_offset[dense] = 0.0;
+        self.audio_buffer_index[dense] = audio_buffer_index;
+        self.output_bus[dense] = output_bus;
+        self.looping[dense] = looping;
+        self.priority[dense] = priority;
+    }
+
     /// dense のボイスを `stop_frame` から `fade_frames` かけて止める (Event の `Stop`)。
     /// 発音前 (予約中で開始が停止より後) と一時停止中のボイスは無音なので即座に止める。
+    /// Sequence の待っている行は、フェードアウト中に出番が来ることがあるので予定だけ書く。
     /// すでに停止予定があれば、早いほうを残す。
     pub(crate) fn schedule_stop(&mut self, dense: usize, stop_frame: u64, fade_frames: u32) {
         let Some(state) = self.state.get(dense).copied() else {
@@ -516,9 +622,12 @@ impl SourceWorld {
         };
         let silent = match state {
             SourceState::Pausing => true,
-            SourceState::Scheduled => self.start_dsp_frame[dense] >= stop_frame,
+            SourceState::Scheduled => {
+                let start = self.start_dsp_frame[dense];
+                start >= stop_frame && start != START_PARKED
+            }
             SourceState::Playing => false,
-            SourceState::Stopped => return,
+            SourceState::Stopped | SourceState::Finished => return,
         };
         if silent {
             self.state[dense] = SourceState::Stopped;
@@ -574,6 +683,24 @@ impl SourceWorld {
         false
     }
 
+    /// `keep` が偽のエフェクトをチェーンから外して詰める (エフェクト自体の解放は呼び出し側)。
+    pub(crate) fn retain_pre_effects(
+        &mut self,
+        source_dense: usize,
+        keep: impl Fn(EffectId) -> bool,
+    ) {
+        let n = self.pre_count[source_dense] as usize;
+        let chain = &mut self.pre_chain[source_dense];
+        let mut len = 0;
+        for i in 0..n {
+            if keep(chain[i]) {
+                chain[len] = chain[i];
+                len += 1;
+            }
+        }
+        self.pre_count[source_dense] = len as u8;
+    }
+
     pub fn pre_chain_slice(&self, source_dense: usize) -> &[EffectId] {
         let n = self.pre_count[source_dense] as usize;
         &self.pre_chain[source_dense][..n]
@@ -619,6 +746,16 @@ impl SourceWorld {
             gain,
             position as u8,
         )
+    }
+
+    /// ID の無い Send (Clip の雛形から作ったもの) を行から取り除く。
+    pub(crate) fn clear_template_sends(&mut self, source_dense: usize) {
+        self.sends.remove_anonymous(source_dense);
+    }
+
+    /// ID のある Send (ゲーム側が付けたもの) を別の行へ移す。
+    pub(crate) fn move_identified_sends(&mut self, from: usize, to: usize) {
+        self.sends.move_identified(from, to);
     }
 
     /// SendId で send を削除する。stale (generation 不一致) または未存在で `false`。

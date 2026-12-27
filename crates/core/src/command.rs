@@ -18,6 +18,19 @@ pub(crate) struct SpawnSpatialInit {
     pub curve_index: u32,
 }
 
+impl SpawnSpatialInit {
+    /// 2D。Sequence の行は、子を読み込むときに値を書く。
+    pub(crate) const DISABLED: Self = Self {
+        enabled: false,
+        model: AttenuationModel::None,
+        min_distance: 1.0,
+        max_distance: 500.0,
+        rolloff: 1.0,
+        doppler_level: 0.0,
+        curve_index: crate::spatial::CURVE_INDEX_NONE,
+    };
+}
+
 /// Send の宛先 (Phase 3-3)。コマンド経路で運ばれる識別子。
 /// audio thread 側で `Bus` は dense_index、`CompressorSidechain` は EffectId →
 /// CompressorWorld dense_index に解決される。
@@ -59,6 +72,23 @@ pub enum Command {
         /// 再生したサウンドオブジェクトのスロット (Container なら Container 自身)。
         sound_slot: u32,
         /// 順序柵の再生番号 (`direct.rs`)。エミッター / Playing の停止番号より前なら鳴らさない。
+        fence: u32,
+    },
+    /// Sequence (Continuous) を再生する。子のリストは、制御側が `SequenceShared` の `slot` に
+    /// 書いてある。
+    PlaySequence {
+        /// 交互に使うボイス。
+        voices: [EntityId; 2],
+        slot: u16,
+        len: u8,
+        looping: bool,
+        join: crate::sequence::JoinFrames,
+        emitter_slot: u32,
+        volume_scale: f32,
+        pitch_scale: f32,
+        start_dsp_frame: u64,
+        playing: u32,
+        sound_slot: u32,
         fence: u32,
     },
     /// Event のアクションを実行する。`frame` が `0` か過去なら受け取ったコールバックで実行し、

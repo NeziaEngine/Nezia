@@ -164,7 +164,7 @@ func MapRPCError(err error) *CodedError {
 	}
 }
 
-// Handle は BufferId / SourceHandle 共通の `<index>-<generation>` 文字列表現。
+// Handle は BufferId / PlayingHandle 共通の `<index>-<generation>` 文字列表現。
 type Handle struct {
 	Index      uint32
 	Generation uint32

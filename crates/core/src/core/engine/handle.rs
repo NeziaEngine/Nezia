@@ -25,6 +25,7 @@ use cpal::Stream;
 
 use crate::bus::{SendId, SendPosition};
 use crate::config::{EngineConfig, UpdateMode};
+use crate::dictionary::{LogicalId, NamedObject, RegisterNamesError};
 use crate::effect::{EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget};
 use crate::emitter::{EmitterId, EmitterOverride, EmitterTransform};
 use crate::entity::EntityId;
@@ -32,8 +33,9 @@ use crate::event::{EventAction, EventId, PlayingId};
 use crate::metrics::{DropoutStats, DspStats};
 use crate::notification::{Notification, NotificationKind};
 use crate::snapshot::SnapshotId;
-use crate::sound_object::{ClipParams, SoundId};
+use crate::sound_object::{ClipParams, SequenceParams, SoundId};
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
+use crate::switch::SwitchGroupId;
 use crate::{BufferId, CaptureReader, NeziaMemoryStats, StreamingOpts};
 
 use super::profiler::{ProfilerFrame, ProfilerHost};
@@ -596,6 +598,38 @@ impl SoundEngine {
         self.core().post_event(event, emitter)
     }
 
+    /// Event / サウンドオブジェクトに名前 (論理 ID) を付ける。Event とサウンドは 1 つの名前空間。
+    ///
+    /// アセットの読み込み単位でまとめて呼ぶこと (呼び出しごとに全体を 1 回ソートする)。
+    /// 1 件でも失敗すれば何も登録しない。対象の登録を解除すると名前も使えなくなり、
+    /// 別の対象に付け直せる。
+    ///
+    /// # Errors
+    /// 名前が重複 (またはハッシュが衝突) していれば `Conflict`、対象が未登録なら `InvalidTarget`。
+    pub fn register_names(
+        &mut self,
+        names: &[(LogicalId, NamedObject)],
+    ) -> Result<(), RegisterNamesError> {
+        self.core().register_names(names)
+    }
+
+    /// 名前が指す Event / サウンドオブジェクト。登録されていなければ `None`。
+    #[must_use]
+    pub fn find_name(&self, name: LogicalId) -> Option<NamedObject> {
+        self.core().find_name(name)
+    }
+
+    /// 名前で呼ぶ。名前が Event なら [`post_event`](Self::post_event)、サウンドオブジェクトなら
+    /// [`play_sound`](Self::play_sound) (音量・ピッチは 1.0 倍) と同じ。
+    ///
+    /// 名前は `update()` で引く。見つからなければ Playing に
+    /// `EventFailed { reason: UnknownId }` が届き、続けて `EventEnded` で終わる。
+    /// エミッターが無効、または Playing の上限なら `None`。
+    #[must_use]
+    pub fn post_event_by_name(&mut self, name: LogicalId, emitter: EmitterId) -> Option<PlayingId> {
+        self.core().post_event_by_name(name, emitter)
+    }
+
     /// Playing がまだ終わっていなければ `true`。
     #[must_use]
     pub fn is_playing_alive(&self, playing: PlayingId) -> bool {
@@ -926,6 +960,88 @@ impl SoundEngine {
     #[must_use]
     pub fn register_random(&mut self, children: &[SoundId]) -> Option<SoundId> {
         self.core().register_random(children)
+    }
+
+    /// Switch Container を登録する。再生のたびに、Switch Group の値に対応する子を鳴らす。
+    ///
+    /// `cases` は (値, 子)。どれにも当てはまらなければ `default` を鳴らし、`default` も無ければ
+    /// 何も鳴らさない (失敗の通知は出ず、Playing はそのまま終わる)。値は再生を呼んだ時点のもので、
+    /// 鳴っている途中で変わっても切り替わらない。
+    ///
+    /// Group・子が無効、値が重複、子が 1 つも無い場合は `None`。
+    #[must_use]
+    pub fn register_switch(
+        &mut self,
+        group: SwitchGroupId,
+        cases: &[(u16, SoundId)],
+        default: Option<SoundId>,
+    ) -> Option<SoundId> {
+        self.core().register_switch(group, cases, default)
+    }
+
+    /// Sequence Container (Step) を登録する。再生するたびに次の子を 1 つ鳴らし、最後まで行くと
+    /// 先頭に戻る。進み具合は Container ごとに 1 つで、エミッターが違っても共有する。
+    /// 子は 1 個以上で、すべて登録済みであること。
+    #[must_use]
+    pub fn register_sequence_step(&mut self, children: &[SoundId]) -> Option<SoundId> {
+        self.core().register_sequence_step(children)
+    }
+
+    /// Sequence Container (Continuous) を登録する。再生すると子を順に続けて鳴らす
+    /// (BGM のイントロ → ループ、環境音の連続再生)。つなぎ目はサンプル単位で合い、再生中に
+    /// ピッチが変わってもずれない。
+    ///
+    /// - 入れ子の Random などは **再生した時点** で全部選ぶ (ループしても選び直さない)。
+    /// - ループする Clip を子にすると、そこで止まって鳴り続ける (イントロ → ループの最後の子)。
+    ///   `set_playing_loop(false)` で、今の回が終わったら抜ける。`true` は全体のループを有効にする。
+    /// - 音量・ピッチ・3D・Send などの Playing の操作は、以後のすべての子に効く。
+    /// - 1 回の再生がボイスを 2 つ使う (通知では 1 つとして扱う)。同時に再生できる数は
+    ///   `EngineConfig::max_sequences`。
+    ///
+    /// 子は 1 個以上で、すべて登録済みであること。入れ子を平らにした子の数が
+    /// `MAX_SEQUENCE_CHILDREN` を超える、または秒数が負・非有限なら `None`。
+    #[must_use]
+    pub fn register_sequence_continuous(
+        &mut self,
+        children: &[SoundId],
+        params: &SequenceParams,
+    ) -> Option<SoundId> {
+        self.core().register_sequence_continuous(children, params)
+    }
+
+    /// Switch Group を登録する。`value` は全体の値の初期値。値の意味は呼び出し側が決める。
+    #[must_use]
+    pub fn register_switch_group(&mut self, value: u16) -> Option<SwitchGroupId> {
+        self.core().register_switch_group(value)
+    }
+
+    /// Switch Group の登録を解除する。この Group を使う Switch Container は既定の子を鳴らす。
+    pub fn unregister_switch_group(&mut self, group: SwitchGroupId) -> bool {
+        self.core().unregister_switch_group(group)
+    }
+
+    /// Switch Group の全体の値を変える。上書きしていないすべてのエミッターに効く。
+    /// 再生と同じ順に反映される (この後に呼んだ再生から新しい値を使う)。Group が無効なら `false`。
+    pub fn set_switch(&mut self, group: SwitchGroupId, value: u16) -> bool {
+        self.core().set_switch(group, value)
+    }
+
+    /// Switch Group の値を、このエミッターだけ上書きする。エミッターを破棄すると消える。
+    /// 上書きは 1 エミッターにつき [`MAX_EMITTER_SWITCHES`](crate::MAX_EMITTER_SWITCHES) 件まで。
+    /// 上限を超えるか、エミッター・Group が無効なら `false`。
+    pub fn set_emitter_switch(
+        &mut self,
+        emitter: EmitterId,
+        group: SwitchGroupId,
+        value: u16,
+    ) -> bool {
+        self.core().set_emitter_switch(emitter, group, value)
+    }
+
+    /// エミッターの上書きを外し、全体の値に戻す (上書きが無ければ何もしない)。
+    /// エミッター・Group が無効なら `false`。
+    pub fn clear_emitter_switch(&mut self, emitter: EmitterId, group: SwitchGroupId) -> bool {
+        self.core().clear_emitter_switch(emitter, group)
     }
 
     /// 登録を解除する。鳴っている音には影響しない (発音時に必要な値はボイスへ写してある)。

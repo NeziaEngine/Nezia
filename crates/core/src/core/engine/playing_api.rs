@@ -122,10 +122,19 @@ impl EngineCore {
     /// 終わっていれば `None`。
     #[must_use]
     pub fn playing_position(&self, playing: PlayingId) -> Option<f32> {
-        let voice = self.first_voice_id(playing)?;
-        self.source_state_cache
-            .find(voice)
-            .map(|i| self.source_state_cache.sample_offsets[i])
+        // Sequence は 2 つのボイスを交互に使い、状態には今の子を鳴らしているほうだけが載る。
+        let mut voice = self.playings.first_voice(playing);
+        while let Some(slot) = voice {
+            if let Some(i) = self
+                .source_slots
+                .id_at(slot)
+                .and_then(|id| self.source_state_cache.find(id))
+            {
+                return Some(self.source_state_cache.sample_offsets[i]);
+            }
+            voice = self.playings.voice_after(slot);
+        }
+        None
     }
 
     /// 複数の Playing の生存を一括で判定する (`out_alive[i]` に 1 / 0)。

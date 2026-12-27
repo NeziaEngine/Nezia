@@ -64,12 +64,12 @@ func cmdSchema(env *Env) int {
 					{Name: "--bus", Type: "string", Optional: true},
 					{Name: "--clip", Type: "string", Optional: true},
 				},
-				Output: map[string]string{"source": "string (<index>-<generation>)"},
+				Output: map[string]string{"playing": "string (<index>-<generation>)"},
 			},
 			{
 				Name: "stop",
 				Args: []schemaArg{
-					{Name: "source", Type: "string", Positional: true, Optional: true},
+					{Name: "playing", Type: "string", Positional: true, Optional: true},
 					{Name: "--all", Type: "bool", Default: false},
 				},
 				Output: map[string]string{},
@@ -106,13 +106,19 @@ func cmdSchema(env *Env) int {
 					{Name: "--loop", Type: "bool", Default: false},
 					{Name: "--bus", Type: "string", Optional: true},
 				},
-				Output: map[string]string{"source": "string"},
+				Output: map[string]string{"playing": "string"},
 			},
 			{
 				Name: "container destroy",
 				Args: []schemaArg{{Name: "container", Type: "string", Positional: true}},
 			},
-			{Name: "subscribe", Output: "JSONL stream: {event: source_stopped|play_failed|streaming_underrun|capture_overflow|subscriber_lagged, ...}"},
+			{
+				Name: "subscribe",
+				Args: []schemaArg{{Name: "--kinds", Type: "string (comma-separated kinds, 省略 = 既定の種類)", Optional: true}},
+				Output: "JSONL stream: {notification: voice_ended|streaming_underrun|capture_overflow|event_ended|user_notify|event_failed|" +
+					"event_started|play_failed|container_picked|snapshot_fade_completed|device_lost|voice_started|" +
+					"voice_virtualized|voice_restored|loop_wrapped|subscriber_lagged, ...}",
+			},
 			{Name: "batch", Output: "stdin から 1 行 1 コマンド、stdout に 1 行 1 結果 (JSONL)"},
 			{Name: "schema", Output: "this document"},
 			{Name: "version", Output: map[string]string{"version": "string"}},

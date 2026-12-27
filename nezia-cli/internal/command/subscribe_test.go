@@ -9,18 +9,21 @@ import (
 	"jp.nezia/nezia-cli/internal/output"
 )
 
-// streamingDaemon は SubscribeEvents で固定イベント列を流して閉じるフェイク。
+// streamingDaemon は SubscribeNotifications で固定の通知列を流して閉じるフェイク。
+// 受け取った要求の種類を kinds に記録する。
 type streamingDaemon struct {
 	fakeDaemon
-	events []*neziav1.EngineEvent
+	notifications []*neziav1.Notification
+	kinds         []neziav1.NotificationKind
 }
 
-func (s *streamingDaemon) SubscribeEvents(
-	_ *neziav1.SubscribeEventsRequest,
-	stream neziav1.PreviewDaemon_SubscribeEventsServer,
+func (s *streamingDaemon) SubscribeNotifications(
+	req *neziav1.SubscribeNotificationsRequest,
+	stream neziav1.PreviewDaemon_SubscribeNotificationsServer,
 ) error {
-	for _, ev := range s.events {
-		if err := stream.Send(ev); err != nil {
+	s.kinds = req.GetKinds()
+	for _, n := range s.notifications {
+		if err := stream.Send(n); err != nil {
 			return err
 		}
 	}
@@ -28,15 +31,16 @@ func (s *streamingDaemon) SubscribeEvents(
 }
 
 func TestSubscribeEmitsJSONLAndExitsOnEOF(t *testing.T) {
+	p := &neziav1.PlayingHandle{Index: 12, Generation: 4}
 	fake := &streamingDaemon{
-		events: []*neziav1.EngineEvent{
-			{Event: &neziav1.EngineEvent_SourceStopped{
-				SourceStopped: &neziav1.SourceStoppedEvent{
-					Source: &neziav1.SourceHandle{Index: 12, Generation: 4},
-				},
+		notifications: []*neziav1.Notification{
+			{Kind: &neziav1.Notification_VoiceEnded{
+				VoiceEnded: &neziav1.VoiceEnded{Playing: p, Reason: neziav1.EndReason_END_REASON_STOP_ALL},
 			}},
-			{Event: &neziav1.EngineEvent_SubscriberLagged{
-				SubscriberLagged: &neziav1.SubscriberLaggedEvent{EventsDropped: 7},
+			{Kind: &neziav1.Notification_EventEnded{EventEnded: &neziav1.EventEnded{Playing: p}}},
+			{Kind: &neziav1.Notification_LoopWrapped{LoopWrapped: &neziav1.LoopWrapped{Playing: p, Count: 3}}},
+			{Kind: &neziav1.Notification_SubscriberLagged{
+				SubscriberLagged: &neziav1.SubscriberLagged{NotificationsDropped: 7},
 			}},
 		},
 	}
@@ -44,29 +48,60 @@ func TestSubscribeEmitsJSONLAndExitsOnEOF(t *testing.T) {
 	if code := Dispatch(env, "subscribe", nil); code != client.ExitOK {
 		t.Fatalf("exit=%d", code)
 	}
+	if fake.kinds != nil {
+		t.Errorf("--kinds 省略で既定の種類 (空): %v", fake.kinds)
+	}
+	want := []string{
+		`{"ok":true,"notification":"voice_ended","playing":"12-4","reason":"stop_all"}`,
+		`{"ok":true,"notification":"event_ended","playing":"12-4"}`,
+		`{"ok":true,"notification":"loop_wrapped","playing":"12-4","count":3}`,
+		`{"ok":true,"notification":"subscriber_lagged","notifications_dropped":7}`,
+	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("expected 2 lines, got %d: %q", len(lines), stdout.String())
+	if len(lines) != len(want) {
+		t.Fatalf("expected %d lines, got %d: %q", len(want), len(lines), stdout.String())
 	}
-	if lines[0] != `{"ok":true,"event":"source_stopped","source":"12-4"}` {
-		t.Errorf("line0=%q", lines[0])
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Errorf("line%d=%q want %q", i, lines[i], want[i])
+		}
 	}
-	if lines[1] != `{"ok":true,"event":"subscriber_lagged","events_dropped":7}` {
-		t.Errorf("line1=%q", lines[1])
+}
+
+func TestSubscribeKindsFlag(t *testing.T) {
+	fake := &streamingDaemon{}
+	env, _ := newEnv(t, fake, output.JSON)
+	if code := Dispatch(env, "subscribe", []string{"--kinds", "voice_started, loop_wrapped"}); code != client.ExitOK {
+		t.Fatalf("exit=%d", code)
+	}
+	want := []neziav1.NotificationKind{
+		neziav1.NotificationKind_NOTIFICATION_KIND_VOICE_STARTED,
+		neziav1.NotificationKind_NOTIFICATION_KIND_LOOP_WRAPPED,
+	}
+	if len(fake.kinds) != 2 || fake.kinds[0] != want[0] || fake.kinds[1] != want[1] {
+		t.Errorf("kinds=%v", fake.kinds)
+	}
+
+	env, _ = newEnv(t, fake, output.JSON)
+	if code := Dispatch(env, "subscribe", []string{"--kinds", "nope"}); code != client.ExitAppErr {
+		t.Errorf("unknown kind: exit=%d", code)
 	}
 }
 
 func TestSubscribeTextFormat(t *testing.T) {
 	fake := &streamingDaemon{
-		events: []*neziav1.EngineEvent{
-			{Event: &neziav1.EngineEvent_PlayFailed{PlayFailed: &neziav1.PlayFailedEvent{}}},
+		notifications: []*neziav1.Notification{
+			{Kind: &neziav1.Notification_PlayFailed{PlayFailed: &neziav1.PlayFailed{
+				Playing: &neziav1.PlayingHandle{Index: 1, Generation: 0},
+				Reason:  neziav1.PlayFailReason_PLAY_FAIL_REASON_VOICE_LIMIT,
+			}}},
 		},
 	}
 	env, stdout := newEnv(t, fake, output.Text)
 	if code := Dispatch(env, "subscribe", nil); code != client.ExitOK {
 		t.Fatalf("exit=%d", code)
 	}
-	if got := stdout.String(); got != "ok event=play_failed\n" {
+	if got := stdout.String(); got != "ok notification=play_failed playing=1-0 reason=voice_limit\n" {
 		t.Errorf("stdout=%q", got)
 	}
 }

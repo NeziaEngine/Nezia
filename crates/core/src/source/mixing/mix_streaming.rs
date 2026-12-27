@@ -1,7 +1,8 @@
 //! ストリーミングバッファのミキシング (worker が loop / EOF を吸収済み、wrap 不要)。
 //!
 //! `MirrorRing` から peek した contiguous slice を線形補間で読みつつ bus_buf へ加算する。
-//! 戻り値は ring から消費したフレーム数 (`sample_offset` の進行量)。
+//! 戻り値は (ring から消費したフレーム数 = `sample_offset` の進行量, ファイルの終わりに
+//! 着いた出力フレーム)。
 
 use std::sync::Arc;
 
@@ -26,7 +27,9 @@ pub(super) fn mix_streaming(
     effect_world: &EffectWorld,
     effect_worlds: &mut EffectWorlds,
     send_outputs: &[SendOutput],
-) -> usize {
+) -> (usize, Option<usize>) {
+    // 終わりの判定は peek より先に読む (後で読むと、間に書かれた分を捨ててしまう)。
+    let complete = stream.is_complete();
     // ring から最大限の contiguous slice を peek (lookahead +2 frame で線形補間用)。
     let needed = ((total_frames as f32 * advance.abs()).ceil() as usize).saturating_add(2);
     let window = stream.ring.peek(needed);
@@ -38,9 +41,21 @@ pub(super) fn mix_streaming(
 
     if win_frames == 0 {
         // 完全アンダーラン: 出力は無加算 (静音)。worker 進捗待ち。
+        if complete {
+            return (0, Some(0));
+        }
         stream.mark_underrun();
-        return 0;
+        return (0, None);
     }
+    // 最後の 1 フレームは補間の相手が無い。続きが来るなら次のコールバックに残し、ファイルの
+    // 終わりなら自分自身と補間して鳴らし切る (残すとリングが空にならず、終わりを検出できない)。
+    let last_window =
+        complete && window.len() == stream.ring.read_available_frames() * src_channels;
+    let limit = if last_window {
+        win_frames
+    } else {
+        win_frames - 1
+    };
 
     // looping wrap は worker 責務なので静的版の `frame_count_f` 比較は不要。
     // 線形補間の上限を win_frames - 1 で守るだけ。
@@ -52,12 +67,12 @@ pub(super) fn mix_streaming(
         let mut underrun_at: Option<usize> = None;
         for (n, slot) in mono_scratch.iter_mut().take(total_frames).enumerate() {
             let frame_idx = local_offset as usize;
-            if frame_idx + 1 >= win_frames {
+            if frame_idx >= limit {
                 underrun_at = Some(n);
                 break;
             }
             let frac = local_offset - frame_idx as f32;
-            let idx1 = frame_idx + 1;
+            let idx1 = (frame_idx + 1).min(win_frames - 1);
             let mut acc = 0.0_f32;
             for c in 0..src_channels {
                 let s0 = window[frame_idx * src_channels + c];
@@ -71,7 +86,9 @@ pub(super) fn mix_streaming(
             for s in mono_scratch[n..total_frames].iter_mut() {
                 *s = 0.0;
             }
-            stream.mark_underrun();
+            if !last_window {
+                stream.mark_underrun();
+            }
         }
         if pre_count > 0 {
             EffectSystem::apply_chain(
@@ -107,21 +124,21 @@ pub(super) fn mix_streaming(
         );
         let consumed = (local_offset.floor() as usize).min(win_frames);
         stream.ring.advance_read(consumed);
-        return consumed;
+        return (consumed, underrun_at.filter(|_| last_window));
     }
 
     // 最速経路 (Pre-Spatial chain なし)。
     let mut local_offset = 0.0_f32;
-    let mut underrun = false;
-    for frame in bus_buf.chunks_mut(device_channels) {
+    let mut underrun_at: Option<usize> = None;
+    for (n, frame) in bus_buf.chunks_mut(device_channels).enumerate() {
         let frame_idx = local_offset as usize;
-        if frame_idx + 1 >= win_frames {
-            underrun = true;
+        if frame_idx >= limit {
+            underrun_at = Some(n);
             break;
         }
         let frac = local_offset - frame_idx as f32;
         let idx0 = frame_idx;
-        let idx1 = idx0 + 1;
+        let idx1 = (idx0 + 1).min(win_frames - 1);
         for (ch, out) in frame.iter_mut().enumerate() {
             let src_ch = ch % src_channels.max(1);
             let s0 = window[idx0 * src_channels + src_ch];
@@ -136,10 +153,10 @@ pub(super) fn mix_streaming(
         }
         local_offset += advance;
     }
-    if underrun {
+    if underrun_at.is_some() && !last_window {
         stream.mark_underrun();
     }
     let consumed = (local_offset.floor() as usize).min(win_frames);
     stream.ring.advance_read(consumed);
-    consumed
+    (consumed, underrun_at.filter(|_| last_window))
 }

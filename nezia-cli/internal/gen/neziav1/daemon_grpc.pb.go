@@ -12,7 +12,7 @@
 //
 // このファイルは 0.2.0 の Tier 1 (骨格) + Tier 2 の一部:
 // 0.2.0 の Tier 1 (骨格) + Tier 2 (LoadMixer / Clip-centric / Random Container /
-// SubscribeEvents) を含む。
+// SubscribeNotifications) を含む。
 
 package neziav1
 
@@ -29,17 +29,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PreviewDaemon_LoadBuffer_FullMethodName       = "/nezia.v1.PreviewDaemon/LoadBuffer"
-	PreviewDaemon_Play_FullMethodName             = "/nezia.v1.PreviewDaemon/Play"
-	PreviewDaemon_Stop_FullMethodName             = "/nezia.v1.PreviewDaemon/Stop"
-	PreviewDaemon_StopAll_FullMethodName          = "/nezia.v1.PreviewDaemon/StopAll"
-	PreviewDaemon_Ping_FullMethodName             = "/nezia.v1.PreviewDaemon/Ping"
-	PreviewDaemon_LoadMixer_FullMethodName        = "/nezia.v1.PreviewDaemon/LoadMixer"
-	PreviewDaemon_CreateContainer_FullMethodName  = "/nezia.v1.PreviewDaemon/CreateContainer"
-	PreviewDaemon_PlayContainer_FullMethodName    = "/nezia.v1.PreviewDaemon/PlayContainer"
-	PreviewDaemon_DestroyContainer_FullMethodName = "/nezia.v1.PreviewDaemon/DestroyContainer"
-	PreviewDaemon_ComputePeaks_FullMethodName     = "/nezia.v1.PreviewDaemon/ComputePeaks"
-	PreviewDaemon_SubscribeEvents_FullMethodName  = "/nezia.v1.PreviewDaemon/SubscribeEvents"
+	PreviewDaemon_LoadBuffer_FullMethodName             = "/nezia.v1.PreviewDaemon/LoadBuffer"
+	PreviewDaemon_Play_FullMethodName                   = "/nezia.v1.PreviewDaemon/Play"
+	PreviewDaemon_Stop_FullMethodName                   = "/nezia.v1.PreviewDaemon/Stop"
+	PreviewDaemon_StopAll_FullMethodName                = "/nezia.v1.PreviewDaemon/StopAll"
+	PreviewDaemon_Ping_FullMethodName                   = "/nezia.v1.PreviewDaemon/Ping"
+	PreviewDaemon_LoadMixer_FullMethodName              = "/nezia.v1.PreviewDaemon/LoadMixer"
+	PreviewDaemon_CreateContainer_FullMethodName        = "/nezia.v1.PreviewDaemon/CreateContainer"
+	PreviewDaemon_PlayContainer_FullMethodName          = "/nezia.v1.PreviewDaemon/PlayContainer"
+	PreviewDaemon_DestroyContainer_FullMethodName       = "/nezia.v1.PreviewDaemon/DestroyContainer"
+	PreviewDaemon_ComputePeaks_FullMethodName           = "/nezia.v1.PreviewDaemon/ComputePeaks"
+	PreviewDaemon_SubscribeNotifications_FullMethodName = "/nezia.v1.PreviewDaemon/SubscribeNotifications"
 )
 
 // PreviewDaemonClient is the client API for PreviewDaemon service.
@@ -51,9 +51,9 @@ const (
 type PreviewDaemonClient interface {
 	// オーディオファイルをロードしハンドルを返す。失敗時は gRPC エラーを返す。
 	LoadBuffer(ctx context.Context, in *LoadBufferRequest, opts ...grpc.CallOption) (*LoadBufferResponse, error)
-	// ボイスをマスターバスに再生し、制御用ハンドルを返す。
+	// バッファを再生し、Playing のハンドルを返す。
 	Play(ctx context.Context, in *PlayRequest, opts ...grpc.CallOption) (*PlayResponse, error)
-	// 指定ハンドルのボイスを停止する。
+	// 指定した Playing を停止する。
 	Stop(ctx context.Context, in *StopRequest, opts ...grpc.CallOption) (*StopResponse, error)
 	// すべてのボイスを停止する。
 	StopAll(ctx context.Context, in *StopAllRequest, opts ...grpc.CallOption) (*StopAllResponse, error)
@@ -65,7 +65,7 @@ type PreviewDaemonClient interface {
 	LoadMixer(ctx context.Context, in *LoadMixerRequest, opts ...grpc.CallOption) (*LoadMixerResponse, error)
 	// Random Container を生成する。children から再生ごとにランダムに 1 つ選ぶ。
 	CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error)
-	// Container から子を 1 つ選んで再生する。選択結果の source handle を返す。
+	// Container から子を 1 つ選んで再生する。Playing のハンドルを返す。
 	PlayContainer(ctx context.Context, in *PlayContainerRequest, opts ...grpc.CallOption) (*PlayResponse, error)
 	// Container を破棄する。再生中の Source には影響しない。
 	DestroyContainer(ctx context.Context, in *DestroyContainerRequest, opts ...grpc.CallOption) (*DestroyContainerResponse, error)
@@ -73,11 +73,11 @@ type PreviewDaemonClient interface {
 	// bins 個の等幅ビンごとの max |sample| (全 ch 混合、[0,1]) を返す。
 	// エンジン (再生系) には触れず、ハンドラ内のブロッキングタスクで完結する。
 	ComputePeaks(ctx context.Context, in *ComputePeaksRequest, opts ...grpc.CallOption) (*ComputePeaksResponse, error)
-	// エンジンイベントを購読する。接続中は daemon → client へ push し続ける。
-	// 購読開始「以降」のイベントのみが流れる (過去分のリプレイはしない)。
-	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古いイベントを
-	// 取りこぼす (lagged)。取りこぼしは events_dropped で通知する。
-	SubscribeEvents(ctx context.Context, in *SubscribeEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[EngineEvent], error)
+	// エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
+	// push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
+	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
+	// (lagged)。取りこぼしは SubscriberLagged で通知する。
+	SubscribeNotifications(ctx context.Context, in *SubscribeNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Notification], error)
 }
 
 type previewDaemonClient struct {
@@ -188,13 +188,13 @@ func (c *previewDaemonClient) ComputePeaks(ctx context.Context, in *ComputePeaks
 	return out, nil
 }
 
-func (c *previewDaemonClient) SubscribeEvents(ctx context.Context, in *SubscribeEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[EngineEvent], error) {
+func (c *previewDaemonClient) SubscribeNotifications(ctx context.Context, in *SubscribeNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Notification], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &PreviewDaemon_ServiceDesc.Streams[0], PreviewDaemon_SubscribeEvents_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &PreviewDaemon_ServiceDesc.Streams[0], PreviewDaemon_SubscribeNotifications_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[SubscribeEventsRequest, EngineEvent]{ClientStream: stream}
+	x := &grpc.GenericClientStream[SubscribeNotificationsRequest, Notification]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func (c *previewDaemonClient) SubscribeEvents(ctx context.Context, in *Subscribe
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type PreviewDaemon_SubscribeEventsClient = grpc.ServerStreamingClient[EngineEvent]
+type PreviewDaemon_SubscribeNotificationsClient = grpc.ServerStreamingClient[Notification]
 
 // PreviewDaemonServer is the server API for PreviewDaemon service.
 // All implementations must embed UnimplementedPreviewDaemonServer
@@ -216,9 +216,9 @@ type PreviewDaemon_SubscribeEventsClient = grpc.ServerStreamingClient[EngineEven
 type PreviewDaemonServer interface {
 	// オーディオファイルをロードしハンドルを返す。失敗時は gRPC エラーを返す。
 	LoadBuffer(context.Context, *LoadBufferRequest) (*LoadBufferResponse, error)
-	// ボイスをマスターバスに再生し、制御用ハンドルを返す。
+	// バッファを再生し、Playing のハンドルを返す。
 	Play(context.Context, *PlayRequest) (*PlayResponse, error)
-	// 指定ハンドルのボイスを停止する。
+	// 指定した Playing を停止する。
 	Stop(context.Context, *StopRequest) (*StopResponse, error)
 	// すべてのボイスを停止する。
 	StopAll(context.Context, *StopAllRequest) (*StopAllResponse, error)
@@ -230,7 +230,7 @@ type PreviewDaemonServer interface {
 	LoadMixer(context.Context, *LoadMixerRequest) (*LoadMixerResponse, error)
 	// Random Container を生成する。children から再生ごとにランダムに 1 つ選ぶ。
 	CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error)
-	// Container から子を 1 つ選んで再生する。選択結果の source handle を返す。
+	// Container から子を 1 つ選んで再生する。Playing のハンドルを返す。
 	PlayContainer(context.Context, *PlayContainerRequest) (*PlayResponse, error)
 	// Container を破棄する。再生中の Source には影響しない。
 	DestroyContainer(context.Context, *DestroyContainerRequest) (*DestroyContainerResponse, error)
@@ -238,11 +238,11 @@ type PreviewDaemonServer interface {
 	// bins 個の等幅ビンごとの max |sample| (全 ch 混合、[0,1]) を返す。
 	// エンジン (再生系) には触れず、ハンドラ内のブロッキングタスクで完結する。
 	ComputePeaks(context.Context, *ComputePeaksRequest) (*ComputePeaksResponse, error)
-	// エンジンイベントを購読する。接続中は daemon → client へ push し続ける。
-	// 購読開始「以降」のイベントのみが流れる (過去分のリプレイはしない)。
-	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古いイベントを
-	// 取りこぼす (lagged)。取りこぼしは events_dropped で通知する。
-	SubscribeEvents(*SubscribeEventsRequest, grpc.ServerStreamingServer[EngineEvent]) error
+	// エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
+	// push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
+	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
+	// (lagged)。取りこぼしは SubscriberLagged で通知する。
+	SubscribeNotifications(*SubscribeNotificationsRequest, grpc.ServerStreamingServer[Notification]) error
 	mustEmbedUnimplementedPreviewDaemonServer()
 }
 
@@ -283,8 +283,8 @@ func (UnimplementedPreviewDaemonServer) DestroyContainer(context.Context, *Destr
 func (UnimplementedPreviewDaemonServer) ComputePeaks(context.Context, *ComputePeaksRequest) (*ComputePeaksResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ComputePeaks not implemented")
 }
-func (UnimplementedPreviewDaemonServer) SubscribeEvents(*SubscribeEventsRequest, grpc.ServerStreamingServer[EngineEvent]) error {
-	return status.Errorf(codes.Unimplemented, "method SubscribeEvents not implemented")
+func (UnimplementedPreviewDaemonServer) SubscribeNotifications(*SubscribeNotificationsRequest, grpc.ServerStreamingServer[Notification]) error {
+	return status.Errorf(codes.Unimplemented, "method SubscribeNotifications not implemented")
 }
 func (UnimplementedPreviewDaemonServer) mustEmbedUnimplementedPreviewDaemonServer() {}
 func (UnimplementedPreviewDaemonServer) testEmbeddedByValue()                       {}
@@ -487,16 +487,16 @@ func _PreviewDaemon_ComputePeaks_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
-func _PreviewDaemon_SubscribeEvents_Handler(srv interface{}, stream grpc.ServerStream) error {
-	m := new(SubscribeEventsRequest)
+func _PreviewDaemon_SubscribeNotifications_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(SubscribeNotificationsRequest)
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(PreviewDaemonServer).SubscribeEvents(m, &grpc.GenericServerStream[SubscribeEventsRequest, EngineEvent]{ServerStream: stream})
+	return srv.(PreviewDaemonServer).SubscribeNotifications(m, &grpc.GenericServerStream[SubscribeNotificationsRequest, Notification]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type PreviewDaemon_SubscribeEventsServer = grpc.ServerStreamingServer[EngineEvent]
+type PreviewDaemon_SubscribeNotificationsServer = grpc.ServerStreamingServer[Notification]
 
 // PreviewDaemon_ServiceDesc is the grpc.ServiceDesc for PreviewDaemon service.
 // It's only intended for direct use with grpc.RegisterService,
@@ -548,8 +548,8 @@ var PreviewDaemon_ServiceDesc = grpc.ServiceDesc{
 	},
 	Streams: []grpc.StreamDesc{
 		{
-			StreamName:    "SubscribeEvents",
-			Handler:       _PreviewDaemon_SubscribeEvents_Handler,
+			StreamName:    "SubscribeNotifications",
+			Handler:       _PreviewDaemon_SubscribeNotifications_Handler,
 			ServerStreams: true,
 		},
 	},

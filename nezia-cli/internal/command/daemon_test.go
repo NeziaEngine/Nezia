@@ -102,7 +102,7 @@ func TestBatchReusesConnection(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("expected 3 result lines, got %d: %q", len(lines), stdout.String())
 	}
-	if !strings.Contains(lines[0], `"buffer":"3-1"`) || !strings.Contains(lines[1], `"source":"12-4"`) {
+	if !strings.Contains(lines[0], `"buffer":"3-1"`) || !strings.Contains(lines[1], `"playing":"12-4"`) {
 		t.Errorf("unexpected batch output: %v", lines)
 	}
 }

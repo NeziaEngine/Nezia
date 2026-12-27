@@ -306,3 +306,161 @@ fn notification_subscription_and_event_started() {
         nezia_engine_free(engine);
     }
 }
+
+#[test]
+fn names_register_and_post() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        let c = clip(engine, 480, false);
+        let entry = NeziaNameEntry {
+            name: 0x1234,
+            kind: NEZIA_NAMED_SOUND,
+            index: c.index,
+            generation: c.generation,
+        };
+        let mut failed = 0;
+        let null = std::ptr::null_mut();
+        assert_eq!(
+            nezia_names_register(engine, &entry, 1, null),
+            NeziaResult::Ok
+        );
+        assert_eq!(
+            nezia_names_register(engine, &entry, 1, &mut failed),
+            NeziaResult::InvalidArgument
+        );
+        assert_eq!(failed, 0x1234);
+        // サウンドのハンドルは Event としては無効。
+        let wrong = NeziaNameEntry {
+            name: 0x5678,
+            kind: NEZIA_NAMED_EVENT,
+            ..entry
+        };
+        assert_eq!(
+            nezia_names_register(engine, &wrong, 1, &mut failed),
+            NeziaResult::InvalidHandle
+        );
+        assert_eq!(failed, 0x5678);
+
+        let g = nezia_engine_global_emitter(engine);
+        let ok = nezia_event_post_by_name(engine, 0x1234, g);
+        let unknown = nezia_event_post_by_name(engine, 0x9999, g);
+        let got = poll_until(engine, |g| {
+            [ok, unknown]
+                .iter()
+                .all(|&p| position(g, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some())
+        });
+        assert!(position(&got, NEZIA_NOTIFICATION_VOICE_ENDED, ok).is_some());
+        assert!(position(&got, NEZIA_NOTIFICATION_EVENT_FAILED, ok).is_none());
+        let f = position(&got, NEZIA_NOTIFICATION_EVENT_FAILED, unknown).expect("EVENT_FAILED");
+        assert_eq!(got[f].reason, 1);
+        nezia_engine_free(engine);
+    }
+}
+
+#[test]
+fn switch_and_sequence_containers() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        assert_eq!(
+            nezia_engine_set_notification_enabled(
+                engine,
+                NEZIA_NOTIFICATION_CONTAINER_PICKED,
+                true
+            ),
+            NeziaResult::Ok
+        );
+        let (a, b) = (clip(engine, 480, false), clip(engine, 480, false));
+        let group = nezia_switch_group_register(engine, 0);
+        assert_ne!(group.index, u32::MAX);
+        let case = NeziaSwitchCase {
+            sound: a,
+            value: 5,
+            _pad: 0,
+        };
+        let sw = nezia_sound_register_switch(engine, group, &case, 1, b, 1);
+        assert_ne!(sw.index, u32::MAX);
+        let none = nezia_sound_register_switch(engine, group, std::ptr::null(), 0, b, 0);
+        assert_eq!(none.index, u32::MAX, "子が 1 つも無い");
+
+        let seq = nezia_sound_register_sequence_step(engine, [a, b].as_ptr(), 2);
+        let g = nezia_engine_global_emitter(engine);
+        let e = nezia_emitter_create(engine);
+        let play = |s, e| nezia_sound_play(engine, s, e, 0, 1.0, 1.0);
+        assert_eq!(
+            nezia_emitter_set_switch(engine, e, group, 5),
+            NeziaResult::Ok
+        );
+        let mut p = vec![(play(sw, g), 1), (play(sw, e), 0)];
+        assert_eq!(
+            nezia_emitter_clear_switch(engine, e, group),
+            NeziaResult::Ok
+        );
+        p.push((play(sw, e), 1));
+        assert_eq!(nezia_switch_set(engine, group, 5), NeziaResult::Ok);
+        p.push((play(sw, e), 0));
+        p.push((play(seq, g), 0));
+        p.push((play(seq, g), 1));
+        let got = poll_until(engine, |got| {
+            p.iter()
+                .all(|&(p, _)| position(got, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some())
+        });
+        for (i, &(p, want)) in p.iter().enumerate() {
+            let at = position(&got, NEZIA_NOTIFICATION_CONTAINER_PICKED, p).expect("picked");
+            assert_eq!(got[at].c, want, "{i}");
+        }
+        assert_eq!(
+            nezia_switch_group_unregister(engine, group),
+            NeziaResult::Ok
+        );
+        assert_eq!(
+            nezia_switch_set(engine, group, 1),
+            NeziaResult::InvalidHandle
+        );
+        nezia_engine_free(engine);
+    }
+}
+
+/// Sequence (Continuous): 子を続けて鳴らし、ゲーム側にはボイス 1 つとして見える。
+#[test]
+fn sequence_continuous_ends_once() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        let (a, b) = (clip(engine, 480, false), clip(engine, 480, false));
+        let mut params = NeziaSequenceParams {
+            join_seconds: 0.002,
+            join: NEZIA_SEQUENCE_JOIN_CROSSFADE,
+            looping: 0,
+            _pad: [0; 2],
+        };
+        let register = |p: *const NeziaSequenceParams, n| {
+            nezia_sound_register_sequence_continuous(engine, [a, b].as_ptr(), n, p)
+        };
+        let seq = register(&params, 2);
+        assert_ne!(seq.index, u32::MAX);
+        assert_eq!(register(std::ptr::null(), 2).index, u32::MAX);
+        assert_eq!(register(&params, 0).index, u32::MAX);
+        params.join = 9;
+        assert_eq!(register(&params, 2).index, u32::MAX, "知らないつなぎ方");
+
+        let g = nezia_engine_global_emitter(engine);
+        let p = nezia_sound_play(engine, seq, g, 0, 1.0, 1.0);
+        let got = poll_until(engine, |got| {
+            position(got, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some()
+        });
+        let ends = got
+            .iter()
+            .filter(|n| n.kind == NEZIA_NOTIFICATION_VOICE_ENDED)
+            .count();
+        assert_eq!(ends, 1);
+        nezia_engine_free(engine);
+    }
+}

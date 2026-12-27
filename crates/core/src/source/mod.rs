@@ -5,8 +5,9 @@ mod world;
 
 pub use lifecycle::SourceLifecycleSystem;
 pub use mixing::SourceMixingSystem;
-pub(crate) use mixing::MIX_PLAYED;
+pub(crate) use mixing::{MIX_PLAYED, MixCtx, MixOutcome, VoiceEnd, advance_of, mix_voice, report};
 pub use virtualizer::VoiceVirtualizer;
+pub(crate) use world::{START_PARKED, SequenceTag};
 pub use world::{SourceComponent, SourceState, SourceWorld};
 
 /// 最大論理ソース数のデフォルト値 (`EngineConfig::default().max_sources`)。
@@ -20,7 +21,6 @@ pub const DEFAULT_MAX_SOURCES: usize = 4096;
 /// この数を超えるソースは Voice Virtualization で仮想化され、ミキシング処理がスキップされる。
 /// Unity / Wwise / FMOD と同様、論理上限 (`max_sources`) より小さく設定する。
 pub const DEFAULT_MAX_PHYSICAL_VOICES: usize = 32;
-
 
 /// Source 起点 Send 上限 (ソース 1 体あたりの user-defined aux send 数)。
 /// Wwise / FMOD の per-event aux send が 1〜2 本で済むケースが大半なので、

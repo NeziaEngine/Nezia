@@ -4,6 +4,7 @@ mod buffer_reader;
 mod bus_api;
 mod capture_api;
 mod control;
+mod dictionary_api;
 mod direct_api;
 mod effect_alloc;
 mod effect_api;
@@ -18,12 +19,15 @@ mod profiler;
 mod profiler_api;
 mod send_alloc;
 mod send_api;
+#[cfg(test)]
+mod sequence_tests;
 mod slot_allocator;
 mod snapshot_api;
 mod sound_object_api;
 mod source_api;
 mod source_state_cache;
 mod spatial_api;
+mod switch_api;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -88,6 +92,8 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`capture_api`] — マスター出力キャプチャと出力フォーマット
 /// - [`metrics_api`] — ベンチマーク用メトリクスの読み出し
 /// - [`playing_api`] — Playing 単位の制御 (音量・ピッチ・位置・一時停止・3D・Send・状態の取得)
+/// - [`dictionary_api`] — 名前 (論理 ID) の登録・`post_event_by_name`
+/// - [`switch_api`] — Switch Group の登録と値の設定
 /// - [`event_api`] — Event の登録・`post_event`・`stop_playing`
 /// - [`direct_api`] — 停止・一時停止の直接経路 (エミッター / Playing) と順序柵
 /// - [`control`] — フレーム単位コマンドバッファと制御側の解決 (`update()`)
@@ -125,6 +131,8 @@ pub(crate) struct EngineCore {
     pub(super) bus_routing: BusRoutingMirror,
     /// 3D ソース用 EntityId のスロット管理（再利用付き、上限 MAX_SOURCES）。
     pub(super) source_slots: SourceSlotAllocator,
+    /// 同時に再生している Sequence (Continuous) のスロット。
+    pub(super) sequence_slots: crate::sequence::SequenceSlots,
     /// DSP エフェクト用 EntityId のスロット管理（再利用付き、上限 MAX_EFFECTS）。
     pub(super) effect_slots: EffectIdAllocator,
     /// Phase 3-3: Send ハンドル発行。
@@ -137,6 +145,10 @@ pub(crate) struct EngineCore {
     pub(super) sound_objects: crate::sound_object::SoundObjectWorld,
     /// Event の定義の登録簿。
     pub(super) events: crate::event::EventWorld,
+    /// 名前 (論理 ID) → Event / サウンドオブジェクト。
+    pub(super) dictionary: crate::dictionary::SoundDictionary,
+    /// Switch Group の値 (全体 + エミッターごとの上書き)。
+    pub(super) switches: crate::switch::SwitchWorld,
     /// 実行中の Event (Playing)。同期モードでは制御スレッドの代わりにメインが更新する。
     pub(super) playings: crate::event::PlayingWorld,
     /// 直接経路 (停止・一時停止) の共有状態。サウンドスレッドと共有。
@@ -228,6 +240,36 @@ impl EngineCore {
         let device_sample_rate = stream_config.sample_rate() as f32;
         let device_channels = stream_config.channels() as usize;
 
+        let (core, mut audio_thread) = Self::build(config, device_sample_rate, device_channels);
+
+        let stream = device.build_output_stream(
+            &stream_config.into(),
+            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                audio_thread.process(data);
+            },
+            {
+                let device_lost = Arc::clone(&core.device_lost);
+                move |err| {
+                    if matches!(err, cpal::StreamError::DeviceNotAvailable) {
+                        device_lost.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    eprintln!("stream error: {err}");
+                }
+            },
+            None,
+        )?;
+
+        stream.play()?;
+        Ok((core, stream))
+    }
+
+    /// 制御側とサウンドスレッド側の状態を作ってつなぐ (デバイスには触らない)。
+    /// テストは `AudioThread::process` を直接呼んで、時計に頼らず出力を確かめる。
+    fn build(
+        config: &EngineConfig,
+        device_sample_rate: f32,
+        device_channels: usize,
+    ) -> (Self, AudioThread) {
         let ring = HeapRb::<Command>::new(COMMAND_RING_CAPACITY);
         let (command_producer, command_consumer) = ring.split();
 
@@ -238,7 +280,6 @@ impl EngineCore {
         let voice_state = Arc::new(crate::notification::VoiceStateShared::new(
             config.max_sources,
         ));
-        let device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let (listener_input, listener_output) =
             triple_buffer::triple_buffer(&ListenerState::default());
@@ -312,6 +353,10 @@ impl EngineCore {
         let voice_effects = crate::effect::VoiceEffectPool::new();
         let emitter_overrides = crate::emitter::OverrideTable::new(config.max_emitters);
         let timed_actions = crate::event::TimedActionWorld::new();
+        let sequence_slots =
+            crate::sequence::SequenceSlots::new(config.max_sequences, config.max_sources);
+        let sequences =
+            crate::sequence::SequenceWorld::new(config.max_sequences, sequence_slots.shared());
         let playings = crate::event::PlayingWorld::new(config.max_playing, config.max_sources);
         let direct = Arc::new(crate::direct::DirectPath::new(
             config.max_emitters,
@@ -327,6 +372,7 @@ impl EngineCore {
             + voice_state_scratch_bytes
             + bus_world.memory_bytes()
             + timed_actions.memory_bytes()
+            + sequences.memory_bytes()
             + emitter_overrides.memory_bytes()
             + voice_effects.memory_bytes()
             + source_world.memory_bytes()
@@ -337,7 +383,7 @@ impl EngineCore {
             + emitter_results.memory_bytes()) as u64;
         let capture_ring_bytes = (capture_capacity_samples * std::mem::size_of::<f32>()) as u64;
 
-        let mut audio_thread = AudioThread::new(
+        let audio_thread = AudioThread::new(
             command_consumer,
             notification_producer,
             Arc::clone(&notify_mask),
@@ -373,28 +419,10 @@ impl EngineCore {
             dsp_time_frames_audio,
             metrics_audio,
             timed_actions,
+            sequences,
             playings.shared(),
             Arc::clone(&direct),
         );
-
-        let stream = device.build_output_stream(
-            &stream_config.into(),
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                audio_thread.process(data);
-            },
-            {
-                let device_lost = Arc::clone(&device_lost);
-                move |err| {
-                    if matches!(err, cpal::StreamError::DeviceNotAvailable) {
-                        device_lost.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    eprintln!("stream error: {err}");
-                }
-            },
-            None,
-        )?;
-
-        stream.play()?;
 
         let core = Self {
             command_producer,
@@ -412,11 +440,14 @@ impl EngineCore {
             device_sample_rate,
             bus_routing: BusRoutingMirror::new(master_bus_id),
             source_slots: SourceSlotAllocator::with_capacity(config.max_sources),
+            sequence_slots,
             effect_slots: EffectIdAllocator::new(),
             send_slots: SendIdAllocator::new(),
             source_sends: vec![None; crate::bus::MAX_SENDS],
             sound_objects: crate::sound_object::SoundObjectWorld::new(clip_table, chain_table),
             events: crate::event::EventWorld::new(),
+            dictionary: crate::dictionary::SoundDictionary::new(),
+            switches: crate::switch::SwitchWorld::new(),
             playing_done_scratch: Vec::with_capacity(config.max_playing),
             playings,
             direct,
@@ -428,7 +459,7 @@ impl EngineCore {
             profiler_host: Arc::new(std::sync::Mutex::new(profiler_host)),
             outbox: Vec::with_capacity(256),
             notify_mask,
-            device_lost,
+            device_lost: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             device_lost_reported: false,
             voice_tracking: notification_dispatch::VoiceTracking::new(voice_state.words()),
             voice_state,
@@ -442,6 +473,6 @@ impl EngineCore {
             audio_thread_static_bytes,
             capture_ring_bytes,
         };
-        Ok((core, stream))
+        (core, audio_thread)
     }
 }

@@ -5,6 +5,7 @@ mod capture;
 mod command;
 mod config;
 mod core;
+mod dictionary;
 mod direct;
 mod effect;
 mod emitter;
@@ -14,11 +15,13 @@ mod limiter;
 mod memory;
 mod metrics;
 mod notification;
+mod sequence;
 mod snapshot;
 mod sound_object;
 mod source;
 mod spatial;
 mod streaming;
+mod switch;
 
 // ── 公開 API ──────────────────────────────────────────────────────────────────
 // 外部クレートが必要とする型だけをここで再エクスポートする。
@@ -73,11 +76,17 @@ pub use event::{
     PlayingId,
 };
 
-/// サウンドオブジェクト (Clip / Random Container) のハンドルと登録用の定義。
+/// Sound Dictionary (名前 → Event / サウンドオブジェクト)。設計は `docs/design/core/dictionary.md`。
+pub use dictionary::{LogicalId, NamedObject, RegisterNamesError};
+
+/// サウンドオブジェクト (Clip / Container) のハンドルと登録用の定義。
 pub use sound_object::{
     ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
-    MAX_CLIP_SENDS, SoundId,
+    MAX_CLIP_SENDS, MAX_SEQUENCE_CHILDREN, SequenceJoin, SequenceParams, SoundId,
 };
+
+/// Switch Group のハンドルと、エミッターごとの上書きの上限。設計は `docs/design/core/container.md`。
+pub use switch::{MAX_EMITTER_SWITCHES, SwitchGroupId};
 
 /// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。
 pub use emitter::{

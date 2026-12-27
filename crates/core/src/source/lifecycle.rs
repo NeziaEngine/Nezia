@@ -33,6 +33,9 @@ impl SourceLifecycleSystem {
         for source_i in (0..world.vol.len()).rev() {
             let natural_finish = match world.state[source_i] {
                 SourceState::Stopped => false,
+                SourceState::Finished => true,
+                // Sequence の子の終わりは `run_sequences` が見る (次の子へつなぐ)。
+                SourceState::Playing if !world.sequence[source_i].is_none() => false,
                 // Phase 3-4: 予約再生中は発音前なので natural finish しない。
                 // Stop された場合のみ後段の `should_despawn` で despawn される。
                 SourceState::Scheduled => false,

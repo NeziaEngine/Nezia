@@ -13,7 +13,9 @@
 >   設計から変えた点は末尾の「10-1 の実装メモ」
 > - 済 (10-2): ボイスの状態の通知 (`VoiceStarted` / `VoiceVirtualized` / `VoiceRestored` /
 >   `LoopWrapped`)、FFI の種類 11〜14。末尾の「10-2 の実装メモ」
-> - 未: daemon proto の改名と配信は 10-3。`FilteredVoiceOverflow` は項目 13 (Cone) で入れる
+> - 済 (10-3): daemon の `SubscribeNotifications` (proto の `Notification` は core と 1:1、購読者ごとに
+>   `kinds` で絞り込む)、`SourceHandle` → `PlayingHandle`、nezia-cli の `subscribe --kinds`
+> - 未: `FilteredVoiceOverflow` は項目 13 (Cone) で入れる
 
 **Notification** は「エンジン内で起きた出来事」をゲーム側へ知らせる仕組み。
 ゲームが呼ぶ **Event** (アクションのリスト、[event.md](event.md)) とは逆向きであり、
@@ -141,6 +143,11 @@ int32_t nezia_poll_notifications(NeziaEngine*, NeziaNotification* out, int32_t c
 
 同じ Notification を `SubscribeNotifications` (0.2.x の `SubscribeEvents`) で配信する。
 エディタ・Profiler・AI エージェントから同じものが見える。
+
+- proto の `Notification` は core と 1:1 (`oneof`)。種類の値は core + 1 (proto3 の 0 は未指定)。
+  daemon 固有の `SubscriberLagged` (配信に追いつけず取りこぼした) だけ追加している。
+- daemon のエンジンは全種類を購読し、購読者ごとに `SubscribeNotificationsRequest.kinds` で絞る
+  (空なら既定の種類)。プレビュー用途でボイスが少ないので、全種類を出しても負荷は小さい。
 
 ## メモリ (max_sources = 4096、max_emitters = 1024、max_playing = 4096)
 

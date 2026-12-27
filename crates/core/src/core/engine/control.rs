@@ -18,13 +18,15 @@ use std::collections::VecDeque;
 
 use crate::bus::{SendId, SendPosition};
 use crate::command::{Command, SendDestination};
+use crate::dictionary::{LogicalId, NamedObject};
 use crate::effect::{EffectHost, EffectId, EffectKind, EffectPosition};
 use crate::emitter::EmitterId;
 use crate::entity::EntityId;
-use crate::event::{EventId, PlayingId};
+use crate::event::{EventFailReason, EventId, PlayingId};
 use crate::notification::Notification;
 use crate::sound_object::SoundId;
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
+use crate::switch::SwitchGroupId;
 
 use super::EngineCore;
 
@@ -53,6 +55,25 @@ pub(crate) enum Request {
         now: u64,
         fence: u32,
     },
+    /// `post_event_by_name`。名前は `update()` で引く。
+    PostName {
+        playing: PlayingId,
+        name: LogicalId,
+        emitter: EmitterId,
+        now: u64,
+        fence: u32,
+    },
+    /// Switch Group の全体の値。
+    Switch { group: SwitchGroupId, value: u16 },
+    /// Switch Group のエミッターごとの上書き (`None` で外す)。`slot` はゲーム側で割り当て済みの枠。
+    EmitterSwitch {
+        emitter_slot: u32,
+        slot: u8,
+        group: SwitchGroupId,
+        value: Option<u16>,
+    },
+    /// エミッターの上書きをすべて外す (エミッターの破棄)。
+    ClearEmitterSwitches { emitter_slot: u32 },
     /// Playing のボイスへの操作。
     Playing { playing: PlayingId, op: PlayingOp },
 }
@@ -200,7 +221,7 @@ impl EngineCore {
                 fence,
             } => {
                 self.notify(Notification::EventStarted { playing });
-                if let Some(voice) = self.spawn_sound(
+                self.spawn_sound(
                     sound,
                     emitter,
                     start_dsp_frame,
@@ -208,9 +229,7 @@ impl EngineCore {
                     pitch_scale,
                     playing,
                     fence,
-                ) {
-                    self.playings.add_voice(playing.index, voice.index);
-                }
+                );
             }
             Request::Post {
                 playing,
@@ -221,6 +240,48 @@ impl EngineCore {
             } => {
                 self.notify(Notification::EventStarted { playing });
                 self.expand_event(event, emitter, playing, now, 0.0, fence);
+            }
+            // 名前を引けたら、Event / 暗黙の Play と同じ要求として解決する。
+            Request::PostName {
+                playing,
+                name,
+                emitter,
+                now,
+                fence,
+            } => match self.find_name(name) {
+                Some(NamedObject::Event(event)) => self.resolve(Request::Post {
+                    playing,
+                    event,
+                    emitter,
+                    now,
+                    fence,
+                }),
+                Some(NamedObject::Sound(sound)) => self.resolve(Request::Play {
+                    playing,
+                    sound,
+                    emitter,
+                    start_dsp_frame: 0,
+                    volume_scale: 1.0,
+                    pitch_scale: 1.0,
+                    fence,
+                }),
+                None => {
+                    self.notify(Notification::EventStarted { playing });
+                    self.notify(Notification::EventFailed {
+                        playing,
+                        reason: EventFailReason::UnknownId,
+                    });
+                }
+            },
+            Request::Switch { group, value } => self.switches.set_global(group, value),
+            Request::EmitterSwitch {
+                emitter_slot,
+                slot,
+                group,
+                value,
+            } => self.switches.set_override(emitter_slot, slot, group, value),
+            Request::ClearEmitterSwitches { emitter_slot } => {
+                self.switches.clear_overrides(emitter_slot);
             }
             Request::Playing { playing, op } => self.apply_playing_op(playing, op),
         }

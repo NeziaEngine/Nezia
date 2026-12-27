@@ -2,6 +2,15 @@
 
 > **0.3.x 目標設計** (2026-12-20 決定)。CLAUDE.md の [二層 ID 設計](../../../CLAUDE.md) の
 > 「論理 ID → 実体」の部分を実体化する。0.2.x には存在しない。
+>
+> **実装状況** (作業キュー 11 を 2 分割):
+> - **11-1 済 (core + FFI)**: `LogicalId::from_name` / `register_names` / `find_name` /
+>   `post_event_by_name`、`EventFailed { reason: UnknownId }`。FFI は `nezia_names_register` /
+>   `nezia_event_post_by_name` (名前はハッシュ値で渡す)。Go のハッシュ (`nezia-cli/internal/logicalid`)。
+>   末尾の「11-1 の実装メモ」
+> - **11-2 済 (Unity)**: `logicalName`、`NeziaEventAsset`、`NeziaEngine.PostEvent`、C# のハッシュ。
+>   末尾の「11-2 の実装メモ」
+> - 未実装: `EngineConfig::keep_names` (名前を表示する側がまだ無いため、使う側と一緒に入れる)
 
 ゲームが `"sfx/explosion"` のような **名前 (論理 ID)** で Event やサウンドを呼べるようにする。
 
@@ -35,7 +44,7 @@
 - 検索は `PostEvent` のときだけ。7,000 件でも比較 13 回。
 - **登録はまとめて行う**: 読み込み単位 (Unity ならアセットの読み込みごと) で配列の末尾に追加し、
   最後に 1 回だけソート + 衝突検査をする。1 件ずつソートし直さない。
-- 対象のアセットを解除したら、対応する行も消す。
+- 対象のアセットを解除したら、その名前は使えなくなる (行は次の登録でまとめて取り除く)。
 
 ## どのスレッドで引くか
 
@@ -58,7 +67,33 @@
 ## Unity 側 (薄く保つ)
 
 - `NeziaSoundAsset` と `NeziaEventAsset` (0.3.x で新設) に **`logicalName`** フィールドを持たせる。
-  既定値はアセット名。重複は Editor で警告する。
+  既定値はアセット名 (音声ファイルは importer の設定)。重複は Editor で警告する。
 - 呼び方:
-  - アセットを渡す: `Nezia.PostEvent(eventAsset, gameObject)`
-  - 名前を渡す: `Nezia.PostEvent("sfx/explosion", gameObject)` (ハッシュ計算は数十 ns、確保なし)
+  - アセットを渡す: `NeziaEngine.PostEvent(eventAsset, gameObject)`
+  - 名前を渡す: `NeziaEngine.PostEvent("sfx/explosion", gameObject)` (ハッシュ計算は数十 ns、確保なし)
+
+## 11-1 の実装メモ
+
+- **登録は全部か無し**: `register_names` は 1 件でも失敗すれば何も登録しない。エラーは原因の
+  論理 ID を持つ (`Conflict` / `InvalidTarget`)。core が受け取るのはハッシュ値だけなので、
+  「同じ名前の重複」と「違う名前の衝突」は区別しない (名前を知っている側が表示で区別する)。
+- **解除した対象の行**: 解除のたびに全行を走査すると、アセットの一括解除が件数の 2 乗になる。
+  そこで行は残し、検索時に対象の世代を確かめて「無い」と扱う。次の `register_names` の先頭で
+  まとめて取り除くので、同じ名前はすぐ別の対象に付け直せる。
+- **検索の時点**: 名前は `update()` で引く。呼んだ後、同じフレームで対象を解除すると `UnknownId` になる。
+  引けた後は、Event / 暗黙の Play と同じ経路 (音量・ピッチは 1.0 倍)。
+- **通知の順**: 見つからない場合は `EventStarted` → `EventFailed { UnknownId }` → `EventEnded`
+  (受け付けた Playing には必ず開始と終了が届く、という決まりを保つ)。
+- **共通のテストベクタ**: `testdata/logical_id_vectors.tsv`。ASCII 以外は UTF-8 のバイト列を
+  そのままハッシュする (`É` と `é` は別の名前)。
+
+## 11-2 の実装メモ (Unity)
+
+- **呼び口は `NeziaEngine.PostEvent`**: `Nezia` は名前空間と同じ名前なので、クラスにできない。
+- **登録は最初に使ったとき**: サウンドの登録には PCM のデコードが要るので、アセットを読み込んだだけでは
+  登録しない。「読み込み済みで未登録」の名前だけをラッパーの表に持ち、名前で呼ばれたら (または参照で
+  再生されたら) 登録して core に渡し、表から外す。そのため名前は 1 件ずつ登録される。
+- **呼べるのは読み込み済みのアセットだけ**: Editor では、シーンから参照していなくても Editor が
+  読み込んでいれば呼べる。ビルドで見つからない場合は、参照か Addressables などでの読み込みが要る。
+- **重複の扱い**: 明示した名前をアセット名より優先し、同じなら先に読み込んだ方。重なった名前で
+  呼ばれたときに 1 回だけ警告する (アセット名の重なりは普通に起きるので、使うまで警告しない)。
