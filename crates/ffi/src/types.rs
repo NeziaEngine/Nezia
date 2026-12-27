@@ -115,6 +115,7 @@ pub const NEZIA_NOTIFICATION_VOICE_STARTED: u8 = 11;
 pub const NEZIA_NOTIFICATION_VOICE_VIRTUALIZED: u8 = 12;
 pub const NEZIA_NOTIFICATION_VOICE_RESTORED: u8 = 13;
 pub const NEZIA_NOTIFICATION_LOOP_WRAPPED: u8 = 14;
+pub const NEZIA_NOTIFICATION_FILTERED_VOICE_OVERFLOW: u8 = 15;
 
 /// ボイスの終了理由 (`NeziaNotification::reason`、`kind == VOICE_ENDED` のとき有効)。
 /// 0 = 自然終了 / 1 = 停止 / 2 = StopAll / 3 = 発音失敗。
@@ -137,6 +138,7 @@ pub type NeziaEndReason = u8;
 /// | `DEVICE_LOST` | — | — | — |
 /// | `VOICE_STARTED` / `VOICE_VIRTUALIZED` / `VOICE_RESTORED` | ボイスを生んだ Playing の index | generation | — |
 /// | `LOOP_WRAPPED` | ボイスを生んだ Playing の index | generation | 前回の poll から先頭に戻った回数 |
+/// | `FILTERED_VOICE_OVERFLOW` | コーンを付けられなかったボイスの数 | — | — |
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NeziaNotification {
@@ -241,6 +243,11 @@ impl NeziaNotification {
             N::LoopWrapped { playing, count } => Self {
                 c: count,
                 ..Self::playing(NEZIA_NOTIFICATION_LOOP_WRAPPED, playing)
+            },
+            N::FilteredVoiceOverflow { count } => Self {
+                kind: NEZIA_NOTIFICATION_FILTERED_VOICE_OVERFLOW,
+                a: count,
+                ..Self::default()
             },
         }
     }
@@ -379,7 +386,7 @@ pub struct NeziaAudioMetadata {
 
 /// エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
 ///
-/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` だけは `>= 0`) で
+/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` と `max_filtered_voices` は `>= 0`) で
 /// `max_physical_voices <= max_sources` を満たす必要がある。違反時は
 /// `nezia_engine_new_with_config` が NULL を返す。
 ///
@@ -405,6 +412,8 @@ pub struct NeziaEngineConfig {
     pub max_playing: u32,
     /// 同時に再生できる Sequence (Continuous) の上限。`0` なら使わない。
     pub max_sequences: u32,
+    /// サウンドコーンを同時に使えるボイスの上限 (`< 65535`)。`0` なら使わない。
+    pub max_filtered_voices: u32,
     /// 制御側の処理を回すスレッド。`NEZIA_UPDATE_MODE_SYNC` (0、既定) はゲームスレッドが
     /// `nezia_engine_poll_notifications` / `nezia_engine_update` の中で回す。
     /// `NEZIA_UPDATE_MODE_ASYNC` (1) は NEZIA の制御スレッドが回す (ゲームエンジン統合向け)。
@@ -426,6 +435,7 @@ impl NeziaEngineConfig {
             max_emitters: self.max_emitters as usize,
             max_playing: self.max_playing as usize,
             max_sequences: self.max_sequences as usize,
+            max_filtered_voices: self.max_filtered_voices as usize,
             update_mode: if self.update_mode == NEZIA_UPDATE_MODE_ASYNC {
                 nezia_core::UpdateMode::Async
             } else {
@@ -442,6 +452,7 @@ impl NeziaEngineConfig {
             max_emitters: c.max_emitters as u32,
             max_playing: c.max_playing as u32,
             max_sequences: c.max_sequences as u32,
+            max_filtered_voices: c.max_filtered_voices as u32,
             update_mode: match c.update_mode {
                 nezia_core::UpdateMode::Sync => NEZIA_UPDATE_MODE_SYNC,
                 nezia_core::UpdateMode::Async => NEZIA_UPDATE_MODE_ASYNC,

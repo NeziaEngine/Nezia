@@ -3,6 +3,8 @@ mod buffer_api;
 mod buffer_reader;
 mod bus_api;
 mod capture_api;
+#[cfg(test)]
+mod cone_tests;
 mod control;
 mod dictionary_api;
 mod direct_api;
@@ -318,7 +320,11 @@ impl EngineCore {
         let master_bus_id = bus_world.master_entity();
 
         let source_world = SourceWorld::with_capacity(config.max_sources);
-        let spatial_world = SpatialWorld::with_capacity(config.max_sources);
+        let spatial_world = SpatialWorld::with_filtered(
+            config.max_sources,
+            config.max_filtered_voices,
+            device_sample_rate,
+        );
         let effect_world = EffectWorld::new();
         let effect_worlds = EffectWorlds::new();
 

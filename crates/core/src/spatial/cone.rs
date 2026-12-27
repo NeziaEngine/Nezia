@@ -1,0 +1,358 @@
+//! サウンドコーン (SP-11) と、ボイス内蔵の LPF。設計は `docs/design/core/spatial.md`。
+//!
+//! 使うボイスは一部だけなので、全ボイスの列には足さず、使うボイスだけの密配列
+//! ([`FilteredVoiceWorld`]) に置く。空間計算の最後にこの密配列だけを回し、音量と
+//! フィルタの係数を決める。使わないボイスの仕事は増えない。
+
+/// 量子化したコーン。角度は半角の cos (計算に使う形) で持つ。
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConeDef {
+    cos_inner: i16,
+    cos_outer: i16,
+    outer_gain: u8,
+    outer_lpf: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<ConeDef>() == 6);
+
+const COS_SCALE: f32 = i16::MAX as f32;
+/// こもりの量 0 / 1 に当たるカットオフ周波数。
+const LPF_OPEN_HZ: f32 = 20_000.0;
+const LPF_CLOSED_HZ: f32 = 200.0;
+
+impl ConeDef {
+    /// 何もしないコーン (全方向が内側)。
+    pub(crate) const NONE: Self = Self {
+        cos_inner: -i16::MAX,
+        cos_outer: -i16::MAX,
+        outer_gain: u8::MAX,
+        outer_lpf: 0,
+    };
+
+    /// 角度は全角 (度)。範囲外の値は丸め、外角が内角より小さければ内角にそろえる。
+    pub(crate) fn new(inner_deg: f32, outer_deg: f32, outer_gain: f32, outer_lpf: f32) -> Self {
+        // NaN は「コーンなし」側に倒す (clamp は NaN を通す)。
+        let clean = |v: f32, max: f32, nan: f32| if v.is_nan() { nan } else { v.clamp(0.0, max) };
+        let inner = clean(inner_deg, 360.0, 360.0);
+        let outer = clean(outer_deg, 360.0, 360.0).max(inner);
+        let cos = |full: f32| ((full * 0.5).to_radians().cos() * COS_SCALE).round() as i16;
+        let unit = |v: f32| (v * 255.0).round() as u8;
+        Self {
+            cos_inner: cos(inner),
+            cos_outer: cos(outer),
+            outer_gain: unit(clean(outer_gain, 1.0, 1.0)),
+            outer_lpf: unit(clean(outer_lpf, 1.0, 0.0)),
+        }
+    }
+
+    /// 音源の正面とリスナー方向のなす角の cos から、(音量, こもりの量) を返す。
+    #[inline]
+    fn evaluate(self, cos_facing: f32) -> (f32, f32) {
+        let cos = cos_facing.clamp(-1.0, 1.0);
+        let inner = f32::from(self.cos_inner) / COS_SCALE;
+        let outer = f32::from(self.cos_outer) / COS_SCALE;
+        // 内側で 1、外側で 0。内角 = 外角なら境目で切り替わる (0 除算はここで避ける)。
+        let t = if cos >= inner {
+            1.0
+        } else if cos <= outer {
+            0.0
+        } else {
+            (cos - outer) / (inner - outer)
+        };
+        let outer_gain = f32::from(self.outer_gain) / 255.0;
+        let outer_lpf = f32::from(self.outer_lpf) / 255.0;
+        (outer_gain + (1.0 - outer_gain) * t, outer_lpf * (1.0 - t))
+    }
+}
+
+/// こもりの量 (0..=1) から 1 極 LPF の係数を決める。`1.0` は素通し。
+#[inline]
+fn lpf_coef(amount: f32, sample_rate: f32) -> f32 {
+    if amount <= 0.0 {
+        return 1.0;
+    }
+    let cutoff = LPF_OPEN_HZ * (LPF_CLOSED_HZ / LPF_OPEN_HZ).powf(amount.min(1.0));
+    1.0 - (-std::f32::consts::TAU * cutoff / sample_rate).exp()
+}
+
+/// ボイス内蔵の 1 極 LPF (ミックスの間だけ借りる)。
+pub(crate) struct VoiceLpf<'a> {
+    state: &'a mut f32,
+    coef: f32,
+}
+
+impl VoiceLpf<'_> {
+    /// モノラルの信号にかける。
+    pub(crate) fn process(&mut self, samples: &mut [f32]) {
+        if self.coef >= 1.0 {
+            // 素通し。次にかけ始めるときに続きになるよう、最後の値だけ残す。
+            if let Some(&last) = samples.last() {
+                *self.state = last;
+            }
+            return;
+        }
+        let Some(&first) = samples.first() else {
+            return;
+        };
+        // 鳴り始めは最初の値から始める (0 から始めるとフェードインになる)。
+        let mut y = if self.state.is_nan() {
+            first
+        } else {
+            *self.state
+        };
+        for s in samples {
+            y += self.coef * (*s - y);
+            *s = y;
+        }
+        // 無音が続くと非正規化数まで減り続けて遅くなるので、聞こえない値は 0 にする。
+        *self.state = if y.abs() < 1e-15 { 0.0 } else { y };
+    }
+}
+
+/// `FilteredVoiceWorld::rows` の「コーンを使わない」。
+const ROW_NONE: u16 = u16::MAX;
+
+/// コーン / LPF を使うボイスだけの密配列 (任意コンポーネント)。
+///
+/// `SpatialWorld` が持ち、ボイスの発音・終了と一緒に行を増減する。容量は起動時に確保し、
+/// サウンドスレッドでは確保しない。
+pub(super) struct FilteredVoiceWorld {
+    /// ボイス (dense 添字) → 行。使わないボイスは [`ROW_NONE`]。
+    rows: Vec<u16>,
+    /// 行 → ボイス (dense 添字)。
+    voices: Vec<u32>,
+    cones: Vec<ConeDef>,
+    /// LPF の状態。NaN は「まだ鳴っていない」。
+    states: Vec<f32>,
+    coefs: Vec<f32>,
+    capacity: usize,
+    sample_rate: f32,
+    /// 満杯で入れられなかった回数 (`take_overflow` で 0 に戻る)。
+    overflow: u32,
+}
+
+impl FilteredVoiceWorld {
+    pub(super) fn new(max_sources: usize, capacity: usize, sample_rate: f32) -> Self {
+        let capacity = capacity.min(max_sources).min(ROW_NONE as usize);
+        Self {
+            rows: Vec::with_capacity(max_sources),
+            voices: Vec::with_capacity(capacity),
+            cones: Vec::with_capacity(capacity),
+            states: Vec::with_capacity(capacity),
+            coefs: Vec::with_capacity(capacity),
+            capacity,
+            sample_rate,
+            overflow: 0,
+        }
+    }
+
+    pub(super) fn memory_bytes(&self) -> usize {
+        use crate::memory::vec_cap_bytes;
+        vec_cap_bytes(&self.rows)
+            + vec_cap_bytes(&self.voices)
+            + vec_cap_bytes(&self.cones)
+            + vec_cap_bytes(&self.states)
+            + vec_cap_bytes(&self.coefs)
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.voices.len()
+    }
+
+    pub(super) fn take_overflow(&mut self) -> u32 {
+        std::mem::take(&mut self.overflow)
+    }
+
+    /// ボイスが増えた (コーンなしで始める)。
+    pub(super) fn push_voice(&mut self) {
+        self.rows.push(ROW_NONE);
+    }
+
+    /// ボイスが swap-remove で消えた。末尾のボイスが `dense` に移る。
+    pub(super) fn swap_remove_voice(&mut self, dense: usize) {
+        self.release(dense);
+        self.rows.swap_remove(dense);
+        if let Some(&row) = self.rows.get(dense)
+            && row != ROW_NONE
+        {
+            self.voices[row as usize] = dense as u32;
+        }
+    }
+
+    /// ボイスのコーンを設定する (`None` で外す)。フィルタは最初の状態に戻る。
+    /// 満杯なら何も付けず、回数だけ数える。
+    pub(super) fn set(&mut self, dense: usize, cone: Option<ConeDef>) {
+        let Some(cone) = cone else {
+            self.release(dense);
+            return;
+        };
+        let row = self.rows[dense];
+        if row != ROW_NONE {
+            let row = row as usize;
+            self.cones[row] = cone;
+            self.states[row] = f32::NAN;
+            self.coefs[row] = 1.0;
+            return;
+        }
+        if self.voices.len() >= self.capacity {
+            self.overflow = self.overflow.saturating_add(1);
+            return;
+        }
+        self.rows[dense] = self.voices.len() as u16;
+        self.voices.push(dense as u32);
+        self.cones.push(cone);
+        self.states.push(f32::NAN);
+        self.coefs.push(1.0);
+    }
+
+    fn release(&mut self, dense: usize) {
+        let row = std::mem::replace(&mut self.rows[dense], ROW_NONE);
+        if row == ROW_NONE {
+            return;
+        }
+        let r = row as usize;
+        self.voices.swap_remove(r);
+        self.cones.swap_remove(r);
+        self.states.swap_remove(r);
+        self.coefs.swap_remove(r);
+        if let Some(&moved) = self.voices.get(r) {
+            self.rows[moved as usize] = row;
+        }
+    }
+
+    /// コーンを使うボイス (行の順)。
+    pub(super) fn voices(&self) -> &[u32] {
+        &self.voices
+    }
+
+    #[inline]
+    pub(super) fn row_of(&self, dense: usize) -> Option<usize> {
+        let row = self.rows[dense];
+        (row != ROW_NONE).then_some(row as usize)
+    }
+
+    /// 行の LPF の係数を決め、音量を返す。
+    #[inline]
+    pub(super) fn update_row(&mut self, row: usize, cos_facing: f32) -> f32 {
+        let (gain, amount) = self.cones[row].evaluate(cos_facing);
+        self.coefs[row] = lpf_coef(amount, self.sample_rate);
+        gain
+    }
+
+    /// ボイスにかける LPF。こもらないコーンなら `None`。
+    ///
+    /// LPF はモノラルにしてからかけるので、ステレオの素材では素通しのときも `Some` を返す
+    /// (向きが変わるたびに、ステレオとモノラルが切り替わらないように)。
+    #[inline]
+    pub(super) fn lpf(&mut self, dense: usize, src_channels: usize) -> Option<VoiceLpf<'_>> {
+        let row = self.row_of(dense)?;
+        if self.cones[row].outer_lpf == 0 {
+            return None;
+        }
+        let coef = self.coefs[row];
+        if coef >= 1.0 && src_channels <= 1 {
+            self.states[row] = f32::NAN;
+            return None;
+        }
+        Some(VoiceLpf {
+            state: &mut self.states[row],
+            coef,
+        })
+    }
+
+    /// 鳴らさなかった (仮想化された) ボイスの LPF を、最初の状態に戻す。
+    #[inline]
+    pub(super) fn reset_lpf(&mut self, dense: usize) {
+        if let Some(row) = self.row_of(dense) {
+            self.states[row] = f32::NAN;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: f32 = 48_000.0;
+
+    fn deg(d: f32) -> f32 {
+        d.to_radians().cos()
+    }
+
+    #[test]
+    fn cone_interpolates_between_inner_and_outer() {
+        let c = ConeDef::new(90.0, 180.0, 0.2, 0.6);
+        assert_eq!(c.evaluate(1.0), (1.0, 0.0));
+        assert_eq!(c.evaluate(deg(44.0)), (1.0, 0.0), "内角の半分まで満額");
+        let (g, l) = c.evaluate(deg(91.0));
+        assert!((g - 0.2).abs() < 1e-3 && (l - 0.6).abs() < 1e-3);
+        // cos で補間するので、cos が中間のところで半分になる。
+        let (g, l) = c.evaluate(deg(45.0) * 0.5);
+        assert!((g - 0.6).abs() < 1e-3 && (l - 0.3).abs() < 1e-3, "{g} {l}");
+    }
+
+    #[test]
+    fn cone_input_is_clamped() {
+        // 全角 360 度はどこから聞いても内側。誤差で -1 をわずかに下回っても同じ。
+        let all = ConeDef::new(360.0, 360.0, 0.0, 1.0);
+        assert_eq!(all.evaluate(-1.000_001), (1.0, 0.0));
+        assert_eq!(ConeDef::NONE.evaluate(-1.0), (1.0, 0.0));
+        // 外角 < 内角は内角にそろう (境目で切り替わる)。
+        let hard = ConeDef::new(90.0, 10.0, 0.0, 0.0);
+        assert_eq!(hard, ConeDef::new(90.0, 90.0, 0.0, 0.0));
+        assert_eq!(hard.evaluate(deg(44.0)).0, 1.0);
+        assert_eq!(hard.evaluate(deg(46.0)).0, 0.0);
+        assert_eq!(
+            ConeDef::new(-5.0, 900.0, 7.0, -1.0),
+            ConeDef::new(0.0, 360.0, 1.0, 0.0)
+        );
+        let nan = f32::NAN;
+        assert_eq!(ConeDef::new(nan, nan, nan, nan).evaluate(-1.0), (1.0, 0.0));
+    }
+
+    #[test]
+    fn lpf_coef_falls_with_the_amount() {
+        assert_eq!(lpf_coef(0.0, RATE), 1.0);
+        let c: Vec<f32> = [0.1, 0.5, 1.0].map(|a| lpf_coef(a, RATE)).into();
+        assert!(
+            c[0] < 1.0 && c[0] > c[1] && c[1] > c[2] && c[2] > 0.0,
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn rows_follow_swap_removes() {
+        let cone = |g: f32| Some(ConeDef::new(0.0, 0.0, g, 0.0));
+        let mut w = FilteredVoiceWorld::new(8, 3, RATE);
+        for _ in 0..5 {
+            w.push_voice();
+        }
+        w.set(1, cone(0.1));
+        w.set(3, cone(0.3));
+        w.set(4, cone(0.4));
+        w.set(0, cone(0.0));
+        assert_eq!((w.take_overflow(), w.take_overflow()), (1, 0), "上限は 3");
+        assert_eq!(w.row_of(0), None);
+
+        // ボイス 1 が消えて、末尾の 4 が 1 に移る。
+        w.swap_remove_voice(1);
+        assert_eq!(w.len(), 2);
+        for (dense, want) in [(1, 0.4), (3, 0.3)] {
+            let row = w.row_of(dense).unwrap();
+            assert_eq!(w.voices()[row] as usize, dense);
+            assert!((w.update_row(row, -1.0) - want).abs() < 1e-2);
+        }
+        assert_eq!((w.row_of(0), w.row_of(2)), (None, None));
+
+        w.set(3, None);
+        w.swap_remove_voice(3);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w.row_of(1), Some(0));
+        w.swap_remove_voice(1);
+        w.swap_remove_voice(1);
+        w.swap_remove_voice(0);
+        assert_eq!((w.len(), w.rows.len()), (0, 0));
+    }
+}

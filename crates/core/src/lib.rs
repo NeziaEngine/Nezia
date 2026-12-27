@@ -81,7 +81,7 @@ pub use dictionary::{LogicalId, NamedObject, RegisterNamesError};
 
 /// サウンドオブジェクト (Clip / Container) のハンドルと登録用の定義。
 pub use sound_object::{
-    ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
+    ClipCone, ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
     MAX_CLIP_SENDS, MAX_SEQUENCE_CHILDREN, SequenceJoin, SequenceParams, SoundId,
 };
 

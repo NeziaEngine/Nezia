@@ -488,7 +488,7 @@ impl SourceWorld {
     ///
     /// `SourceMixingSystem::update()` が再生終了した Source を直接削除するために使用する。
     /// 逆順で呼び出すこと（swap-remove のため後ろから消さないとインデックスがずれる）。
-    pub(super) fn despawn_by_dense_index(&mut self, dense_index: usize) {
+    pub(crate) fn despawn_by_dense_index(&mut self, dense_index: usize) {
         if !self.entities.dealloc_by_dense_index(dense_index) {
             return;
         }

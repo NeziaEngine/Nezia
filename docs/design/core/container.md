@@ -258,7 +258,7 @@ public class NeziaAudioSource : MonoBehaviour {
 > **実装状況** (作業キュー 12 を 3 分割):
 > - **12-1 済 (core + FFI)**: Switch Group と Switch Container、Sequence の Step。末尾の「12-1 の実装メモ」
 > - **12-2 済 (core + FFI)**: Sequence の Continuous。末尾の「12-2 の実装メモ」
-> - 12-3: Unity
+> - **12-3 済 (Unity)**: `NeziaSwitchContainer` / `NeziaSequenceContainer` / `NeziaSwitchGroup` (Nezia.Unity リポジトリ)
 
 ### Switch Group: Wwise の Switch と State を 1 つにまとめる
 

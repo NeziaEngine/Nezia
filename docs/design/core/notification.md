@@ -15,7 +15,7 @@
 >   `LoopWrapped`)、FFI の種類 11〜14。末尾の「10-2 の実装メモ」
 > - 済 (10-3): daemon の `SubscribeNotifications` (proto の `Notification` は core と 1:1、購読者ごとに
 >   `kinds` で絞り込む)、`SourceHandle` → `PlayingHandle`、nezia-cli の `subscribe --kinds`
-> - 未: `FilteredVoiceOverflow` は項目 13 (Cone) で入れる
+> - 済 (13-1): `FilteredVoiceOverflow { count }` (コーンの上限超過、FFI の種類 15)
 
 **Notification** は「エンジン内で起きた出来事」をゲーム側へ知らせる仕組み。
 ゲームが呼ぶ **Event** (アクションのリスト、[event.md](event.md)) とは逆向きであり、

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use crate::effect::{EffectId, EffectSystem, EffectWorld, EffectWorlds, MAX_EFFECTS_PER_SOURCE};
+use crate::spatial::VoiceLpf;
 use crate::streaming::StreamingState;
 
 use super::send_route::{SendOutput, apply_send_outputs};
@@ -23,6 +24,7 @@ pub(super) fn mix_streaming(
     total_frames: usize,
     pre_count: usize,
     chain_copy: &[EffectId; MAX_EFFECTS_PER_SOURCE],
+    lpf: Option<&mut VoiceLpf<'_>>,
     mono_scratch: &mut [f32],
     effect_world: &EffectWorld,
     effect_worlds: &mut EffectWorlds,
@@ -60,7 +62,7 @@ pub(super) fn mix_streaming(
     // looping wrap は worker 責務なので静的版の `frame_count_f` 比較は不要。
     // 線形補間の上限を win_frames - 1 で守るだけ。
 
-    let needs_mono_path = pre_count > 0 || !send_outputs.is_empty();
+    let needs_mono_path = pre_count > 0 || !send_outputs.is_empty() || lpf.is_some();
 
     if needs_mono_path && total_frames <= mono_scratch.len() {
         let mut local_offset = 0.0_f32;
@@ -98,6 +100,9 @@ pub(super) fn mix_streaming(
                 &mut mono_scratch[..total_frames],
                 1,
             );
+        }
+        if let Some(lpf) = lpf {
+            lpf.process(&mut mono_scratch[..total_frames]);
         }
         for (n, frame) in bus_buf
             .chunks_mut(device_channels)

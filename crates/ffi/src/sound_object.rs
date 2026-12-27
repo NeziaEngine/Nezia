@@ -11,7 +11,7 @@ use crate::types::{
     NeziaResult,
 };
 use nezia_core::{
-    ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
+    ClipCone, ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
     MAX_CLIP_SENDS, SendPosition, SequenceJoin, SequenceParams, SoundId,
 };
 
@@ -151,7 +151,17 @@ pub struct NeziaClipParams {
     pub effect_count: u8,
     /// Send の雛形の件数 (0..=4)。
     pub send_count: u8,
-    pub _pad: [u8; 2],
+    /// 0 = サウンドコーンなし (以下の `cone_*` は無視) / 1 = あり。3D のときだけ有効。
+    pub has_cone: u8,
+    pub _pad: u8,
+    /// コーンの内角 (度、0..=360。軸をまたいだ全体の角度)。この内側は満額で鳴る。
+    pub cone_inner_angle: f32,
+    /// コーンの外角 (度、0..=360)。この外側は `cone_outer_gain` / `cone_outer_lpf` がそのまま効く。
+    pub cone_outer_angle: f32,
+    /// 外側の音量 (0.0..=1.0)。
+    pub cone_outer_gain: f32,
+    /// 外側のこもり (0.0..=1.0)。0 より大きいと、ステレオの素材はモノラルにして鳴らす。
+    pub cone_outer_lpf: f32,
 }
 
 impl NeziaClipParams {
@@ -194,6 +204,12 @@ impl NeziaClipParams {
                 rolloff: self.rolloff,
                 doppler_level: self.doppler_level,
                 curve: (!self.curve.is_invalid()).then(|| self.curve.to_core()),
+                cone: (self.has_cone != 0).then_some(ClipCone {
+                    inner_angle: self.cone_inner_angle,
+                    outer_angle: self.cone_outer_angle,
+                    outer_gain: self.cone_outer_gain,
+                    outer_lpf: self.cone_outer_lpf,
+                }),
             }),
             effects,
             sends,
@@ -498,8 +514,35 @@ mod tests {
             send_start: 0,
             effect_count: 0,
             send_count: 0,
-            _pad: [0; 2],
+            has_cone: 0,
+            _pad: 0,
+            cone_inner_angle: 360.0,
+            cone_outer_angle: 360.0,
+            cone_outer_gain: 1.0,
+            cone_outer_lpf: 0.0,
         }
+    }
+
+    #[test]
+    fn cone_is_read_only_when_enabled() {
+        let mut p = params();
+        p.spatial = 1;
+        p.cone_inner_angle = 60.0;
+        p.cone_outer_angle = 120.0;
+        p.cone_outer_gain = 0.25;
+        p.cone_outer_lpf = 0.5;
+        let spatial = |p: NeziaClipParams| p.to_core(&[], &[]).unwrap().spatial.unwrap();
+        assert_eq!(spatial(p).cone, None);
+        p.has_cone = 1;
+        assert_eq!(
+            spatial(p).cone,
+            Some(ClipCone {
+                inner_angle: 60.0,
+                outer_angle: 120.0,
+                outer_gain: 0.25,
+                outer_lpf: 0.5,
+            })
+        );
     }
 
     #[test]

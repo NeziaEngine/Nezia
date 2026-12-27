@@ -18,6 +18,7 @@ params.spatial = Some(ClipSpatial {
     rolloff: 1.0,
     doppler_level: 0.0, // ドップラーを使わない
     curve: None,
+    cone: None,
 });
 let growl = engine.register_clip(&params).unwrap();
 
@@ -119,6 +120,28 @@ engine.batch_set_emitter_transforms(&transforms);
 - 値は共有メモリに直接書かれ、次のオーディオコールバックで反映される (リングに積まないので詰まらない)。
 - 渡した分だけ更新される (前回の値は保持される)。動いたエミッターだけ渡せばよい。
 - 破棄済み・無効なエミッターの要素は無視される。
+
+## サウンドコーン — 向きのある音
+
+拡声器やキャラクターの声のように、正面でははっきり、後ろでは小さくこもって聞こえる音は、
+Clip にコーンを付ける。
+
+```rust
+params.spatial = Some(ClipSpatial {
+    cone: Some(ClipCone {
+        inner_angle: 60.0,   // この範囲では満額 (度、軸をまたいだ全体の角度)
+        outer_angle: 180.0,  // ここから外は下の 2 つがそのまま効く
+        outer_gain: 0.3,     // 外側の音量
+        outer_lpf: 0.5,      // 外側のこもり (0 = なし、1 = 約 200 Hz まで落とす)
+    }),
+    ..spatial
+});
+let _ = engine.set_emitter_forward(emitter, npc.forward);
+```
+
+- `outer_lpf` を使うと、ステレオの素材はモノラルにして鳴らす。
+- 同時に使えるのは `EngineConfig::max_filtered_voices` (既定 512) ボイスまで。超えた分は
+  コーンなしで鳴り、`Notification::FilteredVoiceOverflow` が届く。
 
 ## 空間演算の有効/無効
 

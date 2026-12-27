@@ -18,6 +18,9 @@ pub const DEFAULT_MAX_PLAYING: usize = 4096;
 /// 既定の、同時に再生できる Sequence (Continuous) の上限。
 pub const DEFAULT_MAX_SEQUENCES: usize = 64;
 
+/// 既定の、コーン / 内蔵 LPF を同時に使えるボイスの上限。
+pub const DEFAULT_MAX_FILTERED_VOICES: usize = 512;
+
 /// 制御側の処理 (`update()` と通知の処理) をどのスレッドで回すか
 /// (`docs/design/core/threading.md` の「制御スレッドと実行モード」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -50,6 +53,9 @@ pub struct EngineConfig {
     pub max_playing: usize,
     /// 同時に再生できる Sequence (Continuous) の上限。既定 64 (約 24 KB)。`0` なら使わない。
     pub max_sequences: usize,
+    /// コーン (`ClipSpatial::cone`) を同時に使えるボイスの上限。既定 512 (約 9 KB)。超えた
+    /// ボイスはコーンなしで鳴り、`Notification::FilteredVoiceOverflow` が届く。`0` なら使わない。
+    pub max_filtered_voices: usize,
     /// 制御側の処理を回すスレッド。既定は [`UpdateMode::Sync`]。
     pub update_mode: UpdateMode,
 }
@@ -75,6 +81,9 @@ impl EngineConfig {
         if self.max_sequences > crate::source::SequenceTag::MAX_SLOTS {
             return Err("max_sequences is too large");
         }
+        if self.max_filtered_voices >= u16::MAX as usize {
+            return Err("max_filtered_voices must be < 65535");
+        }
         Ok(())
     }
 }
@@ -87,6 +96,7 @@ impl Default for EngineConfig {
             max_emitters: crate::emitter::DEFAULT_MAX_EMITTERS,
             max_playing: DEFAULT_MAX_PLAYING,
             max_sequences: DEFAULT_MAX_SEQUENCES,
+            max_filtered_voices: DEFAULT_MAX_FILTERED_VOICES,
             update_mode: UpdateMode::Sync,
         }
     }

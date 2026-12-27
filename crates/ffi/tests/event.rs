@@ -40,7 +40,12 @@ unsafe fn clip(engine: *mut NeziaEngine, frames: usize, looping: bool) -> NeziaS
         send_start: 0,
         effect_count: 0,
         send_count: 0,
-        _pad: [0; 2],
+        has_cone: 0,
+        _pad: 0,
+        cone_inner_angle: 360.0,
+        cone_outer_angle: 360.0,
+        cone_outer_gain: 1.0,
+        cone_outer_lpf: 0.0,
     };
     let mut id = NeziaSoundId {
         index: u32::MAX,
