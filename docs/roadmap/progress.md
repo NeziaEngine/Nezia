@@ -168,7 +168,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
 13. **Sound Cone (SP-11)** (M3)
 14. **圧縮保持と Audio LOD (層つき ADPCM)** (メモリ優位テーマの第 2 段、2026-12-23 追加、12-27 改訂、
    [設計](../design/core/adpcm.md)) 静的バッファを Base 3bit + Mid 1bit + High 2bit の上乗せ層で保持する。
-   Base + Mid で i16 の 1/3.2。既定は i16 のままで、Clip ごとに選ぶ。形式 → SIMD → 組み込み → LOD →
+   全層で i16 の 1/2.13、Base + Mid で 1/3.2。静的バッファの既定にし、使い分けは求めない。形式 → SIMD → 組み込み → LOD →
    ロード API → Unity の 6 PR。項目 11〜13 とは依存がない。層の自動ロードは 0.4.x。
 
 ---

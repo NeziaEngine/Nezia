@@ -13,13 +13,26 @@
 | ブロック | **64 フレーム独立**、チャンネルごとに連続 | どこからでも展開できる。ボイスにデコード状態が要らない。SIMD のレーンに並べられる |
 | 計算 | **16bit 飽和演算**で定義 | 128bit SIMD に 8 レーン載る。NEON と SSE2 で同じ結果になる |
 | 展開 | 全ボイスのブロックを集め、**8 個ずつ一括** | ボイスごとの逐次処理をなくす |
-| 既定 | 保持形式は **i16 のまま** (Clip ごとに ADPCM を選ぶ)。ADPCM の Clip では LOD の自動切り替えが **有効** | 非可逆なので、既存の音を黙って変えない |
+| 既定 | **静的バッファはすべて層つき ADPCM** (全層)、LOD の自動切り替えも有効。Clip ごとの使い分けは求めない | よく聞こえる音は自動で LOD0 (全層) になる。**LOD0 は i16 と聴き分けられない** ことを形式の合格条件にする |
 | 層の選び方 | 距離ではなく、**出力に出るノイズの大きさ** で決め、連続的にフェードする | ノイズが聞こえない範囲でだけ層を外すので、変化に気づきにくい |
 | Unity | **インポート時に圧縮**し、プラットフォームごとに含める層を選ぶ | 元ファイルを常駐させない。ビルドサイズも選べる |
 | 層の自動ロード | **0.4.x** | 層を別々に読めるファイル配置が必要 |
 
 **主な狙いはメモリ**。展開の CPU はもともと小さく、Base は常に展開するので、LOD を下げても
 CPU はあまり減らない。
+
+### 使い分けをなくす
+
+ユーザーに保持形式を選ばせない。「劣化させたくない音」はよく聞こえる音であり、LOD はノイズが
+聞こえる音に全層を使うので、選ばなくても品質が保たれる。距離のない UI 音や音楽にも同じ規則が効く。
+
+- **LOD0 = Base + Mid + High、LOD1 = Base + Mid、LOD2 = Base。**
+- この方針は LOD0 の音質に依存する。PR 1 のブラインド試聴で i16 と聴き分けられたら、High の bit を
+  増やす (3bit なら 68 B、1/1.88)。それでも足りなければ、既定を i16 に戻して方針を見直す。
+- **i16 は非常口として残す。** 不具合の切り分けと、比較試聴の基準に使う。通常の UI には出さない。
+- 見積もりが外れやすい音 (後段で大きく増幅する、極端に遅く再生する) は、Clip の最低の層で補う。
+- 長尺 BGM の [ストリーミング](streaming.md) は、ファイルから読む仕組みなので残る。長さによる自動選択は
+  今後の課題とする。
 
 ### 見送ったもの
 
@@ -227,14 +240,14 @@ Unity アセットは丸ごと読まれるため、層を別に読めるファ�
 | ボイスの LOD 列 | `max_sources × 12 B` (`g` 4 B × 2 + 目盛りのピーク 4 B) | 4096 で 48 KB |
 
 サウンドスレッドの領域はすべて初期化時に確保する。長尺 BGM は [ストリーミング](streaming.md) のまま
-(48kHz ステレオの Base + Mid は、約 13 秒でリング 1 本の 768 KB と並ぶ)。
+(48kHz ステレオの全層は、約 9 秒でリング 1 本の 768 KB と並ぶ)。
 
 ## API
 
 ```rust
-pub enum BufferStorage { Pcm16, Adpcm }          // 既定 Pcm16
+pub enum BufferStorage { Adpcm, Pcm16 }          // 既定 Adpcm。Pcm16 は非常口
 
-pub enum AdpcmLayer { Base, Mid, High }          // 既定 Mid
+pub enum AdpcmLayer { Base, Mid, High }          // 既定 High
 
 pub struct LoadOptions { pub storage: BufferStorage, pub max_layer: AdpcmLayer }
 
@@ -245,10 +258,12 @@ engine.load_from_pcm_with(samples, channels, sample_rate, LoadOptions)
 pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  // → NZAD。エンジン不要
 ```
 
-- 既存の `load` / `load_from_memory` / `load_from_pcm` は `Pcm16` として残す。
+- 既存の `load` / `load_from_memory` / `load_from_pcm` の既定も `Adpcm` (全層) に変える。**既存プロジェクトの
+  音とロード時間が変わる** ので、リリースノートに書く。切り替えは PR 1 の試聴とエンコード速度の目標を
+  満たしてから PR 5 で行う。
 - `max_layer` より上の層は読み込まない。`Pcm16` のときは無視する。
 - 入力が `NZAD` なら、`storage` の指定によらず ADPCM のまま保持する。`peek_metadata` も `NZAD` を読む。
-- 9 チャンネル以上は `Err`。黙って i16 に落とさない。
+- 9 チャンネル以上は i16 で保持する。既定が ADPCM になっても、今までロードできたファイルは失敗させない。
 - `storage` は後から Vorbis などを足せるように、真偽値ではなく enum にする。FFI は `u32` で受け、
   未知の値はエラーにする。
 - **デコードとエンコードは `EngineCore` のロックの外で行い、スロットへの登録だけをロック内にする。**
@@ -258,7 +273,7 @@ pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  
 | 層 | 追加 |
 |---|---|
 | FFI | `nezia_buffer_load_ex` / `nezia_buffer_load_from_memory_ex` / `nezia_buffer_load_from_pcm_ex` (`NeziaLoadOptions`)、`nezia_audio_encode_adpcm` と `nezia_bytes_free` |
-| daemon | `LoadBufferRequest.storage` / `max_layer`。未指定は `Pcm16`、`streaming = true` との併用は `INVALID_ARGUMENT` |
+| daemon | `LoadBufferRequest.storage` / `max_layer`。未指定は core の既定。`streaming = true` のときは無視する |
 | `nezia-cli` | `load --storage pcm16\|adpcm --max-layer base\|mid\|high`、`schema` への反映 |
 
 ## Unity
@@ -270,16 +285,18 @@ pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  
 |---|---|---|---|
 | 現状 | 76 KB | 50 KB | 126 KB |
 | ネイティブだけ ADPCM (Base + Mid) | 76 KB | 15 KB | 91 KB |
-| **インポート時に ADPCM (Base + Mid)** | 15 KB | 15 KB | **30 KB** |
+| **インポート時に ADPCM (全層、既定)** | 24 KB | 24 KB | **48 KB** |
+| インポート時に ADPCM (Base + Mid) | 15 KB | 15 KB | 30 KB |
 
-- `NeziaAudioImporter` に保持形式の設定を足す (既定 `Pcm16`)。`Adpcm` なら `encodedBytes` に
-  元ファイルの代わりに `NZAD` を入れる。ロード経路は同じ `nezia_buffer_load_from_memory`。
+- `NeziaAudioImporter` は、`encodedBytes` に元ファイルの代わりに `NZAD` を入れる。Clip ごとの
+  保持形式の設定は出さない。9 チャンネル以上は元ファイルのまま入れる。ロード経路は同じ `nezia_buffer_load_from_memory`。
 - **含める層をプラットフォームごとに選べる** ようにする (例: モバイルは Base + Mid、PC は High まで)。
   選ばなかった層はビルドに入らない。
 - 係数表やバージョンを変えたら、ScriptedImporter の `version` を上げて再インポートさせる。
 - Editor の試聴は元ファイルのパスを daemon に渡すので、`storage` と `max_layer` も渡して実機と同じ音にする。
 - MP3 / Ogg 素材は、ADPCM にすると元ファイルより大きくなる。減るのは展開後のメモリで、
-  **ビルドサイズは増える**。Inspector に圧縮後のサイズを出し、短い SE 向けの設定だと示す。
+  **ビルドサイズは増える** (全層で i16 の 1/2.13)。Inspector に圧縮後のサイズを出し、長い素材には
+  ストリーミングを案内する。
 - managed とネイティブの 2 重持ち自体は残る。解消は別の課題とする。
 
 ## 実測 (試作)
@@ -314,7 +331,7 @@ CPU は **層なし 4bit** の試作 (NEON) の値。コールバック 1 回の
 
 | PR | 内容 | 完了条件 |
 |---|---|---|
-| 1. 形式 | 通常版のデコーダ、エンコーダ、`NZAD` の検査、表とブロック長の確定 | 無音・端数・1 フレーム・空・最大振幅を往復できる。壊れた入力が panic せず `Err` になる。**Base / Mid / High を聴き比べ、層つき形式で進めるか判断する** |
+| 1. 形式 | 通常版のデコーダ、エンコーダ、`NZAD` の検査、表とブロック長の確定 | 無音・端数・1 フレーム・空・最大振幅を往復できる。壊れた入力が panic せず `Err` になる。**LOD0 をブラインドで i16 と聴き分けられない**。LOD1 / LOD2 も聴き、形式を確定する。エンコードは 20 秒のステレオで 0.2 秒以下を目標にする |
 | 2. SIMD | NEON / SSE2 の Base 展開と上乗せ | 通常版とビット一致。通常版より速い |
 | 3. 組み込み | `AudioBufferInner::Adpcm`、収集、展開、ミックス、mono 経路の共通化 | 全展開 + `mix_static` とビット一致 (mono / stereo × ループ × pitch 0・0.5・1・2・100 × チェーン・Send × 層)。i16 の経路が遅くならない |
 | 4. LOD | `AudioLodSystem`、層のゲイン、プロファイラ表示 | 全層を使った出力との差が、`g` が落ち着いた状態で許容ノイズ以下。近づく・離れる・急な音量変化の素材を **ブラインドで聴き比べ、切り替わりを当てられない**。無効時の出力が PR 3 と一致する |
@@ -322,6 +339,7 @@ CPU は **層なし 4bit** の試作 (NEON) の値。コールバック 1 回の
 | 6. Unity | インポート設定、プラットフォーム別の層、試聴の `storage` / `max_layer` | ビルドした Player で managed + ネイティブの合計が減る |
 
 PR 5 は PR 3 の後なら PR 4 と並行できる。エンコードは試作で 20 秒のステレオに 1.4 秒 (4bit、最適化前)
-かかるので、PR 1 で候補を絞り込む。
+かかる。既定でロード時にも走るため、PR 1 で候補の絞り込みと SIMD 化を行う。目標に届かなければ、
+インポート時だけ ADPCM を既定とし、ロード時の既定は i16 のままにする。
 
 **リリース前の確認**: モバイル実機と x86 で 32 ボイスの CPU を測り、SE・声・環境音を i16 と聴き比べる。
