@@ -33,13 +33,32 @@ impl SpatialSystem {
         results: &EmitterResults,
     ) {
         for i in 0..n {
-            Self::compute_gain_at(world, vols, i, curves, results);
+            Self::compute_voice(world, vols, i, curves, results);
+        }
+        // コーンは使うボイスだけを回す (使わないボイスの仕事は増えない)。
+        for row in 0..world.filtered.voices().len() {
+            apply_cone(world, row, results);
         }
     }
 
     /// ボイス 1 体分の計算。Sequence がコールバックの途中で次の子を始めるときにも使う。
     #[inline]
     pub(crate) fn compute_gain_at(
+        world: &mut SpatialWorld,
+        vols: &[f32],
+        i: usize,
+        curves: &[Option<Arc<AttenuationCurve>>],
+        results: &EmitterResults,
+    ) {
+        Self::compute_voice(world, vols, i, curves, results);
+        if let Some(row) = world.filtered.row_of(i) {
+            apply_cone(world, row, results);
+        }
+    }
+
+    /// コーン以外の計算。
+    #[inline]
+    fn compute_voice(
         world: &mut SpatialWorld,
         vols: &[f32],
         i: usize,
@@ -75,6 +94,19 @@ impl SpatialSystem {
         };
         world.doppler_pitches[i] = doppler * pitch;
     }
+}
+
+/// SP-11: コーンの音量をゲインに掛け、内蔵 LPF の係数を決める。2D のボイスには効かない。
+#[inline]
+fn apply_cone(world: &mut SpatialWorld, row: usize, results: &EmitterResults) {
+    let i = world.filtered.voices()[row] as usize;
+    if !world.spatial_enabled[i] {
+        return;
+    }
+    let slot = world.emitter_slots[i] as usize;
+    let gain = world.filtered.update_row(row, results.cos_facing[slot]);
+    world.left_gains[i] *= gain;
+    world.right_gains[i] *= gain;
 }
 
 /// SP-10: Doppler のピッチ倍率。

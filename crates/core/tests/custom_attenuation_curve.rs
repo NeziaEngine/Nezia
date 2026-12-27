@@ -162,6 +162,7 @@ fn clip_with_custom_curve_plays() {
     let clip = engine
         .register_clip(&ClipParams {
             spatial: Some(ClipSpatial {
+                cone: None,
                 model: AttenuationModel::Custom,
                 min_distance: 1.0,
                 max_distance: 50.0,

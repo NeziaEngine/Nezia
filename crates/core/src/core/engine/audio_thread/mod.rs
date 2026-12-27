@@ -241,6 +241,11 @@ impl AudioThread {
         (self.effect_world.len(), self.voice_effects.available())
     }
 
+    #[cfg(test)]
+    pub(in crate::core::engine) fn spatial_world(&self) -> &SpatialWorld {
+        &self.spatial_world
+    }
+
     /// cpal のコールバック 1 回分の処理。
     pub(in crate::core::engine) fn process(&mut self, data: &mut [f32]) {
         let sample_count = data.len();
@@ -543,6 +548,17 @@ impl AudioThread {
                 )
             },
         );
+
+        // コーン / 内蔵 LPF の上限を超えたボイスがあれば、コールバックごとに 1 件にまとめて知らせる。
+        let overflow = self.spatial_world.take_cone_overflow();
+        if overflow > 0 {
+            emit_notification(
+                &mut self.notification_producer,
+                &self.metrics,
+                self.notify_bits,
+                Notification::FilteredVoiceOverflow { count: overflow },
+            );
+        }
 
         // バス処理 → output_buffer へ書き出し。
         BusSystem::update(

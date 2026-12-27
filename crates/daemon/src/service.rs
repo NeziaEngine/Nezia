@@ -165,6 +165,9 @@ fn to_proto_notification(n: nezia_core::Notification) -> Kind {
             playing: playing(p),
             count,
         }),
+        N::FilteredVoiceOverflow { count } => {
+            Kind::FilteredVoiceOverflow(pb::FilteredVoiceOverflow { count })
+        }
     }
 }
 
@@ -477,8 +480,8 @@ mod tests {
             Some(NotificationKind::VoiceEnded)
         );
         assert_eq!(
-            from_proto_kind(pb::NotificationKind::LoopWrapped as i32),
-            Some(NotificationKind::LoopWrapped)
+            from_proto_kind(pb::NotificationKind::FilteredVoiceOverflow as i32),
+            Some(NotificationKind::FilteredVoiceOverflow)
         );
         for k in NotificationKind::ALL {
             assert_eq!(from_proto_kind(k as i32 + 1), Some(k));

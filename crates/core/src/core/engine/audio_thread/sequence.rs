@@ -411,7 +411,7 @@ impl AudioThread {
         block: &Block<'_>,
     ) -> MixOutcome {
         let mut ctx = MixCtx {
-            spatial: &self.spatial_world,
+            spatial: &mut self.spatial_world,
             effect_world: &self.effect_world,
             effect_worlds: &mut self.effect_worlds,
             mono_scratch: &mut self.mono_scratch,
@@ -614,10 +614,11 @@ impl AudioThread {
         true
     }
 
-    /// 行を次の出番まで待たせる。雛形から作ったエフェクトと Send はここで返す。
+    /// 行を次の出番まで待たせる。雛形から作ったエフェクトと Send、コーンはここで返す。
     fn park(&mut self, slot: u16, row: usize) {
         self.clear_templates(row);
         self.source_world.park(row);
+        self.spatial_world.set_cone(row, None);
         self.source_world
             .set_sequence_tag(row, SequenceTag::hidden(slot));
     }
@@ -679,6 +680,7 @@ impl AudioThread {
         self.spatial_world.set_doppler_level(row, def.doppler_level);
         self.spatial_world.set_curve_index(row, child.curve_index);
         self.spatial_world.set_enabled(row, spatial);
+        self.spatial_world.set_cone(row, def.cone());
         if def.chain == CHAIN_NONE {
             return;
         }

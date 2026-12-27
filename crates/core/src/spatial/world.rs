@@ -1,3 +1,5 @@
+use super::cone::{ConeDef, FilteredVoiceWorld, VoiceLpf};
+
 /// 距離減衰モデル。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -163,6 +165,9 @@ pub struct SpatialWorld {
     /// `spatial_enabled = false` または `doppler_level = 0.0` の場合は Doppler 分が `1.0`。
     pub doppler_pitches: Vec<f32>,
 
+    /// コーン / 内蔵 LPF を使うボイスだけの列。
+    pub(super) filtered: FilteredVoiceWorld,
+
     /// リスナー（シングルトン）。
     pub listener: ListenerState,
 
@@ -180,11 +185,21 @@ impl Default for SpatialWorld {
 }
 
 impl SpatialWorld {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::with_capacity(crate::source::DEFAULT_MAX_SOURCES)
     }
 
     pub fn with_capacity(max_sources: usize) -> Self {
+        Self::with_filtered(
+            max_sources,
+            crate::config::DEFAULT_MAX_FILTERED_VOICES,
+            48_000.0,
+        )
+    }
+
+    /// コーン / 内蔵 LPF を使えるボイスの数と、LPF の係数に使うデバイスのレートも指定する。
+    pub(crate) fn with_filtered(max_sources: usize, max_filtered: usize, sample_rate: f32) -> Self {
         Self {
             emitter_slots: Vec::with_capacity(max_sources),
             attenuation_models: Vec::with_capacity(max_sources),
@@ -197,6 +212,7 @@ impl SpatialWorld {
             left_gains: Vec::with_capacity(max_sources),
             right_gains: Vec::with_capacity(max_sources),
             doppler_pitches: Vec::with_capacity(max_sources),
+            filtered: FilteredVoiceWorld::new(max_sources, max_filtered, sample_rate),
             listener: ListenerState::default(),
             sound_speed: DEFAULT_SOUND_SPEED,
         }
@@ -216,6 +232,7 @@ impl SpatialWorld {
             + vec_cap_bytes(&self.left_gains)
             + vec_cap_bytes(&self.right_gains)
             + vec_cap_bytes(&self.doppler_pitches)
+            + self.filtered.memory_bytes()
     }
 
     /// 現在保持している spatial エントリ数 (= `SourceWorld::len()` と一致)。
@@ -247,6 +264,7 @@ impl SpatialWorld {
         self.left_gains.push(0.0);
         self.right_gains.push(0.0);
         self.doppler_pitches.push(1.0);
+        self.filtered.push_voice();
     }
 
     /// `SourceWorld` がデスポーンしたタイミングで呼び出す（swap-remove）。
@@ -265,6 +283,7 @@ impl SpatialWorld {
         self.left_gains.swap_remove(dense_index);
         self.right_gains.swap_remove(dense_index);
         self.doppler_pitches.swap_remove(dense_index);
+        self.filtered.swap_remove_voice(dense_index);
     }
 
     // ── 空間コンポーネント setter ──
@@ -295,6 +314,41 @@ impl SpatialWorld {
     /// 空間演算の有効/無効を設定する（密配列インデックスで指定）。
     pub fn set_enabled(&mut self, dense_index: usize, enabled: bool) {
         self.spatial_enabled[dense_index] = enabled;
+    }
+
+    /// コーンを設定する (`None` で外す)。上限を超えたボイスには付かない (音は鳴る)。
+    pub(crate) fn set_cone(&mut self, dense_index: usize, cone: Option<ConeDef>) {
+        self.filtered.set(dense_index, cone);
+    }
+
+    /// 上限を超えてコーンを付けられなかった回数。読むと 0 に戻る。
+    pub(crate) fn take_cone_overflow(&mut self) -> u32 {
+        self.filtered.take_overflow()
+    }
+
+    /// ボイスにかける内蔵 LPF (2D のボイスとコーンの無いボイスは `None`)。
+    #[inline]
+    pub(crate) fn voice_lpf(
+        &mut self,
+        dense_index: usize,
+        src_channels: usize,
+    ) -> Option<VoiceLpf<'_>> {
+        if !self.spatial_enabled[dense_index] {
+            return None;
+        }
+        self.filtered.lpf(dense_index, src_channels)
+    }
+
+    /// 鳴らさなかったボイスの内蔵 LPF を、最初の状態に戻す。
+    #[inline]
+    pub(crate) fn reset_voice_lpf(&mut self, dense_index: usize) {
+        self.filtered.reset_lpf(dense_index);
+    }
+
+    /// コーンを使っているボイスの数。
+    #[cfg(test)]
+    pub(crate) fn cone_count(&self) -> usize {
+        self.filtered.len()
     }
 
     /// ボイスが属するエミッターのスロットを設定する。

@@ -191,6 +191,7 @@ enum NotificationKind {
   NOTIFICATION_KIND_VOICE_VIRTUALIZED = 13;
   NOTIFICATION_KIND_VOICE_RESTORED = 14;
   NOTIFICATION_KIND_LOOP_WRAPPED = 15;
+  NOTIFICATION_KIND_FILTERED_VOICE_OVERFLOW = 16;
 }
 
 // エンジンからの通知。core の `Notification` と 1:1 (設計は docs/design/core/notification.md)。
@@ -212,6 +213,7 @@ message Notification {
     VoiceVirtualized voice_virtualized = 13;
     VoiceRestored voice_restored = 14;
     LoopWrapped loop_wrapped = 15;
+    FilteredVoiceOverflow filtered_voice_overflow = 16;
     // daemon 固有: この購読者が配信に追いつけず、直近の通知を取りこぼした。
     SubscriberLagged subscriber_lagged = 100;
   }
@@ -318,6 +320,11 @@ message VoiceRestored {
 message LoopWrapped {
   PlayingHandle playing = 1;
   uint32 count = 2;
+}
+
+// サウンドコーンを同時に使えるボイスの上限を超え、コーンなしで鳴らしたボイスがある。
+message FilteredVoiceOverflow {
+  uint32 count = 1;
 }
 
 // この購読者が配信に追いつけず、直近の通知を取りこぼした。

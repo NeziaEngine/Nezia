@@ -6,7 +6,7 @@
 //!   終了理由) で共有する。サウンドスレッドは `fetch_or` でビットを立てるだけで、
 //!   メインスレッドが `poll_notifications()` で `swap(0)` して取り出す。ボイスのスロットは
 //!   メインスレッドが回収するまで再利用されないため、**終了は原理的に取りこぼさない**。
-//! - 低頻度でペイロードを運ぶもの (`StreamingUnderrun` / `CaptureOverflow` /
+//! - 低頻度でペイロードを運ぶもの (`StreamingUnderrun` / `CaptureOverflow` / `FilteredVoiceOverflow` /
 //!   `SnapshotFadeCompleted` / 遅延付きの `UserNotify` など) だけ小さい SPSC リング
 //!   ([`NOTIFICATION_RING_CAPACITY`]) で送る。
 //! - 種類ごとの購読は [`NotificationMask`] (サウンドスレッドと共有する `AtomicU64`)。
@@ -105,6 +105,9 @@ pub enum Notification {
     /// ときも数える)。`count` は前回の poll から戻った回数。
     /// ストリーミングのボイスは対象外。既定は購読しない (購読したときに数える領域を確保する)。
     LoopWrapped { playing: PlayingId, count: u32 },
+    /// コーン / 内蔵 LPF を同時に使えるボイスの上限 (`EngineConfig::max_filtered_voices`) を超え、
+    /// コーンなしで鳴らしたボイスがある。`count` は今回のコールバックでの数 (Sequence は子ごとに数える)。
+    FilteredVoiceOverflow { count: u32 },
 }
 
 const _: () = assert!(std::mem::size_of::<Notification>() <= 16);
@@ -141,11 +144,12 @@ pub enum NotificationKind {
     VoiceVirtualized = 12,
     VoiceRestored = 13,
     LoopWrapped = 14,
+    FilteredVoiceOverflow = 15,
 }
 
 impl NotificationKind {
     /// すべての種類 (値の順)。
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::VoiceEnded,
         Self::StreamingUnderrun,
         Self::CaptureOverflow,
@@ -161,6 +165,7 @@ impl NotificationKind {
         Self::VoiceVirtualized,
         Self::VoiceRestored,
         Self::LoopWrapped,
+        Self::FilteredVoiceOverflow,
     ];
 
     /// 値から種類を得る (範囲外は `None`)。
@@ -216,6 +221,7 @@ impl Notification {
             Self::VoiceVirtualized { .. } => NotificationKind::VoiceVirtualized,
             Self::VoiceRestored { .. } => NotificationKind::VoiceRestored,
             Self::LoopWrapped { .. } => NotificationKind::LoopWrapped,
+            Self::FilteredVoiceOverflow { .. } => NotificationKind::FilteredVoiceOverflow,
         }
     }
 }

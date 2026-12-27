@@ -20,7 +20,7 @@ use crate::bus::SendPosition;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
 use crate::entity::EntityId;
 use crate::source::MAX_SENDS_PER_SOURCE;
-use crate::spatial::{AttenuationCurveId, AttenuationModel};
+use crate::spatial::{AttenuationCurveId, AttenuationModel, ConeDef};
 
 /// サウンドスレッドが読む表一式 (Clip の定義と、エフェクト / Send の雛形)。
 #[derive(Clone)]
@@ -124,6 +124,34 @@ impl SequenceParams {
     }
 }
 
+/// サウンドコーン (向きのある音)。エミッターの向き (`set_emitter_forward`) を軸に、内側では
+/// 満額で鳴り、内角から外角へ向かって音量が下がり、こもっていく。
+///
+/// 値は登録時に範囲へ丸める (外角が内角より小さければ内角にそろえる)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipCone {
+    /// 満額で鳴る範囲の角度 (度、`0..=360`)。軸をまたいだ全体の角度。
+    pub inner_angle: f32,
+    /// ここから外は `outer_gain` / `outer_lpf` がそのまま効く (度、`0..=360`)。
+    pub outer_angle: f32,
+    /// 外角の外での音量 (`0.0..=1.0`)。
+    pub outer_gain: f32,
+    /// 外角の外でのこもり (`0.0..=1.0`、1 で約 200 Hz まで落とす)。0 より大きいと、ステレオの
+    /// 素材はモノラルにして鳴らす。
+    pub outer_lpf: f32,
+}
+
+impl ClipCone {
+    fn to_def(self) -> ConeDef {
+        ConeDef::new(
+            self.inner_angle,
+            self.outer_angle,
+            self.outer_gain,
+            self.outer_lpf,
+        )
+    }
+}
+
 /// Clip の 3D 設定 (登録用)。
 #[derive(Debug, Clone, Copy)]
 pub struct ClipSpatial {
@@ -135,6 +163,8 @@ pub struct ClipSpatial {
     pub doppler_level: f32,
     /// `model = Custom` のときのカーブ。
     pub curve: Option<AttenuationCurveId>,
+    /// サウンドコーン。`None` なら全方向に同じように鳴る。
+    pub cone: Option<ClipCone>,
 }
 
 /// Clip の定義 (登録用の入力)。鳴り方は Clip が持つ (Clip-centric)。
@@ -232,7 +262,7 @@ pub(crate) const CHAIN_NONE: u32 = u32::MAX;
 /// サウンドスレッドと共有する Clip の定義。**1 件 64 B 以内** (キャッシュライン 1 本)。
 ///
 /// 再生時は 1 件をランダムに引いて全フィールドを使うので、SoA ではなく 1 件をまとめて置く
-/// (`ecs.md`「データ構造の使い分け」)。コーンは 13 で使う。
+/// (`ecs.md`「データ構造の使い分け」)。
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ClipDef {
@@ -257,8 +287,8 @@ pub(crate) struct ClipDef {
     pub curve: AttenuationCurveId,
     /// エフェクト / Send の雛形の位置 (`ChainTable`)。雛形が無ければ [`CHAIN_NONE`]。
     pub chain: u32,
-    /// 予約: コーン。
-    pub _reserved: [u8; 4],
+    /// コーン (`CLIP_FLAG_CONE` が立っているときだけ有効)。
+    pub cone: ConeDef,
 }
 
 const _: () = assert!(std::mem::size_of::<ClipDef>() <= 64);
@@ -267,6 +297,7 @@ pub(crate) const CLIP_KIND_EMPTY: u8 = 0;
 pub(crate) const CLIP_KIND_CLIP: u8 = 1;
 pub(crate) const CLIP_FLAG_LOOP: u8 = 1 << 0;
 pub(crate) const CLIP_FLAG_SPATIAL: u8 = 1 << 1;
+pub(crate) const CLIP_FLAG_CONE: u8 = 1 << 2;
 
 impl ClipDef {
     pub(crate) const EMPTY: Self = Self {
@@ -291,7 +322,7 @@ impl ClipDef {
             generation: 0,
         },
         chain: CHAIN_NONE,
-        _reserved: [0; 4],
+        cone: ConeDef::NONE,
     };
 
     pub(crate) fn from_params(
@@ -326,6 +357,10 @@ impl ClipDef {
             if let Some(c) = s.curve {
                 def.curve = c;
             }
+            if let Some(c) = s.cone {
+                def.flags |= CLIP_FLAG_CONE;
+                def.cone = c.to_def();
+            }
         }
         def
     }
@@ -338,6 +373,11 @@ impl ClipDef {
     #[inline]
     pub(crate) fn spatial(&self) -> bool {
         self.flags & CLIP_FLAG_SPATIAL != 0
+    }
+
+    #[inline]
+    pub(crate) fn cone(&self) -> Option<ConeDef> {
+        (self.flags & CLIP_FLAG_CONE != 0).then_some(self.cone)
     }
 
     #[inline]

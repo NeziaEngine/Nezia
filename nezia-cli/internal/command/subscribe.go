@@ -30,6 +30,7 @@ var notificationKinds = map[string]neziav1.NotificationKind{
 	"voice_virtualized":       neziav1.NotificationKind_NOTIFICATION_KIND_VOICE_VIRTUALIZED,
 	"voice_restored":          neziav1.NotificationKind_NOTIFICATION_KIND_VOICE_RESTORED,
 	"loop_wrapped":            neziav1.NotificationKind_NOTIFICATION_KIND_LOOP_WRAPPED,
+	"filtered_voice_overflow": neziav1.NotificationKind_NOTIFICATION_KIND_FILTERED_VOICE_OVERFLOW,
 }
 
 // parseKinds は "a,b" を proto の種類の列にする。空文字列は nil (既定の種類)。
@@ -146,6 +147,8 @@ func emitNotification(env *Env, n *neziav1.Notification) {
 	case *neziav1.Notification_LoopWrapped:
 		kv("loop_wrapped", playingKV(k.LoopWrapped.GetPlaying()),
 			output.KV{Key: "count", Value: k.LoopWrapped.GetCount()})
+	case *neziav1.Notification_FilteredVoiceOverflow:
+		kv("filtered_voice_overflow", output.KV{Key: "count", Value: k.FilteredVoiceOverflow.GetCount()})
 	case *neziav1.Notification_SubscriberLagged:
 		kv("subscriber_lagged", output.KV{Key: "notifications_dropped", Value: k.SubscriberLagged.GetNotificationsDropped()})
 	default:

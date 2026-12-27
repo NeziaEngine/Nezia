@@ -137,6 +137,7 @@ pub(super) fn process_command(
                 rolloff: def.rolloff,
                 doppler_level: def.doppler_level,
                 curve_index,
+                cone: def.cone(),
             };
             let spawned = try_spawn_source(
                 source_world,
@@ -426,6 +427,7 @@ pub(super) fn try_spawn_source(
         spatial_world.set_curve_index(dense, spatial_init.curve_index);
         spatial_world.set_enabled(dense, spatial_init.enabled);
         spatial_world.set_emitter_slot(dense, emitter_slot);
+        spatial_world.set_cone(dense, spatial_init.cone);
         emitter_world.add_voice(emitter_slot, emitter_shared);
         true
     } else {
@@ -435,7 +437,9 @@ pub(super) fn try_spawn_source(
     }
 }
 
-/// `Command::StopAll` 本体。既存ソースすべてを終了理由 `StopAll` で記録してから world を作り直す。
+/// `Command::StopAll` 本体。既存ソースすべてを終了理由 `StopAll` で記録して消す。
+///
+/// 確保した領域は残し、リスナーのフォーカスと音速にも触らない。
 ///
 /// 終了はビットセットに記録するので、全ボイスが一度に終わっても溢れない。
 fn stop_all(
@@ -443,13 +447,13 @@ fn stop_all(
     spatial_world: &mut SpatialWorld,
     end_state: &VoiceEndState,
 ) {
-    for dense in 0..source_world.len() {
+    for dense in (0..source_world.len()).rev() {
         if let Some(id) = source_world.entity_at_dense(dense) {
             end_state.mark(id.index, EndReason::StopAll);
         }
+        source_world.despawn_by_dense_index(dense);
+        spatial_world.swap_remove(dense);
     }
-    *source_world = SourceWorld::new();
-    *spatial_world = SpatialWorld::new();
 }
 
 /// `Command::AddSend` 本体。dst が CompressorSidechain の場合は effect_id → state_dense

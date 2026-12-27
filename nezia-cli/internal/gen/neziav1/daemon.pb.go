@@ -108,6 +108,7 @@ const (
 	NotificationKind_NOTIFICATION_KIND_VOICE_VIRTUALIZED       NotificationKind = 13
 	NotificationKind_NOTIFICATION_KIND_VOICE_RESTORED          NotificationKind = 14
 	NotificationKind_NOTIFICATION_KIND_LOOP_WRAPPED            NotificationKind = 15
+	NotificationKind_NOTIFICATION_KIND_FILTERED_VOICE_OVERFLOW NotificationKind = 16
 )
 
 // Enum value maps for NotificationKind.
@@ -129,6 +130,7 @@ var (
 		13: "NOTIFICATION_KIND_VOICE_VIRTUALIZED",
 		14: "NOTIFICATION_KIND_VOICE_RESTORED",
 		15: "NOTIFICATION_KIND_LOOP_WRAPPED",
+		16: "NOTIFICATION_KIND_FILTERED_VOICE_OVERFLOW",
 	}
 	NotificationKind_value = map[string]int32{
 		"NOTIFICATION_KIND_UNSPECIFIED":             0,
@@ -147,6 +149,7 @@ var (
 		"NOTIFICATION_KIND_VOICE_VIRTUALIZED":       13,
 		"NOTIFICATION_KIND_VOICE_RESTORED":          14,
 		"NOTIFICATION_KIND_LOOP_WRAPPED":            15,
+		"NOTIFICATION_KIND_FILTERED_VOICE_OVERFLOW": 16,
 	}
 )
 
@@ -1271,6 +1274,7 @@ type Notification struct {
 	//	*Notification_VoiceVirtualized
 	//	*Notification_VoiceRestored
 	//	*Notification_LoopWrapped
+	//	*Notification_FilteredVoiceOverflow
 	//	*Notification_SubscriberLagged
 	Kind          isNotification_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
@@ -1449,6 +1453,15 @@ func (x *Notification) GetLoopWrapped() *LoopWrapped {
 	return nil
 }
 
+func (x *Notification) GetFilteredVoiceOverflow() *FilteredVoiceOverflow {
+	if x != nil {
+		if x, ok := x.Kind.(*Notification_FilteredVoiceOverflow); ok {
+			return x.FilteredVoiceOverflow
+		}
+	}
+	return nil
+}
+
 func (x *Notification) GetSubscriberLagged() *SubscriberLagged {
 	if x != nil {
 		if x, ok := x.Kind.(*Notification_SubscriberLagged); ok {
@@ -1522,6 +1535,10 @@ type Notification_LoopWrapped struct {
 	LoopWrapped *LoopWrapped `protobuf:"bytes,15,opt,name=loop_wrapped,json=loopWrapped,proto3,oneof"`
 }
 
+type Notification_FilteredVoiceOverflow struct {
+	FilteredVoiceOverflow *FilteredVoiceOverflow `protobuf:"bytes,16,opt,name=filtered_voice_overflow,json=filteredVoiceOverflow,proto3,oneof"`
+}
+
 type Notification_SubscriberLagged struct {
 	// daemon 固有: この購読者が配信に追いつけず、直近の通知を取りこぼした。
 	SubscriberLagged *SubscriberLagged `protobuf:"bytes,100,opt,name=subscriber_lagged,json=subscriberLagged,proto3,oneof"`
@@ -1556,6 +1573,8 @@ func (*Notification_VoiceVirtualized) isNotification_Kind() {}
 func (*Notification_VoiceRestored) isNotification_Kind() {}
 
 func (*Notification_LoopWrapped) isNotification_Kind() {}
+
+func (*Notification_FilteredVoiceOverflow) isNotification_Kind() {}
 
 func (*Notification_SubscriberLagged) isNotification_Kind() {}
 
@@ -2274,6 +2293,51 @@ func (x *LoopWrapped) GetCount() uint32 {
 	return 0
 }
 
+// サウンドコーンを同時に使えるボイスの上限を超え、コーンなしで鳴らしたボイスがある。
+type FilteredVoiceOverflow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Count         uint32                 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilteredVoiceOverflow) Reset() {
+	*x = FilteredVoiceOverflow{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilteredVoiceOverflow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilteredVoiceOverflow) ProtoMessage() {}
+
+func (x *FilteredVoiceOverflow) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilteredVoiceOverflow.ProtoReflect.Descriptor instead.
+func (*FilteredVoiceOverflow) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *FilteredVoiceOverflow) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
 // この購読者が配信に追いつけず、直近の通知を取りこぼした。
 type SubscriberLagged struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
@@ -2284,7 +2348,7 @@ type SubscriberLagged struct {
 
 func (x *SubscriberLagged) Reset() {
 	*x = SubscriberLagged{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2296,7 +2360,7 @@ func (x *SubscriberLagged) String() string {
 func (*SubscriberLagged) ProtoMessage() {}
 
 func (x *SubscriberLagged) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2309,7 +2373,7 @@ func (x *SubscriberLagged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscriberLagged.ProtoReflect.Descriptor instead.
 func (*SubscriberLagged) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{32}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SubscriberLagged) GetNotificationsDropped() uint64 {
@@ -2328,7 +2392,7 @@ type LoadMixerRequest struct {
 
 func (x *LoadMixerRequest) Reset() {
 	*x = LoadMixerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2340,7 +2404,7 @@ func (x *LoadMixerRequest) String() string {
 func (*LoadMixerRequest) ProtoMessage() {}
 
 func (x *LoadMixerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2353,7 +2417,7 @@ func (x *LoadMixerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadMixerRequest.ProtoReflect.Descriptor instead.
 func (*LoadMixerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{33}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *LoadMixerRequest) GetMixer() *MixerDef {
@@ -2374,7 +2438,7 @@ type LoadMixerResponse struct {
 
 func (x *LoadMixerResponse) Reset() {
 	*x = LoadMixerResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2386,7 +2450,7 @@ func (x *LoadMixerResponse) String() string {
 func (*LoadMixerResponse) ProtoMessage() {}
 
 func (x *LoadMixerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2399,7 +2463,7 @@ func (x *LoadMixerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadMixerResponse.ProtoReflect.Descriptor instead.
 func (*LoadMixerResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{34}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *LoadMixerResponse) GetBuses() []*NamedBus {
@@ -2419,7 +2483,7 @@ type NamedBus struct {
 
 func (x *NamedBus) Reset() {
 	*x = NamedBus{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2431,7 +2495,7 @@ func (x *NamedBus) String() string {
 func (*NamedBus) ProtoMessage() {}
 
 func (x *NamedBus) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2444,7 +2508,7 @@ func (x *NamedBus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NamedBus.ProtoReflect.Descriptor instead.
 func (*NamedBus) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{35}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *NamedBus) GetName() string {
@@ -2471,7 +2535,7 @@ type MixerDef struct {
 
 func (x *MixerDef) Reset() {
 	*x = MixerDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2483,7 +2547,7 @@ func (x *MixerDef) String() string {
 func (*MixerDef) ProtoMessage() {}
 
 func (x *MixerDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2496,7 +2560,7 @@ func (x *MixerDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MixerDef.ProtoReflect.Descriptor instead.
 func (*MixerDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{36}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *MixerDef) GetBuses() []*BusDef {
@@ -2528,7 +2592,7 @@ type BusDef struct {
 
 func (x *BusDef) Reset() {
 	*x = BusDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2540,7 +2604,7 @@ func (x *BusDef) String() string {
 func (*BusDef) ProtoMessage() {}
 
 func (x *BusDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2553,7 +2617,7 @@ func (x *BusDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BusDef.ProtoReflect.Descriptor instead.
 func (*BusDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{37}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *BusDef) GetName() string {
@@ -2608,7 +2672,7 @@ type EffectDef struct {
 
 func (x *EffectDef) Reset() {
 	*x = EffectDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2620,7 +2684,7 @@ func (x *EffectDef) String() string {
 func (*EffectDef) ProtoMessage() {}
 
 func (x *EffectDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2633,7 +2697,7 @@ func (x *EffectDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectDef.ProtoReflect.Descriptor instead.
 func (*EffectDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{38}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *EffectDef) GetPosition() ChainPosition {
@@ -2731,7 +2795,7 @@ type LowPassParams struct {
 
 func (x *LowPassParams) Reset() {
 	*x = LowPassParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2743,7 +2807,7 @@ func (x *LowPassParams) String() string {
 func (*LowPassParams) ProtoMessage() {}
 
 func (x *LowPassParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2756,7 +2820,7 @@ func (x *LowPassParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LowPassParams.ProtoReflect.Descriptor instead.
 func (*LowPassParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{39}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *LowPassParams) GetCutoff() float32 {
@@ -2783,7 +2847,7 @@ type HighPassParams struct {
 
 func (x *HighPassParams) Reset() {
 	*x = HighPassParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2795,7 +2859,7 @@ func (x *HighPassParams) String() string {
 func (*HighPassParams) ProtoMessage() {}
 
 func (x *HighPassParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2808,7 +2872,7 @@ func (x *HighPassParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HighPassParams.ProtoReflect.Descriptor instead.
 func (*HighPassParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{40}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *HighPassParams) GetCutoff() float32 {
@@ -2839,7 +2903,7 @@ type ReverbParams struct {
 
 func (x *ReverbParams) Reset() {
 	*x = ReverbParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2851,7 +2915,7 @@ func (x *ReverbParams) String() string {
 func (*ReverbParams) ProtoMessage() {}
 
 func (x *ReverbParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2864,7 +2928,7 @@ func (x *ReverbParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReverbParams.ProtoReflect.Descriptor instead.
 func (*ReverbParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{41}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ReverbParams) GetRoomSize() float32 {
@@ -2916,7 +2980,7 @@ type CompressorParams struct {
 
 func (x *CompressorParams) Reset() {
 	*x = CompressorParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2928,7 +2992,7 @@ func (x *CompressorParams) String() string {
 func (*CompressorParams) ProtoMessage() {}
 
 func (x *CompressorParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2941,7 +3005,7 @@ func (x *CompressorParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompressorParams.ProtoReflect.Descriptor instead.
 func (*CompressorParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{42}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *CompressorParams) GetThresholdDb() float32 {
@@ -3003,7 +3067,7 @@ type SendDef struct {
 
 func (x *SendDef) Reset() {
 	*x = SendDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3015,7 +3079,7 @@ func (x *SendDef) String() string {
 func (*SendDef) ProtoMessage() {}
 
 func (x *SendDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3028,7 +3092,7 @@ func (x *SendDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendDef.ProtoReflect.Descriptor instead.
 func (*SendDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{43}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SendDef) GetSourceBus() string {
@@ -3107,7 +3171,7 @@ type CompressorTarget struct {
 
 func (x *CompressorTarget) Reset() {
 	*x = CompressorTarget{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3119,7 +3183,7 @@ func (x *CompressorTarget) String() string {
 func (*CompressorTarget) ProtoMessage() {}
 
 func (x *CompressorTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3132,7 +3196,7 @@ func (x *CompressorTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompressorTarget.ProtoReflect.Descriptor instead.
 func (*CompressorTarget) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{44}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *CompressorTarget) GetBus() string {
@@ -3159,7 +3223,7 @@ type CreateContainerRequest struct {
 
 func (x *CreateContainerRequest) Reset() {
 	*x = CreateContainerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3171,7 +3235,7 @@ func (x *CreateContainerRequest) String() string {
 func (*CreateContainerRequest) ProtoMessage() {}
 
 func (x *CreateContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3184,7 +3248,7 @@ func (x *CreateContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateContainerRequest.ProtoReflect.Descriptor instead.
 func (*CreateContainerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{45}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CreateContainerRequest) GetChildren() []*BufferId {
@@ -3203,7 +3267,7 @@ type CreateContainerResponse struct {
 
 func (x *CreateContainerResponse) Reset() {
 	*x = CreateContainerResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3215,7 +3279,7 @@ func (x *CreateContainerResponse) String() string {
 func (*CreateContainerResponse) ProtoMessage() {}
 
 func (x *CreateContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3228,7 +3292,7 @@ func (x *CreateContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateContainerResponse.ProtoReflect.Descriptor instead.
 func (*CreateContainerResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{46}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *CreateContainerResponse) GetContainer() *ContainerHandle {
@@ -3253,7 +3317,7 @@ type PlayContainerRequest struct {
 
 func (x *PlayContainerRequest) Reset() {
 	*x = PlayContainerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3265,7 +3329,7 @@ func (x *PlayContainerRequest) String() string {
 func (*PlayContainerRequest) ProtoMessage() {}
 
 func (x *PlayContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3278,7 +3342,7 @@ func (x *PlayContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayContainerRequest.ProtoReflect.Descriptor instead.
 func (*PlayContainerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{47}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *PlayContainerRequest) GetContainer() *ContainerHandle {
@@ -3325,7 +3389,7 @@ type DestroyContainerRequest struct {
 
 func (x *DestroyContainerRequest) Reset() {
 	*x = DestroyContainerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3337,7 +3401,7 @@ func (x *DestroyContainerRequest) String() string {
 func (*DestroyContainerRequest) ProtoMessage() {}
 
 func (x *DestroyContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3350,7 +3414,7 @@ func (x *DestroyContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DestroyContainerRequest.ProtoReflect.Descriptor instead.
 func (*DestroyContainerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{48}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *DestroyContainerRequest) GetContainer() *ContainerHandle {
@@ -3370,7 +3434,7 @@ type DestroyContainerResponse struct {
 
 func (x *DestroyContainerResponse) Reset() {
 	*x = DestroyContainerResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3382,7 +3446,7 @@ func (x *DestroyContainerResponse) String() string {
 func (*DestroyContainerResponse) ProtoMessage() {}
 
 func (x *DestroyContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3395,7 +3459,7 @@ func (x *DestroyContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DestroyContainerResponse.ProtoReflect.Descriptor instead.
 func (*DestroyContainerResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{49}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *DestroyContainerResponse) GetDestroyed() bool {
@@ -3459,7 +3523,7 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\"Q\n" +
 	"\x1dSubscribeNotificationsRequest\x120\n" +
-	"\x05kinds\x18\x01 \x03(\x0e2\x1a.nezia.v1.NotificationKindR\x05kinds\"\xba\b\n" +
+	"\x05kinds\x18\x01 \x03(\x0e2\x1a.nezia.v1.NotificationKindR\x05kinds\"\x95\t\n" +
 	"\fNotification\x127\n" +
 	"\vvoice_ended\x18\x01 \x01(\v2\x14.nezia.v1.VoiceEndedH\x00R\n" +
 	"voiceEnded\x12L\n" +
@@ -3481,7 +3545,8 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\rvoice_started\x18\f \x01(\v2\x16.nezia.v1.VoiceStartedH\x00R\fvoiceStarted\x12I\n" +
 	"\x11voice_virtualized\x18\r \x01(\v2\x1a.nezia.v1.VoiceVirtualizedH\x00R\x10voiceVirtualized\x12@\n" +
 	"\x0evoice_restored\x18\x0e \x01(\v2\x17.nezia.v1.VoiceRestoredH\x00R\rvoiceRestored\x12:\n" +
-	"\floop_wrapped\x18\x0f \x01(\v2\x15.nezia.v1.LoopWrappedH\x00R\vloopWrapped\x12I\n" +
+	"\floop_wrapped\x18\x0f \x01(\v2\x15.nezia.v1.LoopWrappedH\x00R\vloopWrapped\x12Y\n" +
+	"\x17filtered_voice_overflow\x18\x10 \x01(\v2\x1f.nezia.v1.FilteredVoiceOverflowH\x00R\x15filteredVoiceOverflow\x12I\n" +
 	"\x11subscriber_lagged\x18d \x01(\v2\x1a.nezia.v1.SubscriberLaggedH\x00R\x10subscriberLaggedB\x06\n" +
 	"\x04kind\"l\n" +
 	"\n" +
@@ -3523,7 +3588,9 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\aplaying\x18\x01 \x01(\v2\x17.nezia.v1.PlayingHandleR\aplaying\"V\n" +
 	"\vLoopWrapped\x121\n" +
 	"\aplaying\x18\x01 \x01(\v2\x17.nezia.v1.PlayingHandleR\aplaying\x12\x14\n" +
-	"\x05count\x18\x02 \x01(\rR\x05count\"G\n" +
+	"\x05count\x18\x02 \x01(\rR\x05count\"-\n" +
+	"\x15FilteredVoiceOverflow\x12\x14\n" +
+	"\x05count\x18\x01 \x01(\rR\x05count\"G\n" +
 	"\x10SubscriberLagged\x123\n" +
 	"\x15notifications_dropped\x18\x01 \x01(\x04R\x14notificationsDropped\"<\n" +
 	"\x10LoadMixerRequest\x12(\n" +
@@ -3605,7 +3672,7 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x16ATTENUATION_MODEL_NONE\x10\x01\x12\x1c\n" +
 	"\x18ATTENUATION_MODEL_LINEAR\x10\x02\x12!\n" +
 	"\x1dATTENUATION_MODEL_EXPONENTIAL\x10\x03\x12\x1c\n" +
-	"\x18ATTENUATION_MODEL_CUSTOM\x10\x04*\xee\x04\n" +
+	"\x18ATTENUATION_MODEL_CUSTOM\x10\x04*\x9d\x05\n" +
 	"\x10NotificationKind\x12!\n" +
 	"\x1dNOTIFICATION_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dNOTIFICATION_KIND_VOICE_ENDED\x10\x01\x12(\n" +
@@ -3623,7 +3690,8 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x1fNOTIFICATION_KIND_VOICE_STARTED\x10\f\x12'\n" +
 	"#NOTIFICATION_KIND_VOICE_VIRTUALIZED\x10\r\x12$\n" +
 	" NOTIFICATION_KIND_VOICE_RESTORED\x10\x0e\x12\"\n" +
-	"\x1eNOTIFICATION_KIND_LOOP_WRAPPED\x10\x0f*\x88\x01\n" +
+	"\x1eNOTIFICATION_KIND_LOOP_WRAPPED\x10\x0f\x12-\n" +
+	")NOTIFICATION_KIND_FILTERED_VOICE_OVERFLOW\x10\x10*\x88\x01\n" +
 	"\tEndReason\x12\x1a\n" +
 	"\x16END_REASON_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13END_REASON_FINISHED\x10\x01\x12\x16\n" +
@@ -3669,7 +3737,7 @@ func file_nezia_v1_daemon_proto_rawDescGZIP() []byte {
 }
 
 var file_nezia_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_nezia_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
+var file_nezia_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_nezia_v1_daemon_proto_goTypes = []any{
 	(AttenuationModel)(0),                 // 0: nezia.v1.AttenuationModel
 	(NotificationKind)(0),                 // 1: nezia.v1.NotificationKind
@@ -3709,41 +3777,42 @@ var file_nezia_v1_daemon_proto_goTypes = []any{
 	(*VoiceVirtualized)(nil),              // 35: nezia.v1.VoiceVirtualized
 	(*VoiceRestored)(nil),                 // 36: nezia.v1.VoiceRestored
 	(*LoopWrapped)(nil),                   // 37: nezia.v1.LoopWrapped
-	(*SubscriberLagged)(nil),              // 38: nezia.v1.SubscriberLagged
-	(*LoadMixerRequest)(nil),              // 39: nezia.v1.LoadMixerRequest
-	(*LoadMixerResponse)(nil),             // 40: nezia.v1.LoadMixerResponse
-	(*NamedBus)(nil),                      // 41: nezia.v1.NamedBus
-	(*MixerDef)(nil),                      // 42: nezia.v1.MixerDef
-	(*BusDef)(nil),                        // 43: nezia.v1.BusDef
-	(*EffectDef)(nil),                     // 44: nezia.v1.EffectDef
-	(*LowPassParams)(nil),                 // 45: nezia.v1.LowPassParams
-	(*HighPassParams)(nil),                // 46: nezia.v1.HighPassParams
-	(*ReverbParams)(nil),                  // 47: nezia.v1.ReverbParams
-	(*CompressorParams)(nil),              // 48: nezia.v1.CompressorParams
-	(*SendDef)(nil),                       // 49: nezia.v1.SendDef
-	(*CompressorTarget)(nil),              // 50: nezia.v1.CompressorTarget
-	(*CreateContainerRequest)(nil),        // 51: nezia.v1.CreateContainerRequest
-	(*CreateContainerResponse)(nil),       // 52: nezia.v1.CreateContainerResponse
-	(*PlayContainerRequest)(nil),          // 53: nezia.v1.PlayContainerRequest
-	(*DestroyContainerRequest)(nil),       // 54: nezia.v1.DestroyContainerRequest
-	(*DestroyContainerResponse)(nil),      // 55: nezia.v1.DestroyContainerResponse
-	(*BufferId)(nil),                      // 56: nezia.v1.BufferId
-	(*PlayingHandle)(nil),                 // 57: nezia.v1.PlayingHandle
-	(*SnapshotHandle)(nil),                // 58: nezia.v1.SnapshotHandle
-	(*BusHandle)(nil),                     // 59: nezia.v1.BusHandle
-	(*ContainerHandle)(nil),               // 60: nezia.v1.ContainerHandle
+	(*FilteredVoiceOverflow)(nil),         // 38: nezia.v1.FilteredVoiceOverflow
+	(*SubscriberLagged)(nil),              // 39: nezia.v1.SubscriberLagged
+	(*LoadMixerRequest)(nil),              // 40: nezia.v1.LoadMixerRequest
+	(*LoadMixerResponse)(nil),             // 41: nezia.v1.LoadMixerResponse
+	(*NamedBus)(nil),                      // 42: nezia.v1.NamedBus
+	(*MixerDef)(nil),                      // 43: nezia.v1.MixerDef
+	(*BusDef)(nil),                        // 44: nezia.v1.BusDef
+	(*EffectDef)(nil),                     // 45: nezia.v1.EffectDef
+	(*LowPassParams)(nil),                 // 46: nezia.v1.LowPassParams
+	(*HighPassParams)(nil),                // 47: nezia.v1.HighPassParams
+	(*ReverbParams)(nil),                  // 48: nezia.v1.ReverbParams
+	(*CompressorParams)(nil),              // 49: nezia.v1.CompressorParams
+	(*SendDef)(nil),                       // 50: nezia.v1.SendDef
+	(*CompressorTarget)(nil),              // 51: nezia.v1.CompressorTarget
+	(*CreateContainerRequest)(nil),        // 52: nezia.v1.CreateContainerRequest
+	(*CreateContainerResponse)(nil),       // 53: nezia.v1.CreateContainerResponse
+	(*PlayContainerRequest)(nil),          // 54: nezia.v1.PlayContainerRequest
+	(*DestroyContainerRequest)(nil),       // 55: nezia.v1.DestroyContainerRequest
+	(*DestroyContainerResponse)(nil),      // 56: nezia.v1.DestroyContainerResponse
+	(*BufferId)(nil),                      // 57: nezia.v1.BufferId
+	(*PlayingHandle)(nil),                 // 58: nezia.v1.PlayingHandle
+	(*SnapshotHandle)(nil),                // 59: nezia.v1.SnapshotHandle
+	(*BusHandle)(nil),                     // 60: nezia.v1.BusHandle
+	(*ContainerHandle)(nil),               // 61: nezia.v1.ContainerHandle
 }
 var file_nezia_v1_daemon_proto_depIdxs = []int32{
-	56, // 0: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
-	56, // 1: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
+	57, // 0: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
+	57, // 1: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
 	9,  // 2: nezia.v1.PlayRequest.clip:type_name -> nezia.v1.ClipParams
 	10, // 3: nezia.v1.ClipParams.spatial:type_name -> nezia.v1.SpatialParams
-	44, // 4: nezia.v1.ClipParams.effects:type_name -> nezia.v1.EffectDef
+	45, // 4: nezia.v1.ClipParams.effects:type_name -> nezia.v1.EffectDef
 	11, // 5: nezia.v1.ClipParams.sends:type_name -> nezia.v1.SourceSendDef
 	0,  // 6: nezia.v1.SpatialParams.model:type_name -> nezia.v1.AttenuationModel
 	5,  // 7: nezia.v1.SourceSendDef.position:type_name -> nezia.v1.ChainPosition
-	57, // 8: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
-	57, // 9: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 8: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 9: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
 	1,  // 10: nezia.v1.SubscribeNotificationsRequest.kinds:type_name -> nezia.v1.NotificationKind
 	23, // 11: nezia.v1.Notification.voice_ended:type_name -> nezia.v1.VoiceEnded
 	24, // 12: nezia.v1.Notification.streaming_underrun:type_name -> nezia.v1.StreamingUnderrun
@@ -3760,67 +3829,68 @@ var file_nezia_v1_daemon_proto_depIdxs = []int32{
 	35, // 23: nezia.v1.Notification.voice_virtualized:type_name -> nezia.v1.VoiceVirtualized
 	36, // 24: nezia.v1.Notification.voice_restored:type_name -> nezia.v1.VoiceRestored
 	37, // 25: nezia.v1.Notification.loop_wrapped:type_name -> nezia.v1.LoopWrapped
-	38, // 26: nezia.v1.Notification.subscriber_lagged:type_name -> nezia.v1.SubscriberLagged
-	57, // 27: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
-	2,  // 28: nezia.v1.VoiceEnded.reason:type_name -> nezia.v1.EndReason
-	56, // 29: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
-	57, // 30: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
-	57, // 31: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
-	57, // 32: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
-	4,  // 33: nezia.v1.EventFailed.reason:type_name -> nezia.v1.EventFailReason
-	57, // 34: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
-	57, // 35: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
-	3,  // 36: nezia.v1.PlayFailed.reason:type_name -> nezia.v1.PlayFailReason
-	57, // 37: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 38: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
-	57, // 39: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
-	57, // 40: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
-	57, // 41: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
-	57, // 42: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
-	42, // 43: nezia.v1.LoadMixerRequest.mixer:type_name -> nezia.v1.MixerDef
-	41, // 44: nezia.v1.LoadMixerResponse.buses:type_name -> nezia.v1.NamedBus
-	59, // 45: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
-	43, // 46: nezia.v1.MixerDef.buses:type_name -> nezia.v1.BusDef
-	49, // 47: nezia.v1.MixerDef.sends:type_name -> nezia.v1.SendDef
-	44, // 48: nezia.v1.BusDef.effects:type_name -> nezia.v1.EffectDef
-	5,  // 49: nezia.v1.EffectDef.position:type_name -> nezia.v1.ChainPosition
-	45, // 50: nezia.v1.EffectDef.low_pass:type_name -> nezia.v1.LowPassParams
-	46, // 51: nezia.v1.EffectDef.high_pass:type_name -> nezia.v1.HighPassParams
-	47, // 52: nezia.v1.EffectDef.reverb:type_name -> nezia.v1.ReverbParams
-	48, // 53: nezia.v1.EffectDef.compressor:type_name -> nezia.v1.CompressorParams
-	50, // 54: nezia.v1.SendDef.compressor:type_name -> nezia.v1.CompressorTarget
-	5,  // 55: nezia.v1.SendDef.position:type_name -> nezia.v1.ChainPosition
-	56, // 56: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
-	60, // 57: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
-	60, // 58: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	60, // 59: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	6,  // 60: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
-	8,  // 61: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
-	13, // 62: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
-	15, // 63: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
-	19, // 64: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
-	39, // 65: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
-	51, // 66: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
-	53, // 67: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
-	54, // 68: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
-	17, // 69: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
-	21, // 70: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
-	7,  // 71: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
-	12, // 72: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
-	14, // 73: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
-	16, // 74: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
-	20, // 75: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
-	40, // 76: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
-	52, // 77: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
-	12, // 78: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
-	55, // 79: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
-	18, // 80: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
-	22, // 81: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
-	71, // [71:82] is the sub-list for method output_type
-	60, // [60:71] is the sub-list for method input_type
-	60, // [60:60] is the sub-list for extension type_name
-	60, // [60:60] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	38, // 26: nezia.v1.Notification.filtered_voice_overflow:type_name -> nezia.v1.FilteredVoiceOverflow
+	39, // 27: nezia.v1.Notification.subscriber_lagged:type_name -> nezia.v1.SubscriberLagged
+	58, // 28: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
+	2,  // 29: nezia.v1.VoiceEnded.reason:type_name -> nezia.v1.EndReason
+	57, // 30: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
+	58, // 31: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 32: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 33: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
+	4,  // 34: nezia.v1.EventFailed.reason:type_name -> nezia.v1.EventFailReason
+	58, // 35: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 36: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
+	3,  // 37: nezia.v1.PlayFailed.reason:type_name -> nezia.v1.PlayFailReason
+	58, // 38: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
+	59, // 39: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
+	58, // 40: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 41: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 42: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
+	58, // 43: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
+	43, // 44: nezia.v1.LoadMixerRequest.mixer:type_name -> nezia.v1.MixerDef
+	42, // 45: nezia.v1.LoadMixerResponse.buses:type_name -> nezia.v1.NamedBus
+	60, // 46: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
+	44, // 47: nezia.v1.MixerDef.buses:type_name -> nezia.v1.BusDef
+	50, // 48: nezia.v1.MixerDef.sends:type_name -> nezia.v1.SendDef
+	45, // 49: nezia.v1.BusDef.effects:type_name -> nezia.v1.EffectDef
+	5,  // 50: nezia.v1.EffectDef.position:type_name -> nezia.v1.ChainPosition
+	46, // 51: nezia.v1.EffectDef.low_pass:type_name -> nezia.v1.LowPassParams
+	47, // 52: nezia.v1.EffectDef.high_pass:type_name -> nezia.v1.HighPassParams
+	48, // 53: nezia.v1.EffectDef.reverb:type_name -> nezia.v1.ReverbParams
+	49, // 54: nezia.v1.EffectDef.compressor:type_name -> nezia.v1.CompressorParams
+	51, // 55: nezia.v1.SendDef.compressor:type_name -> nezia.v1.CompressorTarget
+	5,  // 56: nezia.v1.SendDef.position:type_name -> nezia.v1.ChainPosition
+	57, // 57: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
+	61, // 58: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
+	61, // 59: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	61, // 60: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	6,  // 61: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
+	8,  // 62: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
+	13, // 63: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
+	15, // 64: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
+	19, // 65: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
+	40, // 66: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
+	52, // 67: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
+	54, // 68: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
+	55, // 69: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
+	17, // 70: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
+	21, // 71: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
+	7,  // 72: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
+	12, // 73: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
+	14, // 74: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
+	16, // 75: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
+	20, // 76: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
+	41, // 77: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
+	53, // 78: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
+	12, // 79: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
+	56, // 80: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
+	18, // 81: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
+	22, // 82: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
+	72, // [72:83] is the sub-list for method output_type
+	61, // [61:72] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_nezia_v1_daemon_proto_init() }
@@ -3845,15 +3915,16 @@ func file_nezia_v1_daemon_proto_init() {
 		(*Notification_VoiceVirtualized)(nil),
 		(*Notification_VoiceRestored)(nil),
 		(*Notification_LoopWrapped)(nil),
+		(*Notification_FilteredVoiceOverflow)(nil),
 		(*Notification_SubscriberLagged)(nil),
 	}
-	file_nezia_v1_daemon_proto_msgTypes[38].OneofWrappers = []any{
+	file_nezia_v1_daemon_proto_msgTypes[39].OneofWrappers = []any{
 		(*EffectDef_LowPass)(nil),
 		(*EffectDef_HighPass)(nil),
 		(*EffectDef_Reverb)(nil),
 		(*EffectDef_Compressor)(nil),
 	}
-	file_nezia_v1_daemon_proto_msgTypes[43].OneofWrappers = []any{
+	file_nezia_v1_daemon_proto_msgTypes[44].OneofWrappers = []any{
 		(*SendDef_TargetBus)(nil),
 		(*SendDef_Compressor)(nil),
 	}
@@ -3863,7 +3934,7 @@ func file_nezia_v1_daemon_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nezia_v1_daemon_proto_rawDesc), len(file_nezia_v1_daemon_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   50,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

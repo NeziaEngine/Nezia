@@ -267,7 +267,7 @@ impl SourceMixingSystem {
 
 /// [`mix_voice`] が使う、ボイスに共通の状態。
 pub(crate) struct MixCtx<'a> {
-    pub spatial: &'a SpatialWorld,
+    pub spatial: &'a mut SpatialWorld,
     pub effect_world: &'a EffectWorld,
     pub effect_worlds: &'a mut EffectWorlds,
     pub mono_scratch: &'a mut [f32],
@@ -359,6 +359,7 @@ pub(crate) fn mix_voice(
     // Voice Virtualization: 仮想ボイスは sample_offset だけ前進してミキシングをスキップ。
     // streaming は frame_count=0 (worker 管理) のため looping wrap は適用されない。
     if world.is_virtual[source_i] {
+        ctx.spatial.reset_voice_lpf(source_i);
         world.sample_offset[source_i] = if looping && frame_count_f > 0.0 {
             end_offset.rem_euclid(frame_count_f)
         } else {
@@ -378,6 +379,7 @@ pub(crate) fn mix_voice(
     let src_channels = audio_buf.channels as usize;
     let left_gain = ctx.spatial.left_gains[source_i] * gain;
     let right_gain = ctx.spatial.right_gains[source_i] * gain;
+    let mut lpf = ctx.spatial.voice_lpf(source_i, src_channels);
 
     // Source 起点 Send 用の Compressor sidechain_buffer の raw ptr。
     // mix_static / mix_streaming へ &mut EffectWorlds を渡すために raw ptr を別経路で
@@ -457,6 +459,7 @@ pub(crate) fn mix_voice(
             total_frames,
             pre_count,
             &chain_copy,
+            lpf.as_mut(),
             ctx.mono_scratch,
             ctx.effect_world,
             ctx.effect_worlds,
@@ -481,6 +484,7 @@ pub(crate) fn mix_voice(
             total_frames,
             pre_count,
             &chain_copy,
+            lpf.as_mut(),
             ctx.mono_scratch,
             ctx.effect_world,
             ctx.effect_worlds,

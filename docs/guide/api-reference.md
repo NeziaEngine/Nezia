@@ -13,7 +13,8 @@
 | `PlayingId` | 再生（`play_sound` / `post_event` 1 回分 = Playing）のハンドル |
 | `SoundId` | 登録済みサウンドオブジェクト（Clip / Random Container）のハンドル |
 | `ClipParams` | Clip（鳴り方の定義）の登録用パラメータ。`ClipParams::new(buf)` で既定値（2D・音量 1・ピッチ 1・ループなし・優先度 128・マスター出力）|
-| `ClipSpatial` | Clip の 3D 設定（`model` / `min_distance` / `max_distance` / `rolloff` / `doppler_level` / `curve`）|
+| `ClipSpatial` | Clip の 3D 設定（`model` / `min_distance` / `max_distance` / `rolloff` / `doppler_level` / `curve` / `cone`）|
+| `ClipCone` | サウンドコーン（`inner_angle` / `outer_angle` は全体の角度（度）、`outer_gain` は外側の音量、`outer_lpf` は外側のこもり 0〜1）。同時に使えるのは `EngineConfig::max_filtered_voices`（既定 512）ボイスまで。超えた分はコーンなしで鳴り、`FilteredVoiceOverflow` が届く |
 | `EmitterId` | エミッター（音を出す主体）のハンドル |
 | `EmitterOverride` | エミッター単位で Clip の値を上書きする設定 |
 | `Notification` / `EndReason` / `PlayFailReason` | `poll_notifications` で届く通知と、ボイスの終了理由・発音に失敗した理由 |

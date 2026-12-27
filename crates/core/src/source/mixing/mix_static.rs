@@ -9,6 +9,7 @@
 
 use crate::audio::I16_TO_F32;
 use crate::effect::{EffectId, EffectSystem, EffectWorld, EffectWorlds, MAX_EFFECTS_PER_SOURCE};
+use crate::spatial::VoiceLpf;
 
 use super::send_route::{SendOutput, apply_send_outputs};
 
@@ -28,6 +29,7 @@ pub(super) fn mix_static(
     total_frames: usize,
     pre_count: usize,
     chain_copy: &[EffectId; MAX_EFFECTS_PER_SOURCE],
+    lpf: Option<&mut VoiceLpf<'_>>,
     mono_scratch: &mut [f32],
     effect_world: &EffectWorld,
     effect_worlds: &mut EffectWorlds,
@@ -38,9 +40,9 @@ pub(super) fn mix_static(
     // 実際に鳴らしたフレーム数。バッファの終わりに着いたら `total_frames` より少ない。
     let mut produced = 0;
 
-    // Send が貼られていれば pre-chain 有無に関わらず mono_scratch 経由で書き出す。
-    // `pre_count == 0 && send_outputs.is_empty()` の最速経路は従来通り interleaved 直書き。
-    let needs_mono_path = pre_count > 0 || !send_outputs.is_empty();
+    // Send か内蔵 LPF があれば pre-chain 有無に関わらず mono_scratch 経由で書き出す。
+    // どれも無い最速経路は従来通り interleaved 直書き。
+    let needs_mono_path = pre_count > 0 || !send_outputs.is_empty() || lpf.is_some();
 
     if needs_mono_path && total_frames <= mono_scratch.len() {
         // チャンネル平均と i16 → f32 変換を 1 回の乗算にまとめる。エフェクトチェーンには
@@ -86,6 +88,9 @@ pub(super) fn mix_static(
                 &mut mono_scratch[..total_frames],
                 1,
             );
+        }
+        if let Some(lpf) = lpf {
+            lpf.process(&mut mono_scratch[..total_frames]);
         }
         for (n, frame) in bus_buf
             .chunks_mut(device_channels)
@@ -185,6 +190,7 @@ mod tests {
             frames,
             0,
             &chain,
+            None,
             &mut mono,
             &world,
             &mut worlds,

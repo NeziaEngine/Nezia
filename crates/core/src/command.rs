@@ -1,7 +1,7 @@
 use crate::bus::{MAX_BUSES, SendId, SendPosition};
 use crate::effect::{EffectHost, EffectId, EffectKind, EffectPosition};
 use crate::entity::EntityId;
-use crate::spatial::AttenuationModel;
+use crate::spatial::{AttenuationModel, ConeDef};
 
 /// 発音時にボイスの 3D 設定へ書く値 (Clip 定義 + エミッターの上書きから作る)。
 #[derive(Debug, Clone, Copy)]
@@ -16,6 +16,7 @@ pub(crate) struct SpawnSpatialInit {
     pub doppler_level: f32,
     /// `AttenuationModel::Custom` のときのみ参照。`CURVE_INDEX_NONE` で未指定。
     pub curve_index: u32,
+    pub cone: Option<ConeDef>,
 }
 
 impl SpawnSpatialInit {
@@ -28,6 +29,7 @@ impl SpawnSpatialInit {
         rolloff: 1.0,
         doppler_level: 0.0,
         curve_index: crate::spatial::CURVE_INDEX_NONE,
+        cone: None,
     };
 }
 

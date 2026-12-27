@@ -39,6 +39,7 @@ func TestSubscribeEmitsJSONLAndExitsOnEOF(t *testing.T) {
 			}},
 			{Kind: &neziav1.Notification_EventEnded{EventEnded: &neziav1.EventEnded{Playing: p}}},
 			{Kind: &neziav1.Notification_LoopWrapped{LoopWrapped: &neziav1.LoopWrapped{Playing: p, Count: 3}}},
+			{Kind: &neziav1.Notification_FilteredVoiceOverflow{FilteredVoiceOverflow: &neziav1.FilteredVoiceOverflow{Count: 2}}},
 			{Kind: &neziav1.Notification_SubscriberLagged{
 				SubscriberLagged: &neziav1.SubscriberLagged{NotificationsDropped: 7},
 			}},
@@ -55,6 +56,7 @@ func TestSubscribeEmitsJSONLAndExitsOnEOF(t *testing.T) {
 		`{"ok":true,"notification":"voice_ended","playing":"12-4","reason":"stop_all"}`,
 		`{"ok":true,"notification":"event_ended","playing":"12-4"}`,
 		`{"ok":true,"notification":"loop_wrapped","playing":"12-4","count":3}`,
+		`{"ok":true,"notification":"filtered_voice_overflow","count":2}`,
 		`{"ok":true,"notification":"subscriber_lagged","notifications_dropped":7}`,
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")

@@ -394,6 +394,8 @@ fn clip_params(
             rolloff: or(s.rolloff, 1.0),
             doppler_level: s.doppler_level.clamp(0.0, 1.0),
             curve,
+            // 試聴ではエミッターに位置も向きも無いので、コーンは効かない。
+            cone: None,
         });
     }
     (p, curve)
