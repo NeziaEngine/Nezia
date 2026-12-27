@@ -8,7 +8,7 @@
 > Source Override (9c-3) はサウンドスレッドの表 + コマンドで実装
 > ([sound-object.md](sound-object.md#実装-9c-3))。
 > 停止・一時停止の直接経路と順序柵は 9a-1 で実装 ([threading.md](threading.md))。
-> Unity 統合と FFI の `max_emitters` は済。未 — Switch の置き場 (12)。
+> Unity 統合と FFI の `max_emitters` は済。Switch の上書きは 12-1 で実装 ([container.md](container.md))。
 
 **エミッター** は音を出す主体。位置・速度・向き・エミッター単位の gain / pitch を持ち、
 Event やサウンドオブジェクトはエミッター上で再生される
@@ -36,7 +36,7 @@ Wwise の Game Object、FMOD の 3D 属性を持つ Event インスタンスに�
 | 共有 | ビットセット | 書き換え (dirty) / 解放 (idle) | — | 256 B |
 | 共有 (9a-1) | 直接経路 (`crate::direct`) | 停止要求ビット + 停止番号 + フェード長、一時停止中ビット + 書き換えビット | 8 B | 8 KB |
 | サウンドスレッド (9c-3) | `OverrideTable` | Source Override (マスク + 値、[sound-object.md](sound-object.md#source-override-はエミッターの設定))。3D 有無だけメインにも 1 B | 40 B | 40 KB |
-| 制御スレッド (予定) | エミッター設定 | Switch の上書き最大 4 件 (12) | 約 16 B | 約 16 KB |
+| ゲーム / 制御 (12-1) | `SwitchWorld` | Switch の上書き最大 4 件 (枠の割り当て 8 B + 値 16 B)。使ったエミッターの番号まで伸ばす | 24 B | 0〜24 KB |
 | サウンドスレッド | `EmitterWorld` (スパースセット) | スロット ↔ 密配列、生きているボイス数 | 約 10 B | 約 10 KB |
 | サウンドスレッド | pass 1 の結果 (**スロット番号で引く**) | 距離、パン用 2 成分 (リスナー空間の x / z)、音源側の接近速度、コーン用の cos θ | 20 B | 20 KB |
 

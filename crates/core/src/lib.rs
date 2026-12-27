@@ -20,6 +20,7 @@ mod sound_object;
 mod source;
 mod spatial;
 mod streaming;
+mod switch;
 
 // ── 公開 API ──────────────────────────────────────────────────────────────────
 // 外部クレートが必要とする型だけをここで再エクスポートする。
@@ -82,6 +83,9 @@ pub use sound_object::{
     ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
     MAX_CLIP_SENDS, SoundId,
 };
+
+/// Switch Group のハンドルと、エミッターごとの上書きの上限。設計は `docs/design/core/container.md`。
+pub use switch::{MAX_EMITTER_SWITCHES, SwitchGroupId};
 
 /// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。
 pub use emitter::{

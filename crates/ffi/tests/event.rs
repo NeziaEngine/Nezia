@@ -359,3 +359,65 @@ fn names_register_and_post() {
         nezia_engine_free(engine);
     }
 }
+
+#[test]
+fn switch_and_sequence_containers() {
+    let engine = nezia_engine_new();
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        assert_eq!(
+            nezia_engine_set_notification_enabled(engine, NEZIA_NOTIFICATION_CONTAINER_PICKED, true),
+            NeziaResult::Ok
+        );
+        let (a, b) = (clip(engine, 480, false), clip(engine, 480, false));
+        let group = nezia_switch_group_register(engine, 0);
+        assert_ne!(group.index, u32::MAX);
+        let case = NeziaSwitchCase {
+            sound: a,
+            value: 5,
+            _pad: 0,
+        };
+        let sw = nezia_sound_register_switch(engine, group, &case, 1, b, 1);
+        assert_ne!(sw.index, u32::MAX);
+        let none = nezia_sound_register_switch(engine, group, std::ptr::null(), 0, b, 0);
+        assert_eq!(none.index, u32::MAX, "子が 1 つも無い");
+
+        let seq = nezia_sound_register_sequence_step(engine, [a, b].as_ptr(), 2);
+        let g = nezia_engine_global_emitter(engine);
+        let e = nezia_emitter_create(engine);
+        let play = |s, e| nezia_sound_play(engine, s, e, 0, 1.0, 1.0);
+        assert_eq!(
+            nezia_emitter_set_switch(engine, e, group, 5),
+            NeziaResult::Ok
+        );
+        let mut p = vec![(play(sw, g), 1), (play(sw, e), 0)];
+        assert_eq!(
+            nezia_emitter_clear_switch(engine, e, group),
+            NeziaResult::Ok
+        );
+        p.push((play(sw, e), 1));
+        assert_eq!(nezia_switch_set(engine, group, 5), NeziaResult::Ok);
+        p.push((play(sw, e), 0));
+        p.push((play(seq, g), 0));
+        p.push((play(seq, g), 1));
+        let got = poll_until(engine, |got| {
+            p.iter()
+                .all(|&(p, _)| position(got, NEZIA_NOTIFICATION_EVENT_ENDED, p).is_some())
+        });
+        for (i, &(p, want)) in p.iter().enumerate() {
+            let at = position(&got, NEZIA_NOTIFICATION_CONTAINER_PICKED, p).expect("picked");
+            assert_eq!(got[at].c, want, "{i}");
+        }
+        assert_eq!(
+            nezia_switch_group_unregister(engine, group),
+            NeziaResult::Ok
+        );
+        assert_eq!(
+            nezia_switch_set(engine, group, 1),
+            NeziaResult::InvalidHandle
+        );
+        nezia_engine_free(engine);
+    }
+}

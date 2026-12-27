@@ -132,7 +132,7 @@ pub type NeziaEndReason = u8;
 /// | `EVENT_FAILED` | Playing の index | generation | — (`reason` = 失敗理由、0 = 時刻付きアクションの表が満杯、1 = 名前が登録されていない) |
 /// | `EVENT_STARTED` | Playing の index | generation | — |
 /// | `PLAY_FAILED` | Playing の index | generation | — (`reason` = 0 サウンドが無い / 1 バッファが解放済み / 2 ボイスの上限) |
-/// | `CONTAINER_PICKED` | Playing の index | generation | 選ばれた子の位置 (登録時の配列の何番目か) |
+/// | `CONTAINER_PICKED` | Playing の index | generation | 選ばれた子の位置 (登録時の配列の何番目か。Switch の既定の子は配列の長さ) |
 /// | `SNAPSHOT_FADE_COMPLETED` | Snapshot の index | generation | — |
 /// | `DEVICE_LOST` | — | — | — |
 /// | `VOICE_STARTED` / `VOICE_VIRTUALIZED` / `VOICE_RESTORED` | ボイスを生んだ Playing の index | generation | — |

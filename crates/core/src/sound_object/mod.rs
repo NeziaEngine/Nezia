@@ -1,4 +1,4 @@
-//! サウンドオブジェクト (Clip / Random Container)。設計は `docs/design/core/sound-object.md`。
+//! サウンドオブジェクト (Clip と、Random / Switch / Sequence Container)。設計は `docs/design/core/sound-object.md`。
 //!
 //! - **登録簿** (`SoundObjectWorld`、メインスレッド): 世代付きスロット。Clip と Container を
 //!   同じ ID 空間 ([`SoundId`]) で扱う。Container の子は親より先に登録されていなければならない
@@ -13,7 +13,7 @@ mod table;
 mod world;
 
 pub(crate) use table::{ChainTable, ChunkTableReader, ClipTable};
-pub(crate) use world::SoundObjectWorld;
+pub(crate) use world::{Resolved, SoundObjectWorld};
 
 use crate::buffer_pool::BufferId;
 use crate::bus::SendPosition;

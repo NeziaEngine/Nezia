@@ -254,6 +254,11 @@ public class NeziaAudioSource : MonoBehaviour {
 ## Switch Container (0.3.x)
 
 > **0.3.x 目標設計** (2026-12-20 決定)。
+>
+> **実装状況** (作業キュー 12 を 3 分割):
+> - **12-1 済 (core + FFI)**: Switch Group と Switch Container、Sequence の Step。末尾の「12-1 の実装メモ」
+> - 12-2: Sequence の Continuous
+> - 12-3: Unity
 
 ### Switch Group: Wwise の Switch と State を 1 つにまとめる
 
@@ -321,6 +326,24 @@ Wwise では **Switch** (Game Object ごとの値) と **State** (全体で 1 �
 - **代償**: ループしても選ばれる子は毎回同じ (Wwise はループのたびに選び直す)。影響が大きいのは
   「Random を含む環境音のループ」。必要になったら「ループの切れ目で制御スレッドに選び直しを
   依頼する」拡張を足す。
+
+---
+
+## 12-1 の実装メモ
+
+- **Group の登録**: `register_switch_group(初期値)` で世代付きの `SwitchGroupId` を得る。値は u16 で、
+  意味 (名前との対応) は呼び出し側が決める。Group を解除すると、その Group の上書きも消える。
+- **上書きの上限を呼び出し時に返す**: 値を書くのは要求を処理する `update()` だが、4 件の枠の
+  割り当てだけは呼び出し時に行い、5 件目は `set_emitter_switch` が `false` を返す。そのため
+  「枠を使っている Group」の表 (8 B × エミッター) を別に持つ。どちらの表も、初めて上書きしたときに
+  使ったエミッターの番号まで伸ばす (Switch を使わなければ 0 B)。
+- **エミッターの破棄**: 上書きを外すのも要求の列を通す。同じフレームの「上書き → 再生 → 破棄」
+  (撃ちっぱなし) では、その再生に上書きが効く。
+- **当てはまる子が無い場合**: 既定の子があればそれを鳴らす。無ければ何も鳴らさず、`PlayFailed` も
+  出さない (そう作られているので失敗ではない)。Playing は `EventStarted` → `EventEnded` で終わる。
+- **`ContainerPicked` の `index`**: Switch は `cases` の何番目か、既定の子なら `cases` の件数。
+- **子の配列**: Container を解除したら子を取り除いて詰める (0.2.x からの Random では、解除しても
+  子の配列が残って増え続けていたのを合わせて直した)。
 
 ---
 

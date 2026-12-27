@@ -179,6 +179,7 @@ impl EngineCore {
             + self.sound_objects.memory_bytes() as u64
             + self.events.memory_bytes() as u64
             + self.dictionary.memory_bytes() as u64
+            + self.switches.memory_bytes() as u64
             + self.playings.memory_bytes() as u64
             + self.direct.memory_bytes() as u64
             + self.control.memory_bytes() as u64

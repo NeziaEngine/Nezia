@@ -1,8 +1,9 @@
-//! メインスレッド側のサウンドオブジェクト登録簿 (Clip / Random Container)。
+//! メインスレッド側のサウンドオブジェクト登録簿 (Clip / Random / Switch / Sequence)。
 
 use crate::buffer_pool::BufferId;
 use crate::entity::EntityId;
 use crate::spatial::AttenuationCurveId;
+use crate::switch::SwitchGroupId;
 
 use super::table::{ChainTable, ClipTable};
 use super::{CHAIN_NONE, ChainDef, ClipDef, ClipParams, SoundId};
@@ -30,6 +31,37 @@ enum Kind {
         last: u32,
         rng: u64,
     },
+    /// 子は `cases` 件 + (あれば) 既定の子 1 件。値は `case_values` の `start` から `cases` 件。
+    Switch {
+        group: SwitchGroupId,
+        start: u32,
+        cases: u32,
+        has_default: bool,
+    },
+    /// 呼ぶたびに次の子を 1 つ鳴らす。`next` は次に鳴らす位置。
+    SequenceStep {
+        start: u32,
+        len: u32,
+        next: u32,
+    },
+}
+
+impl Kind {
+    /// `children` の中の範囲 (開始位置と長さ)。
+    fn children_mut(&mut self) -> Option<(&mut u32, u32)> {
+        match self {
+            Self::Random { start, len, .. } | Self::SequenceStep { start, len, .. } => {
+                Some((start, *len))
+            }
+            Self::Switch {
+                start,
+                cases,
+                has_default,
+                ..
+            } => Some((start, *cases + u32::from(*has_default))),
+            Self::Free | Self::Clip { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -51,12 +83,24 @@ pub(crate) struct ResolvedClip {
     pub spatial: bool,
 }
 
+/// 再生するサウンドの解決の結果。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Resolved {
+    Clip(ResolvedClip),
+    /// Switch の値に当てはまる子も既定の子も無い (何も鳴らさないのが正しい)。
+    Silent,
+    /// 登録が解除されている。
+    Unavailable,
+}
+
 /// サウンドオブジェクトの登録簿。Clip の定義はサウンドスレッドと共有する表にも書く。
 pub(crate) struct SoundObjectWorld {
     slots: Vec<Slot>,
     free_list: Vec<u32>,
     /// Container の子を全件並べた平らな配列 (各 Container は範囲だけを持つ)。
     children: Vec<SoundId>,
+    /// `children` と同じ並びの Switch の値 (Switch 以外と既定の子の位置は使わない)。
+    case_values: Vec<u16>,
     table: ClipTable,
     /// エフェクト / Send の雛形の表と、その空き件。
     chains: ChainTable,
@@ -75,6 +119,7 @@ impl SoundObjectWorld {
             slots: Vec::new(),
             free_list: Vec::new(),
             children: Vec::new(),
+            case_values: Vec::new(),
             table,
             chains,
             chain_free: Vec::new(),
@@ -88,6 +133,7 @@ impl SoundObjectWorld {
         vec_cap_bytes(&self.slots)
             + vec_cap_bytes(&self.free_list)
             + vec_cap_bytes(&self.children)
+            + vec_cap_bytes(&self.case_values)
             + vec_cap_bytes(&self.chain_free)
             + self.table.memory_bytes()
             + self.chains.memory_bytes()
@@ -175,8 +221,7 @@ impl SoundObjectWorld {
         if children.is_empty() || !children.iter().all(|&c| self.is_live(c)) {
             return None;
         }
-        let start = self.children.len() as u32;
-        self.children.extend_from_slice(children);
+        let start = self.push_children(children.iter().map(|&c| (0, c)));
         let index = self.alloc();
         let generation = self.slots[index as usize].generation;
         self.seed = self
@@ -193,6 +238,78 @@ impl SoundObjectWorld {
         Some(SoundId { index, generation })
     }
 
+    /// Switch Container を登録する。`cases` は (値, 子) で、同じ値は 1 つまで。子は 1 個以上
+    /// (既定の子を含む)、すべて登録済みであること。
+    pub(crate) fn register_switch(
+        &mut self,
+        group: SwitchGroupId,
+        cases: &[(u16, SoundId)],
+        default: Option<SoundId>,
+    ) -> Option<SoundId> {
+        let mut values: Vec<u16> = cases.iter().map(|c| c.0).collect();
+        values.sort_unstable();
+        if (cases.is_empty() && default.is_none())
+            || values.windows(2).any(|w| w[0] == w[1])
+            || !cases.iter().all(|c| self.is_live(c.1))
+            || !default.is_none_or(|d| self.is_live(d))
+        {
+            return None;
+        }
+        let start = self.push_children(cases.iter().copied().chain(default.map(|d| (0, d))));
+        Some(self.insert(Kind::Switch {
+            group,
+            start,
+            cases: cases.len() as u32,
+            has_default: default.is_some(),
+        }))
+    }
+
+    /// Sequence Container (Step) を登録する。子は 1 個以上、すべて登録済みであること。
+    pub(crate) fn register_sequence_step(&mut self, children: &[SoundId]) -> Option<SoundId> {
+        if children.is_empty() || !children.iter().all(|&c| self.is_live(c)) {
+            return None;
+        }
+        let start = self.push_children(children.iter().map(|&c| (0, c)));
+        Some(self.insert(Kind::SequenceStep {
+            start,
+            len: children.len() as u32,
+            next: 0,
+        }))
+    }
+
+    fn push_children(&mut self, children: impl Iterator<Item = (u16, SoundId)>) -> u32 {
+        let start = self.children.len() as u32;
+        for (value, child) in children {
+            self.children.push(child);
+            self.case_values.push(value);
+        }
+        start
+    }
+
+    /// Container の子を配列から取り除いて詰める (解除時。登録・解除はロード単位の低頻度の操作)。
+    fn remove_children(&mut self, start: u32, len: u32) {
+        let range = start as usize..(start + len) as usize;
+        self.children.drain(range.clone());
+        self.case_values.drain(range);
+        for s in &mut self.slots {
+            if let Some((other, _)) = s.kind.children_mut()
+                && *other > start
+            {
+                *other -= len;
+            }
+        }
+    }
+
+    fn insert(&mut self, kind: Kind) -> SoundId {
+        let index = self.alloc();
+        let slot = &mut self.slots[index as usize];
+        slot.kind = kind;
+        SoundId {
+            index,
+            generation: slot.generation,
+        }
+    }
+
     /// 登録を解除する。解除後の ID・解除前に送った再生は失敗する (世代が進むため)。
     pub(crate) fn unregister(&mut self, id: SoundId) -> bool {
         if !self.is_live(id) {
@@ -206,8 +323,12 @@ impl SoundObjectWorld {
             // 表の件は消さずに再利用へ回す (持ち主の照合で古い読み出しを弾く)。
             self.chain_free.push(chain);
         }
+        let children = self.slots[i].kind.children_mut().map(|(s, len)| (*s, len));
         self.slots[i].generation = self.slots[i].generation.wrapping_add(1);
         self.slots[i].kind = Kind::Free;
+        if let Some((start, len)) = children {
+            self.remove_children(start, len);
+        }
         self.free_list.push(id.index);
         if was_clip {
             // 表側も世代を進めて空にする (送信済みの古い再生コマンドを弾く)。
@@ -225,24 +346,29 @@ impl SoundObjectWorld {
     /// 再生のために Clip まで解決する (Container は子を選ぶ)。無効なら `None`。
     #[cfg(test)]
     pub(crate) fn resolve(&mut self, id: SoundId) -> Option<ResolvedClip> {
-        self.resolve_with(id, |_| {})
+        match self.resolve_with(id, |_| None, |_| {}) {
+            Resolved::Clip(c) => Some(c),
+            _ => None,
+        }
     }
 
-    /// [`resolve`](Self::resolve) と同じ。Container が子を選ぶたびに、外側から順に
+    /// 再生のために Clip まで解決する。`switch_value` は Switch Group の今の値 (Group が無効なら
+    /// `None` で、既定の子を選ぶ)。Container が子を選ぶたびに、外側から順に
     /// `on_pick(子の位置)` を呼ぶ (`ContainerPicked` の通知用)。
     pub(crate) fn resolve_with(
         &mut self,
         id: SoundId,
+        switch_value: impl Fn(SwitchGroupId) -> Option<u16>,
         mut on_pick: impl FnMut(u32),
-    ) -> Option<ResolvedClip> {
+    ) -> Resolved {
         let mut cur = id;
         for _ in 0..MAX_DEPTH {
             if !self.is_live(cur) {
-                return None;
+                return Resolved::Unavailable;
             }
             let i = cur.index as usize;
             match self.slots[i].kind {
-                Kind::Free => return None,
+                Kind::Free => return Resolved::Unavailable,
                 Kind::Clip {
                     buffer,
                     curve,
@@ -251,7 +377,7 @@ impl SoundObjectWorld {
                     spatial,
                     ..
                 } => {
-                    return Some(ResolvedClip {
+                    return Resolved::Clip(ResolvedClip {
                         slot: cur.index,
                         generation: cur.generation,
                         buffer,
@@ -277,9 +403,34 @@ impl SoundObjectWorld {
                     on_pick(pick);
                     cur = self.children[(start + pick) as usize];
                 }
+                Kind::Switch {
+                    group,
+                    start,
+                    cases,
+                    has_default,
+                } => {
+                    let values = &self.case_values[start as usize..(start + cases) as usize];
+                    let hit = switch_value(group)
+                        .and_then(|v| values.iter().position(|&c| c == v))
+                        .map(|p| p as u32);
+                    let Some(pick) = hit.or(has_default.then_some(cases)) else {
+                        return Resolved::Silent;
+                    };
+                    on_pick(pick);
+                    cur = self.children[(start + pick) as usize];
+                }
+                Kind::SequenceStep { start, len, next } => {
+                    self.slots[i].kind = Kind::SequenceStep {
+                        start,
+                        len,
+                        next: (next + 1) % len,
+                    };
+                    on_pick(next);
+                    cur = self.children[(start + next) as usize];
+                }
             }
         }
-        None
+        Resolved::Unavailable
     }
 }
 
@@ -393,6 +544,78 @@ mod tests {
             assert_ne!(Some(c), prev, "avoid-last");
             prev = Some(c);
         }
+    }
+
+    #[test]
+    fn sequence_step_advances_and_wraps() {
+        let (mut w, _) = world();
+        let c = w.register_clips(&[1, 2, 3].map(|i| ClipParams::new(buf(i))), MASTER);
+        assert!(w.register_sequence_step(&[]).is_none());
+        let seq = w.register_sequence_step(&c).unwrap();
+        let got: Vec<u32> = (0..5)
+            .map(|_| w.resolve(seq).unwrap().buffer.index)
+            .collect();
+        assert_eq!(got, [1, 2, 3, 1, 2]);
+    }
+
+    #[test]
+    fn switch_picks_by_value_then_default_then_silence() {
+        let (mut w, _) = world();
+        let c = w.register_clips(&[1, 2, 3].map(|i| ClipParams::new(buf(i))), MASTER);
+        let g = SwitchGroupId {
+            index: 0,
+            generation: 0,
+        };
+        assert!(w.register_switch(g, &[], None).is_none());
+        assert!(
+            w.register_switch(g, &[(5, c[0]), (5, c[1])], None)
+                .is_none()
+        );
+        let with = w
+            .register_switch(g, &[(5, c[0]), (9, c[1])], Some(c[2]))
+            .unwrap();
+        let without = w.register_switch(g, &[(5, c[0])], None).unwrap();
+        let mut run = |id, value: Option<u16>| {
+            let mut picked = None;
+            let r = w.resolve_with(id, |_| value, |i| picked = Some(i));
+            let buffer = match r {
+                Resolved::Clip(c) => c.buffer.index,
+                Resolved::Silent => 0,
+                Resolved::Unavailable => 99,
+            };
+            (buffer, picked)
+        };
+        assert_eq!(run(with, Some(5)), (1, Some(0)));
+        assert_eq!(run(with, Some(9)), (2, Some(1)));
+        assert_eq!(run(with, Some(6)), (3, Some(2)));
+        assert_eq!(run(with, None), (3, Some(2)));
+        assert_eq!(run(without, Some(5)), (1, Some(0)));
+        assert_eq!(run(without, Some(6)), (0, None));
+    }
+
+    #[test]
+    fn unregistering_a_container_compacts_children() {
+        let (mut w, _) = world();
+        let c = w.register_clips(&[1, 2, 3].map(|i| ClipParams::new(buf(i))), MASTER);
+        let g = SwitchGroupId {
+            index: 0,
+            generation: 0,
+        };
+        let a = w.register_random(&c).unwrap();
+        let s = w.register_switch(g, &[(7, c[1])], Some(c[2])).unwrap();
+        let q = w.register_sequence_step(&[c[2], c[0]]).unwrap();
+        assert!(w.unregister(a));
+        assert_eq!(w.children.len(), 4);
+        assert_eq!(w.case_values.len(), 4);
+        let Resolved::Clip(hit) = w.resolve_with(s, |_| Some(7), |_| {}) else {
+            panic!()
+        };
+        assert_eq!(hit.buffer, buf(2));
+        assert_eq!(w.resolve(s).unwrap().buffer, buf(3));
+        assert_eq!(w.resolve(q).unwrap().buffer, buf(3));
+        assert_eq!(w.resolve(q).unwrap().buffer, buf(1));
+        assert!(w.unregister(q) && w.unregister(s));
+        assert!(w.children.is_empty());
     }
 
     #[test]

@@ -29,7 +29,7 @@ impl NeziaSoundId {
         generation: 0,
     };
 
-    fn from_core(id: SoundId) -> Self {
+    pub(crate) fn from_core(id: SoundId) -> Self {
         Self {
             index: id.index,
             generation: id.generation,
@@ -300,6 +300,37 @@ pub unsafe extern "C" fn nezia_sound_register_random(
         engine
             .inner
             .register_random(&ids)
+            .map(NeziaSoundId::from_core)
+            .unwrap_or(NeziaSoundId::INVALID)
+    })
+}
+
+/// Sequence Container (Step) を登録する。再生するたびに次の子を 1 つ鳴らし、最後まで行くと先頭に戻る。
+/// 子は 1 個以上で、すべて登録済みであること。失敗時は INVALID。
+///
+/// # 安全性
+/// `children` は `count` 要素分の有効領域を指すこと。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_sound_register_sequence_step(
+    engine: *mut NeziaEngine,
+    children: *const NeziaSoundId,
+    count: usize,
+) -> NeziaSoundId {
+    guard_value(NeziaSoundId::INVALID, || {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return NeziaSoundId::INVALID;
+        };
+        if children.is_null() || count == 0 {
+            return NeziaSoundId::INVALID;
+        }
+        // SAFETY: 呼出側契約により children は count 要素分の有効領域。
+        let ids: Vec<SoundId> = unsafe { slice::from_raw_parts(children, count) }
+            .iter()
+            .map(|c| c.to_core())
+            .collect();
+        engine
+            .inner
+            .register_sequence_step(&ids)
             .map(NeziaSoundId::from_core)
             .unwrap_or(NeziaSoundId::INVALID)
     })

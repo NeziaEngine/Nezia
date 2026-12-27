@@ -13,6 +13,7 @@ fn main() {
         "src/event.rs",
         "src/dictionary.rs",
         "src/sound_object.rs",
+        "src/switch.rs",
         "src/bus.rs",
         "src/spatial.rs",
         "src/audio_meta.rs",
