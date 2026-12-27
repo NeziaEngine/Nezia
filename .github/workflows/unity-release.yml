@@ -59,12 +59,12 @@ env:
 
 jobs:
   # ── macOS / iOS (ffi + ツール) ───────────────────────────────────────────
-  # GitHub の macOS arm64 ランナーは混雑していて、15 分以内に割り当てられないジョブは
-  # 失敗になる。ビルドは 1 ターゲット 1 分前後なので、ターゲットごとに分けず 1 台で全部作る。
-  # lipo もここで済ませ、publish は Linux で動かす。
+  # GitHub の macOS arm64 ランナー (macos-latest) は混雑していて、15 分以内に割り当てられない
+  # ジョブが失敗になる。Intel のランナーからでも arm64 / iOS 向けにビルドできるので、そちらを
+  # 1 台だけ使い、全ターゲットを作る。lipo もここで済ませ、publish は Linux で動かす。
   build-apple:
     name: Build (apple)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
