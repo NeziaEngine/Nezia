@@ -115,10 +115,9 @@ async fn serve(
 /// ないため ctrl_c のみを待つ。
 #[cfg(unix)]
 async fn shutdown_signal() {
-    use tokio::signal::unix::{signal, SignalKind};
+    use tokio::signal::unix::{SignalKind, signal};
 
-    let mut sigterm =
-        signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
+    let mut sigterm = signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
     tokio::select! {
         _ = tokio::signal::ctrl_c() => eprintln!("nezia-daemon: SIGINT received"),
         _ = sigterm.recv() => eprintln!("nezia-daemon: SIGTERM received"),

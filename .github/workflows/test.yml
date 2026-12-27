@@ -1,0 +1,147 @@
+name: Test
+
+# PR と開発ラインで、フォーマット・lint・テスト (Rust / Go) を実行する。
+
+on:
+  pull_request:
+    paths-ignore: &docs
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE*"
+  # push 側で作ったキャッシュは、そのブランチへの PR でも使われる。
+  push:
+    branches: [main, "0.*.x"]
+    paths-ignore: *docs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同じ PR に push し直したら、古い実行は止める。
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: Lint (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # stable の更新で新しい lint が増えても PR が急に落ちないよう、版を固定する。
+      - uses: dtolnay/rust-toolchain@1.89.0
+        with:
+          components: rustfmt, clippy
+
+      - run: cargo fmt --all --check
+
+      - name: Install protoc (daemon build.rs が要求)
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install ALSA headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      # 既定の周期は長く、再生位置や通知が遅れて届く。実機に近い 512 フレーム (約 11 ms) にする。
+      PIPEWIRE_ALSA: "{ alsa.period-bytes = 4096 alsa.buffer-bytes = 8192 }"
+    strategy:
+      fail-fast: false
+      matrix:
+        # SIMD の経路が CPU ごとに違うので、両方で動かす。
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install protoc (daemon build.rs が要求)
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install audio packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config pipewire pipewire-alsa wireplumber
+
+      # ランナーには音声デバイスがない。実時間で進む仮想の出力先を既定にする。
+      - name: Start virtual audio output
+        run: |
+          mkdir -p ~/.config/pipewire/pipewire.conf.d
+          cat > ~/.config/pipewire/pipewire.conf.d/ci.conf <<'CONF'
+          context.objects = [
+            { factory = adapter
+              args = {
+                factory.name = support.null-audio-sink
+                node.name = ci
+                media.class = Audio/Sink
+                audio.position = [ FL FR ]
+              }
+            }
+          ]
+          CONF
+          printf 'pcm.!default { type pipewire }\nctl.!default { type pipewire }\n' > ~/.asoundrc
+          systemctl --user restart pipewire wireplumber
+          sleep 2
+          systemctl --user is-active pipewire wireplumber
+          pw-cli ls Node | grep 'node.name = "ci"'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.arch }}
+
+      # 結合テストは、デバイスを開けないと中身を実行せずに成功する。そのまま緑にしない。
+      - name: Check that the engine opens the audio output
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test -p nezia-ffi --test smoke --locked -- --nocapture 2>&1 | tee smoke.log
+          grep -q "Output device:" smoke.log
+          if grep -qi "skipping" smoke.log; then exit 1; fi
+
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  go:
+    name: Test (nezia-cli)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: nezia-cli/go.mod
+          cache-dependency-path: nezia-cli/go.sum
+
+      - name: gofmt
+        working-directory: nezia-cli
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+
+      - name: vet
+        working-directory: nezia-cli
+        run: go vet ./...
+
+      - name: test
+        working-directory: nezia-cli
+        run: go test ./...

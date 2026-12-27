@@ -11,19 +11,31 @@ use nezia::{
     SoundEngine, SoundId,
 };
 
-/// 届いた通知と、`start` からの経過時間。
+/// 届いた通知と、`start` (`dsp_now`) からの経過時間。
+///
+/// 時刻は DSP クロックで測る。出力バッファを埋めるための先読みで、壁時計では遅延より早く届きうる。
+/// クロックはコールバックの最後に進むので、最大 1 ブロックぶん手前に見える (判定には 20 ms の余裕を持たせる)。
 type Log = Vec<(Duration, Notification)>;
+
+/// DSP クロックの現在時刻。
+fn dsp_now(engine: &SoundEngine) -> Duration {
+    Duration::from_secs_f64(engine.dsp_time_seconds())
+}
 
 /// `done` が満たされるまで (最大 `timeout`) poll を回す。
 fn collect(
     engine: &mut SoundEngine,
-    start: Instant,
+    start: Duration,
     timeout: Duration,
     mut done: impl FnMut(&Log) -> bool,
 ) -> Log {
     let mut log = Log::new();
-    while start.elapsed() < timeout {
-        engine.poll_notifications(|n| log.push((start.elapsed(), n)));
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        let from = log.len();
+        engine.poll_notifications(|n| log.push((Duration::ZERO, n)));
+        let at = dsp_now(engine).saturating_sub(start);
+        log[from..].iter_mut().for_each(|entry| entry.0 = at);
         if done(&log) {
             break;
         }
@@ -103,7 +115,7 @@ fn play_event_ends_after_its_voice() {
     let g = f.engine.global_emitter();
     let p = post(&mut f.engine, e, g);
     assert!(f.engine.is_playing_alive(p));
-    let log = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+    let log = collect(&mut f.engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
     });
     let end = ended(&log, p).expect("EventEnded");
@@ -130,7 +142,7 @@ fn notify_immediate_and_delayed_arrive_before_event_ended() {
         ])
         .unwrap();
     let g = f.engine.global_emitter();
-    let start = Instant::now();
+    let start = dsp_now(&f.engine);
     let p = post(&mut f.engine, e, g);
     let log = collect(&mut f.engine, start, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
@@ -138,7 +150,7 @@ fn notify_immediate_and_delayed_arrive_before_event_ended() {
     let tags = user_tags(&log);
     assert_eq!(tags.iter().map(|t| t.1).collect::<Vec<_>>(), vec![1, 2]);
     assert!(
-        tags[1].0 >= Duration::from_millis(140),
+        tags[1].0 >= Duration::from_millis(130),
         "遅延 0.15 秒より早く届いた: {:?}",
         tags[1].0
     );
@@ -170,7 +182,7 @@ fn delayed_play_waits_and_nested_delays_add_up() {
         ])
         .unwrap();
     let g = f.engine.global_emitter();
-    let start = Instant::now();
+    let start = dsp_now(&f.engine);
     let p = post(&mut f.engine, parent, g);
     let log = collect(&mut f.engine, start, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
@@ -181,13 +193,13 @@ fn delayed_play_waits_and_nested_delays_add_up() {
         .expect("VoiceEnded")
         .0;
     assert!(
-        voice_end >= Duration::from_millis(210),
+        voice_end >= Duration::from_millis(200),
         "0.2 秒遅れて鳴り始め 20 ms 鳴る: {voice_end:?}"
     );
     let tags = user_tags(&log);
     assert_eq!(tags.len(), 1);
     assert!(
-        tags[0].0 >= Duration::from_millis(190),
+        tags[0].0 >= Duration::from_millis(180),
         "遅延は足し合わさる"
     );
     assert!(ended(&log, p).is_some());
@@ -224,7 +236,7 @@ fn delayed_stop_targets_only_the_named_sound_on_the_emitter() {
     let pa = post(&mut f.engine, play_a, em);
     let pb = post(&mut f.engine, play_b, em);
     let pa_other = post(&mut f.engine, play_a, other);
-    let start = Instant::now();
+    let start = dsp_now(&f.engine);
     let ps = post(&mut f.engine, stop_a, em);
 
     let log = collect(&mut f.engine, start, Duration::from_secs(2), |l| {
@@ -242,7 +254,7 @@ fn delayed_stop_targets_only_the_named_sound_on_the_emitter() {
         .unwrap()
         .0;
     assert!(
-        stop_at >= Duration::from_millis(90),
+        stop_at >= Duration::from_millis(80),
         "遅延 0.1 秒: {stop_at:?}"
     );
     assert_eq!(voice_end_reasons(&log), vec![EndReason::Stopped]);
@@ -259,7 +271,7 @@ fn delayed_stop_targets_only_the_named_sound_on_the_emitter() {
         .unwrap();
     let g = f.engine.global_emitter();
     let _ = post(&mut f.engine, stop_all, g);
-    let log = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+    let log = collect(&mut f.engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, pb).is_some() && ended(l, pa_other).is_some()
     });
     assert!(ended(&log, pb).is_some() && ended(&log, pa_other).is_some());
@@ -287,7 +299,7 @@ fn stop_with_fade_takes_the_fade_time() {
     let em = f.engine.create_emitter().unwrap();
     let p = post(&mut f.engine, play, em);
     sleep(Duration::from_millis(50));
-    let start = Instant::now();
+    let start = dsp_now(&f.engine);
     let _ = post(&mut f.engine, stop, em);
     let log = collect(&mut f.engine, start, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
@@ -325,7 +337,7 @@ fn stop_playing_cancels_pending_actions() {
     let p = post(&mut f.engine, e, g);
     sleep(Duration::from_millis(50));
     assert!(f.engine.stop_playing(p, 0.0));
-    let log = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+    let log = collect(&mut f.engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
     });
     assert!(ended(&log, p).is_some());
@@ -369,13 +381,13 @@ fn pause_and_resume_hold_the_voice() {
     // 20 ms の音でも、一時停止中は終わらない。
     let log = collect(
         &mut f.engine,
-        Instant::now(),
+        Duration::ZERO,
         Duration::from_millis(200),
         |_| false,
     );
     assert!(voice_end_reasons(&log).is_empty(), "一時停止中に終わった");
     let _ = post(&mut f.engine, resume, em);
-    let log = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+    let log = collect(&mut f.engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
     });
     assert_eq!(voice_end_reasons(&log), vec![EndReason::Finished]);
@@ -421,7 +433,7 @@ fn destroying_the_emitter_drops_its_pending_actions() {
     let em = f.engine.create_emitter().unwrap();
     let p = post(&mut f.engine, e, em);
     assert!(f.engine.destroy_emitter(em, false));
-    let log = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+    let log = collect(&mut f.engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
     });
     assert!(ended(&log, p).is_some());
@@ -454,7 +466,7 @@ fn playing_controls_reach_every_voice_of_the_playing() {
     assert!(f.engine.pause_playing(p));
     let log = collect(
         &mut f.engine,
-        Instant::now(),
+        Duration::ZERO,
         Duration::from_millis(200),
         |_| false,
     );
@@ -465,7 +477,7 @@ fn playing_controls_reach_every_voice_of_the_playing() {
     // 停止もどちらのボイスにも効き、Playing が終わる。
     sleep(Duration::from_millis(100));
     assert!(f.engine.stop_playing(p, 0.0));
-    let log = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+    let log = collect(&mut f.engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
     });
     let mut reasons = voice_end_reasons(&log);
@@ -512,7 +524,7 @@ fn play_sound_fails_cleanly_at_the_playing_limit() {
     sleep(Duration::from_millis(50));
     assert!(engine.unregister_sound(clip));
     assert!(engine.stop_playing(a, 0.0));
-    let log = collect(&mut engine, Instant::now(), Duration::from_secs(2), |l| {
+    let log = collect(&mut engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, a).is_some()
     });
     assert!(ended(&log, a).is_some());
@@ -538,7 +550,7 @@ fn effects_attach_to_a_live_playing_only() {
     );
     assert!(eff.is_some(), "鳴っている Playing には付く");
     assert!(f.engine.stop_playing(p, 0.0));
-    let _ = collect(&mut f.engine, Instant::now(), Duration::from_secs(2), |l| {
+    let _ = collect(&mut f.engine, Duration::ZERO, Duration::from_secs(2), |l| {
         ended(l, p).is_some()
     });
     let late = f.engine.add_effect(
