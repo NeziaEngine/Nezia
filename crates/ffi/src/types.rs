@@ -379,7 +379,7 @@ pub struct NeziaAudioMetadata {
 
 /// エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
 ///
-/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` で
+/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` だけは `>= 0`) で
 /// `max_physical_voices <= max_sources` を満たす必要がある。違反時は
 /// `nezia_engine_new_with_config` が NULL を返す。
 ///
@@ -403,6 +403,8 @@ pub struct NeziaEngineConfig {
     pub max_emitters: u32,
     /// 同時に実行中にできる Playing (`nezia_sound_play` / `nezia_event_post` 1 回分) の上限。
     pub max_playing: u32,
+    /// 同時に再生できる Sequence (Continuous) の上限。`0` なら使わない。
+    pub max_sequences: u32,
     /// 制御側の処理を回すスレッド。`NEZIA_UPDATE_MODE_SYNC` (0、既定) はゲームスレッドが
     /// `nezia_engine_poll_notifications` / `nezia_engine_update` の中で回す。
     /// `NEZIA_UPDATE_MODE_ASYNC` (1) は NEZIA の制御スレッドが回す (ゲームエンジン統合向け)。
@@ -423,6 +425,7 @@ impl NeziaEngineConfig {
             max_physical_voices: self.max_physical_voices as usize,
             max_emitters: self.max_emitters as usize,
             max_playing: self.max_playing as usize,
+            max_sequences: self.max_sequences as usize,
             update_mode: if self.update_mode == NEZIA_UPDATE_MODE_ASYNC {
                 nezia_core::UpdateMode::Async
             } else {
@@ -438,6 +441,7 @@ impl NeziaEngineConfig {
             max_physical_voices: c.max_physical_voices as u32,
             max_emitters: c.max_emitters as u32,
             max_playing: c.max_playing as u32,
+            max_sequences: c.max_sequences as u32,
             update_mode: match c.update_mode {
                 nezia_core::UpdateMode::Sync => NEZIA_UPDATE_MODE_SYNC,
                 nezia_core::UpdateMode::Async => NEZIA_UPDATE_MODE_ASYNC,

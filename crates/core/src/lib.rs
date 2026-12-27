@@ -15,6 +15,7 @@ mod limiter;
 mod memory;
 mod metrics;
 mod notification;
+mod sequence;
 mod snapshot;
 mod sound_object;
 mod source;
@@ -78,10 +79,10 @@ pub use event::{
 /// Sound Dictionary (名前 → Event / サウンドオブジェクト)。設計は `docs/design/core/dictionary.md`。
 pub use dictionary::{LogicalId, NamedObject, RegisterNamesError};
 
-/// サウンドオブジェクト (Clip / Random Container) のハンドルと登録用の定義。
+/// サウンドオブジェクト (Clip / Container) のハンドルと登録用の定義。
 pub use sound_object::{
     ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
-    MAX_CLIP_SENDS, SoundId,
+    MAX_CLIP_SENDS, MAX_SEQUENCE_CHILDREN, SequenceJoin, SequenceParams, SoundId,
 };
 
 /// Switch Group のハンドルと、エミッターごとの上書きの上限。設計は `docs/design/core/container.md`。

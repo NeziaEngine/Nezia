@@ -10,7 +10,10 @@ use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 use crate::event::PlayingId;
 use crate::notification::{Notification, NotificationKind, PlayFailReason};
-use crate::sound_object::{ClipParams, ClipSendTarget, Resolved, SoundId};
+use crate::sequence::{ChildRef, JoinFrames};
+use crate::sound_object::{
+    ClipParams, ClipSendTarget, Resolved, ResolvedClip, SequenceJoin, SequenceParams, SoundId,
+};
 use crate::spatial::CURVE_INDEX_NONE;
 use crate::switch::SwitchGroupId;
 
@@ -82,6 +85,16 @@ impl EngineCore {
         self.sound_objects.register_sequence_step(children)
     }
 
+    #[must_use]
+    pub fn register_sequence_continuous(
+        &mut self,
+        children: &[SoundId],
+        params: &SequenceParams,
+    ) -> Option<SoundId> {
+        self.sound_objects
+            .register_sequence_continuous(children, *params)
+    }
+
     /// 登録を解除する。鳴っている音には影響しない (発音時に必要な値はボイスへ写してある)。
     /// 解除後の ID と、解除前に送ったが未処理の再生は失敗する。
     pub fn unregister_sound(&mut self, id: SoundId) -> bool {
@@ -144,7 +157,8 @@ impl EngineCore {
     /// 再生の共通本体 (制御側。`play_sound*` と Event の `Play` の解決)。`playing` はボイスを
     /// 生む Playing、`fence` は再生を呼んだ時点の順序柵の番号。
     ///
-    /// ボイスを作れなければ `PlayFailed` を、Container が子を選べば `ContainerPicked` を通知する。
+    /// ボイスを作れたら Playing に結び付ける。作れなければ `PlayFailed` を、Container が子を選べば
+    /// `ContainerPicked` を通知する。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_sound(
         &mut self,
@@ -155,7 +169,7 @@ impl EngineCore {
         pitch_scale: f32,
         playing: PlayingId,
         fence: u32,
-    ) -> Option<EntityId> {
+    ) {
         // エミッターの生存は要求を積んだとき (`play_sound` / `post_event`) に確かめてある。
         // ここで見直さないのは、同じフレームの「再生 → `destroy_emitter(id, false)`」
         // (撃ちっぱなし) を鳴らすため。スロットは `ReleaseEmitter` (再生より後に送る) で
@@ -175,13 +189,28 @@ impl EngineCore {
         let clip = match resolved {
             Resolved::Clip(clip) => clip,
             // Switch に当てはまる子が無い: そう作られているので失敗ではない。
-            Resolved::Silent => return None,
+            Resolved::Silent => return,
+            Resolved::Sequence(params) => {
+                let args = PlayArgs {
+                    sound,
+                    emitter,
+                    start_dsp_frame,
+                    volume_scale,
+                    pitch_scale,
+                    playing,
+                    fence,
+                };
+                if let Err(reason) = self.spawn_sequence(params, &args) {
+                    self.notify(Notification::PlayFailed { playing, reason });
+                }
+                return;
+            }
             Resolved::Unavailable => {
                 self.notify(Notification::PlayFailed {
                     playing,
                     reason: PlayFailReason::SoundUnavailable,
                 });
-                return None;
+                return;
             }
         };
         // バッファが解放済みなら鳴らさない (定義表の buffer index は登録時のもの)。
@@ -190,7 +219,7 @@ impl EngineCore {
                 playing,
                 reason: PlayFailReason::BufferUnloaded,
             });
-            return None;
+            return;
         }
         let curve_index = clip
             .curve
@@ -220,12 +249,92 @@ impl EngineCore {
                 fence,
             },
         );
-        if voice.is_none() {
-            self.notify(Notification::PlayFailed {
+        match voice {
+            Some(voice) => self.playings.add_voice(playing.index, voice.index),
+            None => self.notify(Notification::PlayFailed {
                 playing,
                 reason: PlayFailReason::VoiceLimit,
-            });
+            }),
         }
-        voice
     }
+
+    /// Sequence (Continuous) の再生: 子のリストを共有領域へ書き、ボイスを 2 つ発行して送る。
+    fn spawn_sequence(
+        &mut self,
+        params: SequenceParams,
+        args: &PlayArgs,
+    ) -> Result<(), PlayFailReason> {
+        let playable = |c: &ResolvedClip| self.buffer_pool.resolve(c.buffer).is_some();
+        let children: Vec<ChildRef> = self
+            .sound_objects
+            .sequence_children()
+            .iter()
+            .filter(|c| playable(c))
+            .filter_map(|c| {
+                ChildRef::new(SoundId {
+                    index: c.slot,
+                    generation: c.generation,
+                })
+            })
+            .collect();
+        if children.is_empty() {
+            return Err(PlayFailReason::BufferUnloaded);
+        }
+        let voices = self.sequence_slots.find_free().and_then(|slot| {
+            let a = self.source_slots.alloc()?;
+            let Some(b) = self.source_slots.alloc() else {
+                self.source_slots.free(a);
+                return None;
+            };
+            Some((slot, [a, b]))
+        });
+        let Some((slot, voices)) = voices else {
+            self.metrics
+                .dropped_play_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Err(PlayFailReason::VoiceLimit);
+        };
+        self.sequence_slots.occupy(slot, voices, &children);
+        // 先頭のボイスを、ゲーム側から見えるボイス (`voices[0]`) にする。
+        for v in voices.iter().rev() {
+            self.live_params.unset(*v);
+            self.playings.add_voice(args.playing.index, v.index);
+        }
+        let join = match params.join {
+            SequenceJoin::Gap(s) => JoinFrames {
+                gap: self.seconds_to_frames(s),
+                crossfade: 0,
+            },
+            SequenceJoin::Crossfade(s) => JoinFrames {
+                gap: 0,
+                crossfade: self.seconds_to_frames(s),
+            },
+        };
+        self.emit(Command::PlaySequence {
+            voices,
+            slot,
+            len: children.len() as u8,
+            looping: params.looping,
+            join,
+            emitter_slot: args.emitter.index,
+            volume_scale: args.volume_scale,
+            pitch_scale: args.pitch_scale,
+            start_dsp_frame: args.start_dsp_frame,
+            playing: args.playing.index,
+            sound_slot: args.sound.index,
+            fence: args.fence,
+        });
+        Ok(())
+    }
+}
+
+/// `spawn_sound` の引数の写し。
+struct PlayArgs {
+    sound: SoundId,
+    emitter: EmitterId,
+    start_dsp_frame: u64,
+    volume_scale: f32,
+    pitch_scale: f32,
+    playing: PlayingId,
+    fence: u32,
 }

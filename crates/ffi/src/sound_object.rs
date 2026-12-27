@@ -12,7 +12,7 @@ use crate::types::{
 };
 use nezia_core::{
     ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
-    MAX_CLIP_SENDS, SendPosition, SoundId,
+    MAX_CLIP_SENDS, SendPosition, SequenceJoin, SequenceParams, SoundId,
 };
 
 /// サウンドオブジェクトのハンドル (`core::SoundId` の ABI ミラー)。
@@ -331,6 +331,71 @@ pub unsafe extern "C" fn nezia_sound_register_sequence_step(
         engine
             .inner
             .register_sequence_step(&ids)
+            .map(NeziaSoundId::from_core)
+            .unwrap_or(NeziaSoundId::INVALID)
+    })
+}
+
+/// `NeziaSequenceParams::join`: 子の間に `join_seconds` の無音をはさむ (`0` ならすき間なくつなぐ)。
+pub const NEZIA_SEQUENCE_JOIN_GAP: u8 = 0;
+/// `NeziaSequenceParams::join`: 前の子の終わりと次の子の始まりを `join_seconds` 重ねる。
+/// どちらかの子の長さの半分が上限。ストリーミングの子の前後では、重ねずにすき間なくつなぐ。
+pub const NEZIA_SEQUENCE_JOIN_CROSSFADE: u8 = 1;
+
+/// Sequence Container (Continuous) の設定。ゼロ初期化で「すき間なくつなぐ・ループなし」。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct NeziaSequenceParams {
+    /// つなぎ方の秒数 (0 以上)。
+    pub join_seconds: f32,
+    /// `NEZIA_SEQUENCE_JOIN_*`。
+    pub join: u8,
+    /// 0 以外なら、最後の子の次に先頭の子へ戻る。
+    pub looping: u8,
+    pub _pad: [u8; 2],
+}
+
+/// Sequence Container (Continuous) を登録する。再生すると子を順に続けて鳴らす
+/// (BGM のイントロ → ループなど)。つなぎ目はサンプル単位で合う。
+///
+/// 入れ子の Random などは再生した時点で全部選ぶ。ループする Clip を子にすると、そこで鳴り続ける。
+/// 同時に再生できる数は `NeziaEngineConfig::max_sequences`。
+/// 子は 1 個以上 (入れ子を平らにして 64 個まで) で、すべて登録済みであること。失敗時は INVALID。
+///
+/// # 安全性
+/// `children` は `count` 要素分の有効領域を、`params` は有効な構造体を指すこと。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_sound_register_sequence_continuous(
+    engine: *mut NeziaEngine,
+    children: *const NeziaSoundId,
+    count: usize,
+    params: *const NeziaSequenceParams,
+) -> NeziaSoundId {
+    guard_value(NeziaSoundId::INVALID, || {
+        let (Some(engine), Some(params)) = (unsafe { engine.as_mut() }, unsafe { params.as_ref() })
+        else {
+            return NeziaSoundId::INVALID;
+        };
+        if children.is_null() || count == 0 {
+            return NeziaSoundId::INVALID;
+        }
+        let join = match params.join {
+            NEZIA_SEQUENCE_JOIN_GAP => SequenceJoin::Gap(params.join_seconds),
+            NEZIA_SEQUENCE_JOIN_CROSSFADE => SequenceJoin::Crossfade(params.join_seconds),
+            _ => return NeziaSoundId::INVALID,
+        };
+        // SAFETY: 呼出側契約により children は count 要素分の有効領域。
+        let ids: Vec<SoundId> = unsafe { slice::from_raw_parts(children, count) }
+            .iter()
+            .map(|c| c.to_core())
+            .collect();
+        let params = SequenceParams {
+            join,
+            looping: params.looping != 0,
+        };
+        engine
+            .inner
+            .register_sequence_continuous(&ids, &params)
             .map(NeziaSoundId::from_core)
             .unwrap_or(NeziaSoundId::INVALID)
     })

@@ -221,7 +221,7 @@ impl EngineCore {
                 fence,
             } => {
                 self.notify(Notification::EventStarted { playing });
-                if let Some(voice) = self.spawn_sound(
+                self.spawn_sound(
                     sound,
                     emitter,
                     start_dsp_frame,
@@ -229,9 +229,7 @@ impl EngineCore {
                     pitch_scale,
                     playing,
                     fence,
-                ) {
-                    self.playings.add_voice(playing.index, voice.index);
-                }
+                );
             }
             Request::Post {
                 playing,

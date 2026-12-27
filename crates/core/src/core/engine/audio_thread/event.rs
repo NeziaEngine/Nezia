@@ -80,7 +80,10 @@ pub(super) fn run_action(
         }
         SoundAction::Seek { sound, seconds } => {
             for d in 0..ctx.source_world.len() {
-                if !is_target(ctx, d, emitter, false, sound) {
+                // Sequence は今の子だけを動かす。
+                if !is_target(ctx, d, emitter, false, sound)
+                    || ctx.source_world.sequence_at(d).is_hidden()
+                {
                     continue;
                 }
                 let buf = ctx.source_world.audio_buffer_index_at(d) as usize;

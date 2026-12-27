@@ -187,3 +187,26 @@ fn arc_swap_smoke() {
     let s: Arc<ArcSwap<u32>> = Arc::new(ArcSwap::from_pointee(42));
     assert_eq!(**s.load(), 42);
 }
+
+#[test]
+fn streaming_clip_ends_naturally() {
+    let mut engine = match nezia::SoundEngine::new() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let wav = gen_wav(330.0, 44100, 0.2, "nezia_streaming_test_end.wav");
+    let buf = engine
+        .load_streaming(&wav, StreamingOpts::default())
+        .unwrap();
+    let id = play_clip(&mut engine, buf, 0.5, false).unwrap();
+    let start = Instant::now();
+    while engine.is_playing_alive(id) {
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "ファイルの終わりでボイスが終わる"
+        );
+        engine.poll_notifications(|_| {});
+        thread::sleep(Duration::from_millis(5));
+    }
+    let _ = std::fs::remove_file(&wav);
+}

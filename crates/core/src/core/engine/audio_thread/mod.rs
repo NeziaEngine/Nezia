@@ -5,11 +5,13 @@
 //! 内部はさらに以下のサブモジュールに責務分離している:
 //! - [`command`] — 受信コマンドのワールド反映
 //! - [`effect`] — DSP エフェクトの spawn / despawn / param 適用
+//! - [`sequence`] — Sequence Container (Continuous) の子のつなぎ
 //! - [`snapshot`] — Mixer Snapshot の補間 (Phase 3-2)
 
 mod command;
 mod effect;
 mod event;
+mod sequence;
 mod snapshot;
 
 use std::sync::Arc;
@@ -125,6 +127,8 @@ pub(in crate::core::engine) struct AudioThread {
     metrics: Arc<EngineMetrics>,
     /// Event の時刻付きアクション (遅延付きのアクションを DSP フレームで実行する)。
     timed_actions: crate::event::TimedActionWorld,
+    /// 再生中の Sequence (Continuous)。
+    sequences: crate::sequence::SequenceWorld,
     /// Playing ごとの実行済みアクション数 (メインスレッドと共有)。
     playing_shared: Arc<crate::event::PlayingShared>,
     /// 直接経路 (停止・一時停止) の共有状態と、取り出したビットの作業領域 (事前確保)。
@@ -173,6 +177,7 @@ impl AudioThread {
         dsp_time_frames: Arc<AtomicU64>,
         metrics: Arc<EngineMetrics>,
         timed_actions: crate::event::TimedActionWorld,
+        sequences: crate::sequence::SequenceWorld,
         playing_shared: Arc<crate::event::PlayingShared>,
         direct: Arc<crate::direct::DirectPath>,
     ) -> Self {
@@ -220,6 +225,7 @@ impl AudioThread {
             dsp_time_frames,
             metrics,
             timed_actions,
+            sequences,
             playing_shared,
             stop_emitter_bits: vec![0; direct.emitters.words()],
             stop_playing_bits: vec![0; direct.playings.words()],
@@ -227,6 +233,12 @@ impl AudioThread {
             pause_playing_bits: vec![0; direct.playings.words()],
             direct,
         }
+    }
+
+    /// (生きているエフェクトの数, 雛形のエフェクトの空き)。漏れの検査に使う。
+    #[cfg(test)]
+    pub(in crate::core::engine) fn voice_effect_counts(&self) -> (usize, usize) {
+        (self.effect_world.len(), self.voice_effects.available())
     }
 
     /// cpal のコールバック 1 回分の処理。
@@ -289,6 +301,49 @@ impl AudioThread {
                         .mark(id.index, crate::notification::EndReason::Stopped);
                     continue;
                 }
+                Command::PlaySequence {
+                    voices,
+                    slot,
+                    len,
+                    looping,
+                    join,
+                    emitter_slot,
+                    volume_scale,
+                    pitch_scale,
+                    start_dsp_frame,
+                    playing,
+                    sound_slot,
+                    fence,
+                } => {
+                    if self.fenced(fence, emitter_slot, playing) {
+                        for v in voices {
+                            self.end_state
+                                .mark(v.index, crate::notification::EndReason::Stopped);
+                        }
+                        continue;
+                    }
+                    self.start_sequence(
+                        sequence::PlaySequence {
+                            voices,
+                            slot,
+                            len,
+                            looping,
+                            join,
+                            emitter_slot,
+                            start_dsp_frame,
+                            volume_scale,
+                            pitch_scale,
+                            playing,
+                            sound_slot,
+                            fence,
+                        },
+                        &buffers,
+                    );
+                    if self.starts_paused(emitter_slot, playing) {
+                        self.pause_new_voice(voices[0]);
+                    }
+                    continue;
+                }
                 Command::ReleaseEmitter { slot, .. } => {
                     // 破棄したエミッターで呼ばれた未実行のアクションは捨てる (スロットが
                     // 再利用されたとき、別のエミッターに効かないように)。
@@ -300,6 +355,7 @@ impl AudioThread {
                     // 未実行の時刻付きアクションも捨てる (ボイスの停止は process_command)。
                     let shared = &self.playing_shared;
                     self.timed_actions.clear(|a| shared.mark_done(a.playing));
+                    self.sequences.clear();
                 }
                 _ => {}
             }
@@ -333,12 +389,11 @@ impl AudioThread {
                     emitter_slot,
                     playing,
                     ..
-                } if self.direct.emitters.is_paused(emitter_slot)
-                    || self.direct.playings.is_paused(playing) =>
-                {
-                    Some(id)
-                }
+                } if self.starts_paused(emitter_slot, playing) => Some(id),
                 _ => None,
+            };
+            let Some(cmd) = self.redirect_sequence_command(cmd) else {
+                continue;
             };
             process_command(
                 cmd,
@@ -357,11 +412,8 @@ impl AudioThread {
                 self.master_bus_id,
                 &self.metrics,
             );
-            if let Some(id) = start_paused
-                && let Some(d) = self.source_world.resolve(id)
-                && self.source_world.states()[d] == SourceState::Playing
-            {
-                self.source_world.set_state_at(d, SourceState::Pausing);
+            if let Some(id) = start_paused {
+                self.pause_new_voice(id);
             }
         }
 
@@ -457,6 +509,16 @@ impl AudioThread {
                 self.max_physical_voices,
                 &mut self.virtualizer,
                 &mut self.mix_report,
+            );
+        }
+
+        // Sequence のボイスを鳴らす (コールバックの途中で次の子へつなぐ)。
+        if !self.sequences.active().is_empty() {
+            self.run_sequences(
+                clock_at_callback_start,
+                frames_in_callback,
+                &buffers,
+                &curves,
             );
         }
 
@@ -703,6 +765,20 @@ impl AudioThread {
         }
     }
 
+    /// この再生を一時停止した状態で始めるか (エミッターか Playing が一時停止中)。
+    #[inline]
+    fn starts_paused(&self, emitter: u32, playing: u32) -> bool {
+        self.direct.emitters.is_paused(emitter) || self.direct.playings.is_paused(playing)
+    }
+
+    fn pause_new_voice(&mut self, id: EntityId) {
+        if let Some(d) = self.source_world.resolve(id)
+            && self.source_world.states()[d] == SourceState::Playing
+        {
+            self.source_world.set_state_at(d, SourceState::Pausing);
+        }
+    }
+
     /// 順序柵: 番号 `fence` の再生 / アクションより後に、エミッターか Playing の停止が呼ばれているか。
     #[inline]
     fn fenced(&self, fence: u32, emitter: u32, playing: u32) -> bool {
@@ -788,6 +864,24 @@ impl AudioThread {
 }
 
 impl AudioThread {
+    /// ボイス `id` の状態として見る行。Sequence の 1 つ目のボイスなら今の子の行、2 つ目なら
+    /// `None` (ゲーム側から見えるボイスは 1 つ)、それ以外は自分の行。
+    fn voice_state_row(&self, id: EntityId, dense: usize) -> Option<usize> {
+        let Some(st) = self
+            .source_world
+            .sequence_at(dense)
+            .slot()
+            .and_then(|s| self.sequences.get(s))
+        else {
+            return Some(dense);
+        };
+        if st.voices[0] != id {
+            return None;
+        }
+        self.source_world
+            .resolve(st.voices[usize::from(st.current)])
+    }
+
     /// ミキシングの結果から、ボイスの状態を制御側と共有する場所へ書く。
     ///
     /// - 鳴り始め: 購読されていれば、ミックスしたボイスのビットを `fetch_or` (語ごとに 1 回)。
@@ -833,10 +927,14 @@ impl AudioThread {
             {
                 counter.fetch_add(wrapped as u16, Ordering::Relaxed);
             }
-            if want_virtual && let Some(next) = self.virt_next.get_mut(w) {
+            // Sequence は、ゲーム側から見えるボイスに今の子の状態を載せる。
+            if want_virtual
+                && let Some(d) = self.voice_state_row(id, d)
+                && let Some(next) = self.virt_next.get_mut(w)
+            {
                 let on = match states[d] {
                     SourceState::Playing => virtuals[d],
-                    SourceState::Pausing | SourceState::Stopped => {
+                    SourceState::Pausing | SourceState::Stopped | SourceState::Finished => {
                         self.virt_last.get(w).is_some_and(|l| l & bit != 0)
                     }
                     SourceState::Scheduled => false,

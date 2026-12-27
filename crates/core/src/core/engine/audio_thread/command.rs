@@ -83,11 +83,11 @@ pub(super) fn process_command(
         Command::UpdateProcessOrder { order, len } => {
             bus_world.set_process_order(&order[..len as usize]);
         }
-        Command::EventAction { .. } => {
+        Command::EventAction { .. } | Command::PlaySequence { .. } => {
             // process() 内で intercept されるためここには来ない (網羅性のため arm を置く)。
             debug_assert!(
                 false,
-                "Event commands should be handled before process_command"
+                "Event / Sequence commands should be handled before process_command"
             );
         }
         Command::ApplySnapshot { .. } => {
@@ -378,6 +378,7 @@ fn build_source_component(
         playing,
         sound,
         fence,
+        sequence: crate::source::SequenceTag::NONE,
         vol,
         pitch,
         sample_offset: 0.0,
@@ -397,7 +398,7 @@ fn build_source_component(
 /// `enabled = false` の場合も struct 全体を順に書き込む (push_defaults 直後の hot 領域への
 /// 連続書き込みなのでコスト差は無視できる)。
 #[allow(clippy::too_many_arguments)]
-fn try_spawn_source(
+pub(super) fn try_spawn_source(
     source_world: &mut SourceWorld,
     spatial_world: &mut SpatialWorld,
     emitter_world: &mut EmitterWorld,

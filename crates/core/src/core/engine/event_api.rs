@@ -73,7 +73,10 @@ impl EngineCore {
         if !(seconds.is_finite() && seconds > 0.0) {
             return 0;
         }
-        (f64::from(seconds) * f64::from(self.device_sample_rate)).min(f64::from(u32::MAX)) as u32
+        // 四捨五入する (`f32` の秒は 1 フレーム未満ずれるので、切り捨てると 1 フレーム短くなる)。
+        (f64::from(seconds) * f64::from(self.device_sample_rate))
+            .round()
+            .min(f64::from(u32::MAX)) as u32
     }
 
     /// Event を展開する (制御側)。`base_delay` は呼び出し元の `PostEvent` までの遅延の合計 (秒)、
@@ -105,11 +108,7 @@ impl EngineCore {
             };
             let sound_action = match action {
                 ActionDef::Play { sound } => {
-                    if let Some(voice) =
-                        self.spawn_sound(sound, emitter, frame, 1.0, 1.0, playing, fence)
-                    {
-                        self.playings.add_voice(playing.index, voice.index);
-                    }
+                    self.spawn_sound(sound, emitter, frame, 1.0, 1.0, playing, fence);
                     continue;
                 }
                 ActionDef::PostEvent { event: child } => {

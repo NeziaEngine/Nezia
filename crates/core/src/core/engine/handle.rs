@@ -33,7 +33,7 @@ use crate::event::{EventAction, EventId, PlayingId};
 use crate::metrics::{DropoutStats, DspStats};
 use crate::notification::{Notification, NotificationKind};
 use crate::snapshot::SnapshotId;
-use crate::sound_object::{ClipParams, SoundId};
+use crate::sound_object::{ClipParams, SequenceParams, SoundId};
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
 use crate::switch::SwitchGroupId;
 use crate::{BufferId, CaptureReader, NeziaMemoryStats, StreamingOpts};
@@ -985,6 +985,28 @@ impl SoundEngine {
     #[must_use]
     pub fn register_sequence_step(&mut self, children: &[SoundId]) -> Option<SoundId> {
         self.core().register_sequence_step(children)
+    }
+
+    /// Sequence Container (Continuous) を登録する。再生すると子を順に続けて鳴らす
+    /// (BGM のイントロ → ループ、環境音の連続再生)。つなぎ目はサンプル単位で合い、再生中に
+    /// ピッチが変わってもずれない。
+    ///
+    /// - 入れ子の Random などは **再生した時点** で全部選ぶ (ループしても選び直さない)。
+    /// - ループする Clip を子にすると、そこで止まって鳴り続ける (イントロ → ループの最後の子)。
+    ///   `set_playing_loop(false)` で、今の回が終わったら抜ける。`true` は全体のループを有効にする。
+    /// - 音量・ピッチ・3D・Send などの Playing の操作は、以後のすべての子に効く。
+    /// - 1 回の再生がボイスを 2 つ使う (通知では 1 つとして扱う)。同時に再生できる数は
+    ///   `EngineConfig::max_sequences`。
+    ///
+    /// 子は 1 個以上で、すべて登録済みであること。入れ子を平らにした子の数が
+    /// `MAX_SEQUENCE_CHILDREN` を超える、または秒数が負・非有限なら `None`。
+    #[must_use]
+    pub fn register_sequence_continuous(
+        &mut self,
+        children: &[SoundId],
+        params: &SequenceParams,
+    ) -> Option<SoundId> {
+        self.core().register_sequence_continuous(children, params)
     }
 
     /// Switch Group を登録する。`value` は全体の値の初期値。値の意味は呼び出し側が決める。

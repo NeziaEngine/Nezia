@@ -6,7 +6,9 @@ use crate::spatial::AttenuationCurveId;
 use crate::switch::SwitchGroupId;
 
 use super::table::{ChainTable, ClipTable};
-use super::{CHAIN_NONE, ChainDef, ClipDef, ClipParams, SoundId};
+use super::{
+    CHAIN_NONE, ChainDef, ClipDef, ClipParams, MAX_SEQUENCE_CHILDREN, SequenceParams, SoundId,
+};
 
 /// Container を辿る深さの上限 (登録順の制約で循環は起きないが、念のため打ち切る)。
 const MAX_DEPTH: usize = 16;
@@ -44,15 +46,21 @@ enum Kind {
         len: u32,
         next: u32,
     },
+    /// 子を続けて鳴らす。
+    SequenceContinuous {
+        start: u32,
+        len: u32,
+        params: SequenceParams,
+    },
 }
 
 impl Kind {
     /// `children` の中の範囲 (開始位置と長さ)。
     fn children_mut(&mut self) -> Option<(&mut u32, u32)> {
         match self {
-            Self::Random { start, len, .. } | Self::SequenceStep { start, len, .. } => {
-                Some((start, *len))
-            }
+            Self::Random { start, len, .. }
+            | Self::SequenceStep { start, len, .. }
+            | Self::SequenceContinuous { start, len, .. } => Some((start, *len)),
             Self::Switch {
                 start,
                 cases,
@@ -67,6 +75,8 @@ impl Kind {
 #[derive(Clone, Copy)]
 struct Slot {
     generation: u32,
+    /// 1 回の再生で続けて鳴る Clip の数の最大 (Continuous の子の数の上限に使う)。
+    width: u8,
     kind: Kind,
 }
 
@@ -87,6 +97,8 @@ pub(crate) struct ResolvedClip {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Resolved {
     Clip(ResolvedClip),
+    /// 続けて鳴らす。子は `sequence_children()` に入っている。
+    Sequence(SequenceParams),
     /// Switch の値に当てはまる子も既定の子も無い (何も鳴らさないのが正しい)。
     Silent,
     /// 登録が解除されている。
@@ -107,6 +119,8 @@ pub(crate) struct SoundObjectWorld {
     chain_free: Vec<u32>,
     chain_len: u32,
     seed: u64,
+    /// 直前の `resolve_with` が `Resolved::Sequence` を返したときの、平らにした子。
+    resolved_children: Vec<ResolvedClip>,
 }
 
 impl SoundObjectWorld {
@@ -125,6 +139,7 @@ impl SoundObjectWorld {
             chain_free: Vec::new(),
             chain_len: 0,
             seed,
+            resolved_children: Vec::new(),
         }
     }
 
@@ -135,6 +150,7 @@ impl SoundObjectWorld {
             + vec_cap_bytes(&self.children)
             + vec_cap_bytes(&self.case_values)
             + vec_cap_bytes(&self.chain_free)
+            + vec_cap_bytes(&self.resolved_children)
             + self.table.memory_bytes()
             + self.chains.memory_bytes()
     }
@@ -158,6 +174,7 @@ impl SoundObjectWorld {
         } else {
             self.slots.push(Slot {
                 generation: 0,
+                width: 1,
                 kind: Kind::Free,
             });
             (self.slots.len() - 1) as u32
@@ -197,6 +214,7 @@ impl SoundObjectWorld {
             } else {
                 CHAIN_NONE
             };
+            self.slots[index as usize].width = 1;
             self.slots[index as usize].kind = Kind::Clip {
                 buffer: p.buffer,
                 curve: p.spatial.and_then(|s| s.curve),
@@ -222,20 +240,19 @@ impl SoundObjectWorld {
             return None;
         }
         let start = self.push_children(children.iter().map(|&c| (0, c)));
-        let index = self.alloc();
-        let generation = self.slots[index as usize].generation;
+        let width = self.widest(children);
         self.seed = self
             .seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        let rng = (self.seed ^ u64::from(index)).max(1);
-        self.slots[index as usize].kind = Kind::Random {
+        let rng = self.seed.max(1);
+        let kind = Kind::Random {
             start,
             len: children.len() as u32,
             last: u32::MAX,
             rng,
         };
-        Some(SoundId { index, generation })
+        Some(self.insert(kind, width))
     }
 
     /// Switch Container を登録する。`cases` は (値, 子) で、同じ値は 1 つまで。子は 1 個以上
@@ -255,13 +272,16 @@ impl SoundObjectWorld {
         {
             return None;
         }
+        let children: Vec<SoundId> = cases.iter().map(|c| c.1).chain(default).collect();
+        let width = self.widest(&children);
         let start = self.push_children(cases.iter().copied().chain(default.map(|d| (0, d))));
-        Some(self.insert(Kind::Switch {
+        let kind = Kind::Switch {
             group,
             start,
             cases: cases.len() as u32,
             has_default: default.is_some(),
-        }))
+        };
+        Some(self.insert(kind, width))
     }
 
     /// Sequence Container (Step) を登録する。子は 1 個以上、すべて登録済みであること。
@@ -270,11 +290,45 @@ impl SoundObjectWorld {
             return None;
         }
         let start = self.push_children(children.iter().map(|&c| (0, c)));
-        Some(self.insert(Kind::SequenceStep {
+        let width = self.widest(children);
+        let kind = Kind::SequenceStep {
             start,
             len: children.len() as u32,
             next: 0,
-        }))
+        };
+        Some(self.insert(kind, width))
+    }
+
+    /// Sequence Container (Continuous) を登録する。子は 1 個以上、すべて登録済みであること。
+    /// 入れ子の Continuous を平らにした子の数が `MAX_SEQUENCE_CHILDREN` を超えるなら `None`。
+    pub(crate) fn register_sequence_continuous(
+        &mut self,
+        children: &[SoundId],
+        params: SequenceParams,
+    ) -> Option<SoundId> {
+        if children.is_empty() || !params.is_valid() || !children.iter().all(|&c| self.is_live(c)) {
+            return None;
+        }
+        let width: usize = children.iter().map(|&c| self.width(c)).sum();
+        if width > MAX_SEQUENCE_CHILDREN {
+            return None;
+        }
+        let start = self.push_children(children.iter().map(|&c| (0, c)));
+        let kind = Kind::SequenceContinuous {
+            start,
+            len: children.len() as u32,
+            params,
+        };
+        Some(self.insert(kind, width))
+    }
+
+    fn width(&self, id: SoundId) -> usize {
+        usize::from(self.slots[id.index as usize].width)
+    }
+
+    /// 子のうち 1 つを選ぶ Container の幅。
+    fn widest(&self, children: &[SoundId]) -> usize {
+        children.iter().map(|&c| self.width(c)).max().unwrap_or(1)
     }
 
     fn push_children(&mut self, children: impl Iterator<Item = (u16, SoundId)>) -> u32 {
@@ -300,10 +354,11 @@ impl SoundObjectWorld {
         }
     }
 
-    fn insert(&mut self, kind: Kind) -> SoundId {
+    fn insert(&mut self, kind: Kind, width: usize) -> SoundId {
         let index = self.alloc();
         let slot = &mut self.slots[index as usize];
         slot.kind = kind;
+        slot.width = width as u8;
         SoundId {
             index,
             generation: slot.generation,
@@ -355,14 +410,37 @@ impl SoundObjectWorld {
     /// 再生のために Clip まで解決する。`switch_value` は Switch Group の今の値 (Group が無効なら
     /// `None` で、既定の子を選ぶ)。Container が子を選ぶたびに、外側から順に
     /// `on_pick(子の位置)` を呼ぶ (`ContainerPicked` の通知用)。
+    ///
+    /// Continuous に着いたら、子を全部この場で解決して平らなリスト
+    /// ([`Self::sequence_children`]) にする。鳴らせない子は飛ばす。
     pub(crate) fn resolve_with(
         &mut self,
         id: SoundId,
         switch_value: impl Fn(SwitchGroupId) -> Option<u16>,
         mut on_pick: impl FnMut(u32),
     ) -> Resolved {
+        let mut out = std::mem::take(&mut self.resolved_children);
+        out.clear();
+        let r = self.resolve_into(id, &switch_value, &mut on_pick, &mut out, 0);
+        self.resolved_children = out;
+        r
+    }
+
+    /// 直前の `resolve_with` が返した Sequence の子。
+    pub(crate) fn sequence_children(&self) -> &[ResolvedClip] {
+        &self.resolved_children
+    }
+
+    fn resolve_into<S: Fn(SwitchGroupId) -> Option<u16>, P: FnMut(u32)>(
+        &mut self,
+        id: SoundId,
+        switch_value: &S,
+        on_pick: &mut P,
+        out: &mut Vec<ResolvedClip>,
+        depth: usize,
+    ) -> Resolved {
         let mut cur = id;
-        for _ in 0..MAX_DEPTH {
+        for depth in depth..MAX_DEPTH {
             if !self.is_live(cur) {
                 return Resolved::Unavailable;
             }
@@ -428,6 +506,24 @@ impl SoundObjectWorld {
                     on_pick(next);
                     cur = self.children[(start + next) as usize];
                 }
+                Kind::SequenceContinuous { start, len, params } => {
+                    let before = out.len();
+                    let mut unavailable = false;
+                    for k in start..start + len {
+                        let child = self.children[k as usize];
+                        match self.resolve_into(child, switch_value, on_pick, out, depth + 1) {
+                            Resolved::Clip(c) => out.push(c),
+                            // 入れ子の Continuous は、子を同じリストへ足し終えている。
+                            Resolved::Sequence(_) | Resolved::Silent => {}
+                            Resolved::Unavailable => unavailable = true,
+                        }
+                    }
+                    return match (out.len() > before, unavailable) {
+                        (true, _) => Resolved::Sequence(params),
+                        (false, true) => Resolved::Unavailable,
+                        (false, false) => Resolved::Silent,
+                    };
+                }
             }
         }
         Resolved::Unavailable
@@ -453,6 +549,7 @@ fn pick_avoid_last(len: u32, last: u32, mut rng: u64) -> (u32, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sound_object::SequenceJoin;
 
     fn world() -> (SoundObjectWorld, super::super::ChunkTableReader<ClipDef>) {
         let (table, reader) = ClipTable::new();
@@ -559,6 +656,64 @@ mod tests {
     }
 
     #[test]
+    fn continuous_flattens_nested_children() {
+        let (mut w, _) = world();
+        let c = w.register_clips(&[1, 2, 3, 4].map(|i| ClipParams::new(buf(i))), MASTER);
+        let p = SequenceParams::default();
+        assert!(w.register_sequence_continuous(&[], p).is_none());
+        for join in [SequenceJoin::Gap(-1.0), SequenceJoin::Crossfade(f32::NAN)] {
+            let bad = SequenceParams { join, ..p };
+            assert!(w.register_sequence_continuous(&c, bad).is_none());
+        }
+        let step = w.register_sequence_step(&[c[1], c[2]]).unwrap();
+        let inner = w.register_sequence_continuous(&[c[3], step], p).unwrap();
+        let g = SwitchGroupId {
+            index: 0,
+            generation: 0,
+        };
+        let silent = w.register_switch(g, &[(9, c[0])], None).unwrap();
+        let looped = SequenceParams { looping: true, ..p };
+        let outer = w
+            .register_sequence_continuous(&[c[0], silent, inner, step], looped)
+            .unwrap();
+        let mut run = |id| {
+            let r = w.resolve_with(id, |_| None, |_| {});
+            let got: Vec<u32> = w
+                .sequence_children()
+                .iter()
+                .map(|c| c.buffer.index)
+                .collect();
+            (r, got)
+        };
+        assert_eq!(run(outer), (Resolved::Sequence(looped), vec![1, 4, 2, 3]));
+        assert_eq!(run(inner), (Resolved::Sequence(p), vec![4, 2]));
+
+        // 解除された子は飛ばす。1 つも残らなければ鳴らせない。
+        assert!(w.unregister(c[3]));
+        let _ = w.resolve_with(inner, |_| None, |_| {});
+        assert_eq!(w.sequence_children().len(), 1);
+        let only = w.register_sequence_continuous(&[c[0]], p).unwrap();
+        assert!(w.unregister(c[0]));
+        assert_eq!(
+            w.resolve_with(only, |_| None, |_| {}),
+            Resolved::Unavailable
+        );
+    }
+
+    #[test]
+    fn continuous_limits_the_flattened_length() {
+        let (mut w, _) = world();
+        let c = w.register_clips(&[ClipParams::new(buf(1))], MASTER)[0];
+        let p = SequenceParams::default();
+        let half = w.register_sequence_continuous(&[c; 32], p).unwrap();
+        // Random などは、選ばれうる一番長い子で数える。
+        let rnd = w.register_random(&[c, half]).unwrap();
+        assert!(w.register_sequence_continuous(&[half, rnd], p).is_some());
+        assert!(w.register_sequence_continuous(&[half, rnd, c], p).is_none());
+        assert!(w.register_sequence_continuous(&[c; 65], p).is_none());
+    }
+
+    #[test]
     fn switch_picks_by_value_then_default_then_silence() {
         let (mut w, _) = world();
         let c = w.register_clips(&[1, 2, 3].map(|i| ClipParams::new(buf(i))), MASTER);
@@ -582,6 +737,7 @@ mod tests {
                 Resolved::Clip(c) => c.buffer.index,
                 Resolved::Silent => 0,
                 Resolved::Unavailable => 99,
+                Resolved::Sequence(_) => unreachable!(),
             };
             (buffer, picked)
         };

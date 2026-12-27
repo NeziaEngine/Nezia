@@ -12,6 +12,7 @@ use crate::effect::{EffectId, EffectSystem, EffectWorld, EffectWorlds, MAX_EFFEC
 
 use super::send_route::{SendOutput, apply_send_outputs};
 
+/// 戻り値は (次の再生位置, 鳴らしたフレーム数)。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mix_static(
     samples: &[i16],
@@ -31,9 +32,11 @@ pub(super) fn mix_static(
     effect_world: &EffectWorld,
     effect_worlds: &mut EffectWorlds,
     send_outputs: &[SendOutput],
-) -> f32 {
+) -> (f32, usize) {
     let frame_count_f = src_frame_count as f32;
     let mut offset = initial_offset;
+    // 実際に鳴らしたフレーム数。バッファの終わりに着いたら `total_frames` より少ない。
+    let mut produced = 0;
 
     // Send が貼られていれば pre-chain 有無に関わらず mono_scratch 経由で書き出す。
     // `pre_count == 0 && send_outputs.is_empty()` の最速経路は従来通り interleaved 直書き。
@@ -73,6 +76,7 @@ pub(super) fn mix_static(
             }
             mono_scratch[n] = acc * mono_scale;
             local_offset += advance;
+            produced += 1;
         }
         if pre_count > 0 {
             EffectSystem::apply_chain(
@@ -144,10 +148,11 @@ pub(super) fn mix_static(
                 *out += sample * gain;
             }
             offset += advance;
+            produced += 1;
         }
     }
 
-    offset
+    (offset, produced)
 }
 
 #[cfg(test)]

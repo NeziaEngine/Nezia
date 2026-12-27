@@ -181,6 +181,7 @@ impl EngineCore {
             + self.dictionary.memory_bytes() as u64
             + self.switches.memory_bytes() as u64
             + self.playings.memory_bytes() as u64
+            + self.sequence_slots.memory_bytes() as u64
             + self.direct.memory_bytes() as u64
             + self.control.memory_bytes() as u64
             + crate::memory::vec_cap_bytes(&self.playing_done_scratch) as u64

@@ -211,6 +211,28 @@ impl<const CAP: usize> SendTable<CAP> {
         true
     }
 
+    /// ID を持たない Send (`add_anonymous`) を行から取り除く。
+    pub(crate) fn remove_anonymous(&mut self, owner_dense: usize) {
+        for slot in (0..self.count_at(owner_dense)).rev() {
+            if !self.id[owner_dense][slot].is_valid() {
+                self.swap_remove_slot(owner_dense, slot);
+            }
+        }
+    }
+
+    /// ID を持つ Send を `from` の行から `to` の行へ移す (`to` が満杯なら残りは `from` に残る)。
+    pub(crate) fn move_identified(&mut self, from: usize, to: usize) {
+        for slot in (0..self.count_at(from)).rev() {
+            let id = self.id[from][slot];
+            if !id.is_valid() || self.count_at(to) >= CAP {
+                continue;
+            }
+            let (dest, gain, position, kind) = self.send_at(from, slot);
+            self.swap_remove_slot(from, slot);
+            self.add_send(to, id, dest, kind, gain, position);
+        }
+    }
+
     /// `SendId` の現在位置 `(owner_dense, slot)` を返す。stale なら `None`。
     pub(crate) fn resolve(&self, id: SendId) -> Option<(usize, usize)> {
         if !id.is_valid() {
