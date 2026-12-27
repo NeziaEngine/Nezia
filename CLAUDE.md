@@ -67,7 +67,7 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [プロシージャルサウンド (Synth)](docs/design/core/synth.md) — 構想段階。トポロジ固定・パラメータとモードで自由度を出す汎用シンセをサウンドオブジェクトとして。複数フィルタ種類 (Biquad / SVF / Ladder / Comb)、stage-major の SoA 処理
 - [意図マクロ (Intent Macro)](docs/design/core/intent-macro.md) — アルゴリズム非依存エフェクト選択 (柱2)。amount 1 軸が curve 経由で複数 param を協調、メインスレッドで既存エフェクト層に展開
 - [ストリーミング再生](docs/design/core/streaming.md) — 長尺 BGM のストリーミング再生、ミラーバッファ方式 SPSC リング、DoD 維持戦略
-- [圧縮保持 (ADPCM)](docs/design/core/adpcm.md) — 静的バッファを 4bit ADPCM のまま保持 (0.3.x)。64 フレーム独立ブロックでボイスの状態なし、共有の作業バッファに展開してミックス
+- [圧縮保持と Audio LOD (層つき ADPCM)](docs/design/core/adpcm.md) — 静的バッファを Base 3bit + Mid 1bit + High 2bit の上乗せ層で保持 (0.3.x)。64 フレーム独立ブロックを全ボイスぶんまとめて SIMD 展開、可聴度で使う層を選ぶ
 - [Mixer Snapshot](docs/design/core/snapshot.md) — ミキサーパラメータの宣言的 Snapshot とクロスフェード補間 (Phase 3-2)
 - [Send / Sidechain Ducking](docs/design/core/send.md) — バス間副ルート (DAG 化) と Sidechain 駆動 Compressor (Phase 3-3)
 - [PlayScheduled](docs/design/core/scheduling.md) — サンプル精度の予約再生 (Phase 3-4、`SourceState::Scheduled` + サブ callback offset)
