@@ -1,3 +1,4 @@
+use super::scalar::{add_high, add_mid, decode_base};
 use super::*;
 
 const LAYERS: [AdpcmLayer; 3] = [AdpcmLayer::Base, AdpcmLayer::Mid, AdpcmLayer::High];
@@ -94,14 +95,21 @@ fn channels_do_not_affect_each_other() {
 }
 
 #[test]
-fn blocks_decode_independently() {
-    let x = sine(640, 440.0, 16_000.0);
+fn any_run_of_blocks_decodes_to_the_same_samples() {
+    let x = sine(20 * BLOCK_FRAMES, 440.0, 16_000.0);
     let d = encode(&x, 1, AdpcmLayer::High);
-    let all = d.decode(AdpcmLayer::High);
-    let mut block = [0; BLOCK_FRAMES];
-    for b in (0..10).rev() {
-        d.decode_block(0, b, AdpcmLayer::High, &mut block);
-        assert_eq!(block, all[b * 64..b * 64 + 64]);
+    for layer in LAYERS {
+        let all = d.decode(layer);
+        for first in 0..20 {
+            for n in 1..=20 - first {
+                let mut out = vec![[0; BLOCK_FRAMES]; n];
+                d.decode_blocks(0, first, layer, &mut out);
+                assert_eq!(
+                    out.as_flattened(),
+                    &all[first * BLOCK_FRAMES..][..n * BLOCK_FRAMES]
+                );
+            }
+        }
     }
 }
 
@@ -193,4 +201,114 @@ fn encode_rejects_unsupported_formats() {
     for (channels, rate) in [(0, 48_000), (9, 48_000), (1, 0)] {
         assert!(AdpcmData::encode(&[0; 18], channels, rate, AdpcmLayer::High).is_err());
     }
+}
+
+/// 8 ブロック分の (Base, Mid, High)。
+type Layers = (
+    [[u8; BASE_BYTES]; 8],
+    [[u8; MID_BYTES]; 8],
+    [[u8; HIGH_BYTES]; 8],
+);
+
+/// 復元できる値だけを入れた、でたらめな 8 ブロック。係数・目盛り・無音・飽和を広く踏む。
+fn random_layers(rng: &mut Rng) -> Layers {
+    let mut byte = || (rng.next() >> 8) as u8;
+    let base = [(); 8].map(|()| [(); BASE_BYTES].map(|()| byte()));
+    let mid = [(); 8].map(|()| [(); MID_BYTES].map(|()| byte()));
+    let high = [(); 8].map(|()| {
+        let mut b = [(); HIGH_BYTES].map(|()| byte());
+        b[..HIGH_CODES].iter_mut().for_each(|s| *s &= 31);
+        b
+    });
+    (base, mid, high)
+}
+
+#[test]
+fn simd_matches_the_scalar_decoder_bit_for_bit() {
+    let mut rng = Rng(3);
+    for _ in 0..3000 {
+        let (base, mid, high) = random_layers(&mut rng);
+        let mut got = [[0; BLOCK_FRAMES]; 8];
+        let mut want = got;
+        simd::decode_base8(&base.each_ref(), &mut got);
+        for (b, out) in base.iter().zip(&mut want) {
+            decode_base(b, out);
+        }
+        assert_eq!(got, want, "Base");
+        for i in 0..8 {
+            simd::add_mid(&base[i], &mid[i], &mut got[i]);
+            add_mid(&base[i], &mid[i], &mut want[i]);
+            assert_eq!(got[i], want[i], "Mid");
+            simd::add_high(&high[i], &mut got[i]);
+            add_high(&high[i], &mut want[i]);
+            assert_eq!(got[i], want[i], "High");
+        }
+    }
+}
+
+/// `cargo test --release -p nezia --lib adpcm::tests::speed -- --ignored --nocapture`
+#[test]
+#[ignore = "計測用"]
+fn speed() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    // 実際の音で測る (でたらめな値は飽和や無音が多すぎる)。
+    let mut rng = Rng(5);
+    let x: Vec<i16> = sine(BLOCK_FRAMES * 4096, 440.0, 8000.0)
+        .iter()
+        .map(|v| v + (rng.next() % 400) as i16)
+        .collect();
+    let d = encode(&x, 1, AdpcmLayer::High);
+    let (base, mid, high) = (
+        d.base.as_chunks::<BASE_BYTES>().0,
+        d.mid.as_deref().unwrap().as_chunks::<MID_BYTES>().0,
+        d.high.as_deref().unwrap().as_chunks::<HIGH_BYTES>().0,
+    );
+    let mut out = vec![[0; BLOCK_FRAMES]; base.len()];
+    let mut time = |name: &str, f: &mut dyn FnMut(&mut [[i16; BLOCK_FRAMES]])| {
+        let best = (0..200)
+            .map(|_| {
+                let start = Instant::now();
+                f(black_box(&mut out));
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
+        println!(
+            "{name}: {:.3} ns/サンプル",
+            best.as_nanos() as f64 / x.len() as f64
+        );
+    };
+    time("Base 通常版", &mut |o| {
+        o.iter_mut().zip(base).for_each(|(o, b)| decode_base(b, o));
+    });
+    time("Base SIMD", &mut |o| {
+        for (o, b) in o
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(base.as_chunks::<8>().0)
+        {
+            simd::decode_base8(&b.each_ref(), o);
+        }
+    });
+    time("Mid 通常版", &mut |o| {
+        for ((o, b), m) in o.iter_mut().zip(base).zip(mid) {
+            add_mid(b, m, o);
+        }
+    });
+    time("Mid SIMD", &mut |o| {
+        for ((o, b), m) in o.iter_mut().zip(base).zip(mid) {
+            simd::add_mid(b, m, o);
+        }
+    });
+    time("High 通常版", &mut |o| {
+        o.iter_mut().zip(high).for_each(|(o, h)| add_high(h, o));
+    });
+    time("High SIMD", &mut |o| {
+        o.iter_mut()
+            .zip(high)
+            .for_each(|(o, h)| simd::add_high(h, o));
+    });
 }
