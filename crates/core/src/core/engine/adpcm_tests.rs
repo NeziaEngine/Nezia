@@ -41,8 +41,13 @@ fn pcm(frames: usize, channels: usize, seed: u32) -> Vec<i16> {
 
 impl Rig {
     fn new(adpcm: bool, voices: usize) -> Self {
+        Self::with_lod(adpcm, voices, false)
+    }
+
+    fn with_lod(adpcm: bool, voices: usize, audio_lod: bool) -> Self {
         let config = EngineConfig {
             max_physical_voices: voices,
+            audio_lod,
             ..EngineConfig::default()
         };
         let (core, audio) = EngineCore::build(&config, RATE, 2);
@@ -74,8 +79,8 @@ impl Rig {
 }
 
 /// いろいろな音を次々に鳴らし、止め、ピッチを変える。
-fn scenario(adpcm: bool) -> Vec<f32> {
-    let mut r = Rig::new(adpcm, 300);
+fn scenario(adpcm: bool, lod: bool) -> Vec<f32> {
+    let mut r = Rig::with_lod(adpcm, 300, lod);
     let mut sounds: Vec<SoundId> = Vec::new();
     let layers = [AdpcmLayer::Base, AdpcmLayer::Mid, AdpcmLayer::High];
     for i in 0..12_u32 {
@@ -138,8 +143,8 @@ fn scenario(adpcm: bool) -> Vec<f32> {
 #[test]
 fn output_matches_fully_decoded_pcm_bit_for_bit() {
     let (got, want) = std::thread::scope(|s| {
-        let got = s.spawn(|| scenario(true));
-        let want = scenario(false);
+        let got = s.spawn(|| scenario(true, false));
+        let want = scenario(false, false);
         (got.join().unwrap(), want)
     });
     assert!(want.iter().any(|v| v.abs() > 0.1));
@@ -148,6 +153,20 @@ fn output_matches_fully_decoded_pcm_bit_for_bit() {
         .zip(&want)
         .position(|(a, b)| a.to_bits() != b.to_bits());
     assert_eq!(diff, None);
+}
+
+/// 層を外しながら同じことをしても、差は小さなノイズだけ (位置や音量はずれない)。
+#[test]
+fn lod_only_adds_a_little_noise() {
+    let (got, want) = std::thread::scope(|s| {
+        let got = s.spawn(|| scenario(true, true));
+        let want = scenario(true, false);
+        (got.join().unwrap(), want)
+    });
+    let error: Vec<f32> = got.iter().zip(&want).map(|(a, b)| a - b).collect();
+    // 1 体あたり -72 dB 以下。最大で 200 体ほどが重なる。
+    let noise = db(&error);
+    assert!((-100.0..-50.0).contains(&noise), "{noise}");
 }
 
 #[test]
@@ -196,23 +215,188 @@ fn compressed_bytes_are_kept_as_they_are() {
     }
 }
 
+/// 秒から音量 (dB) への曲線。
+type Curve = fn(f32) -> f32;
+
+/// 48 kHz の素材を鳴らし、`[層を外した出力, 全層の出力]` を返す。`control` はコールバックごとに呼ぶ。
+fn lod_pair(
+    x: &[i16],
+    blocks: usize,
+    mut control: impl FnMut(&mut Rig, crate::event::PlayingId, usize),
+) -> [Vec<f32>; 2] {
+    [true, false].map(|lod| {
+        let mut r = Rig::with_lod(true, 32, lod);
+        let buffer = r.buffer(x, 1, 48_000, AdpcmLayer::High);
+        let mut p = ClipParams::new(buffer);
+        p.looping = true;
+        let sound = r.core.register_clip(&p).unwrap();
+        let g = r.core.global_emitter();
+        let playing = r.core.play_sound(sound, g, 1.0, 1.0).unwrap();
+        let mut out = Vec::new();
+        for i in 0..blocks {
+            control(&mut r, playing, i);
+            out.extend(r.render(480));
+        }
+        out
+    })
+}
+
+/// 層を外して増えたノイズ。
+fn lod_error(
+    x: &[i16],
+    blocks: usize,
+    control: impl FnMut(&mut Rig, crate::event::PlayingId, usize),
+) -> Vec<f32> {
+    let [lod, full] = lod_pair(x, blocks, control);
+    lod.iter().zip(full).map(|(a, b)| a - b).collect()
+}
+
+/// 試聴用の素材を書き出す。素材は `NEZIA_LOD_WAV`、出力先のフォルダは `NEZIA_LOD_OUT`。
+#[test]
+#[ignore = "試聴用"]
+fn lod_listening() {
+    let out = std::env::var("NEZIA_LOD_OUT").unwrap();
+    let curves: [(&str, usize, Curve); 2] = [
+        // 近づいて、離れる。
+        ("pass", 600, |t| -10.0 * (t - 3.0).abs() - 6.0),
+        ("jump", 300, |t| if t % 1.0 < 0.5 { -50.0 } else { -6.0 }),
+    ];
+    for path in std::env::var("NEZIA_LOD_WAV").unwrap().split(':') {
+        let b = crate::audio::load(path).unwrap();
+        let x: Vec<i16> = b
+            .samples()
+            .unwrap()
+            .chunks_exact(b.channels as usize)
+            .map(|f| f[0])
+            .collect();
+        let stem = std::path::Path::new(path).file_stem().unwrap();
+        for (name, blocks, curve) in curves {
+            // 素材は 48 kHz とみなして鳴らし、ヘッダに元の値を書く (変換の誤差を混ぜない)。
+            let pair = lod_pair(&x, blocks, |r, p, i| {
+                let v = 10.0_f32.powf(curve(i as f32 * 0.01) / 20.0);
+                let _ = r.core.set_playing_volume(p, v);
+            });
+            for (kind, y) in ["lod", "full"].into_iter().zip(pair) {
+                let data: Vec<u8> = y
+                    .chunks_exact(2)
+                    .flat_map(|f| ((f[0] * 32767.0).round() as i16).to_le_bytes())
+                    .collect();
+                let (rate, len) = (b.sample_rate, data.len() as u32);
+                let mut wav = b"RIFF".to_vec();
+                wav.extend((36 + len).to_le_bytes());
+                wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+                wav.extend(rate.to_le_bytes());
+                wav.extend((rate * 2).to_le_bytes());
+                wav.extend(b"\x02\0\x10\0data");
+                wav.extend(len.to_le_bytes());
+                wav.extend(data);
+                let file = format!("{out}/{}.{name}.{kind}.wav", stem.display());
+                std::fs::write(file, wav).unwrap();
+            }
+        }
+    }
+}
+
+fn db(x: &[f32]) -> f32 {
+    10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).log10()
+}
+
+#[test]
+fn lod_noise_stays_under_the_limit() {
+    let x = pcm(48_000, 1, 3);
+    let mut dropped = 0;
+    for volume_db in [0, -6, -12, -18, -24, -30, -36, -42, -60] {
+        let volume = 10.0_f32.powf(volume_db as f32 / 20.0);
+        let error = lod_error(&x, 120, |r, p, i| {
+            if i == 0 {
+                let _ = r.core.set_playing_volume(p, volume);
+            }
+        });
+        let noise = db(&error);
+        assert!(
+            noise < -72.0,
+            "{volume_db} dB で鳴らしたときの差が {noise} dB"
+        );
+        dropped += u32::from(noise > -120.0);
+    }
+    // 大きい音では全層、小さい音では層を外している。
+    assert!((2..9).contains(&dropped), "{dropped}");
+}
+
+/// 実素材で、音量を変えたときに増えるノイズを測る。`NEZIA_LOD_WAV` に WAV を `:` 区切りで渡す。
+/// `cargo test --release -p nezia --lib adpcm_tests::lod_report -- --ignored --nocapture`
+#[test]
+#[ignore = "計測用"]
+fn lod_report() {
+    let files = std::env::var("NEZIA_LOD_WAV").unwrap();
+    println!("| 素材 | 操作 | 許容を超えた時間 | 最大のノイズ | そのときの音量との差 |");
+    for path in files.split(':') {
+        let b = crate::audio::load(path).unwrap();
+        let x: Vec<i16> = b
+            .samples()
+            .unwrap()
+            .chunks_exact(b.channels as usize)
+            .take(48_000 * 8)
+            .map(|f| f[0])
+            .collect();
+        let ramps: [(&str, Curve); 5] = [
+            ("一定 -20 dB", |_| -20.0),
+            ("一定 -40 dB", |_| -40.0),
+            ("-60 → 0 dB を 2 秒", |t| {
+                -60.0 + (t % 4.0).min(2.0) * 30.0
+            }),
+            ("-60 → 0 dB を 0.2 秒", |t| {
+                -60.0 + (t % 2.0).min(0.2) * 300.0
+            }),
+            ("-60 → 0 dB を瞬時", |t| {
+                if t % 2.0 < 1.0 { -60.0 } else { 0.0 }
+            }),
+        ];
+        for (name, curve) in ramps {
+            let set = move |r: &mut Rig, p, i: usize| {
+                let v = 10.0_f32.powf(curve(i as f32 * 0.01) / 20.0);
+                let _ = r.core.set_playing_volume(p, v);
+            };
+            let error = lod_error(&x, 800, set);
+            let windows: Vec<f32> = error.chunks_exact(960).map(db).collect();
+            let over = windows.iter().filter(|&&v| v > -72.0).count();
+            let (at, worst) = windows
+                .iter()
+                .copied()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            let volume = 10.0_f32.powf(curve(at as f32 * 0.01) / 20.0);
+            let signal: Vec<f32> = (0..480)
+                .map(|k| x[(at * 480 + k) % x.len()] as f32 * I16_TO_F32 * volume)
+                .collect();
+            let file = path.rsplit('/').next().unwrap();
+            println!(
+                "| {file} | {name} | {:.1}% | {worst:.1} dB | {:.1} dB |",
+                over as f32 / windows.len() as f32 * 100.0,
+                worst - db(&signal)
+            );
+        }
+    }
+}
+
 /// `cargo test --release -p nezia --lib adpcm_tests::speed -- --ignored --nocapture`
 #[test]
 #[ignore = "計測用"]
 fn speed() {
     use std::time::Instant;
-    println!("| ボイス | フレーム | ch | i16 | ADPCM | 差 |\n|---|---|---|---|---|---|");
+    println!("| ボイス | フレーム | ch | i16 | 全層 | LOD あり |\n|---|---|---|---|---|---|");
     for (voices, frames) in [(32, 128), (32, 512), (256, 128), (512, 512)] {
         for channels in [1, 2] {
-            let run = |adpcm| {
-                let mut r = Rig::new(adpcm, voices);
+            let run = |adpcm, lod| {
+                let mut r = Rig::with_lod(adpcm, voices, lod);
                 let g = r.core.global_emitter();
                 for i in 0..voices as u32 {
                     let x = pcm(20_000 + i as usize * 7, channels, i % 40 + 1);
                     let b = r.buffer(&x, channels as u16, 44_100, AdpcmLayer::High);
                     let mut p = ClipParams::new(b);
                     p.looping = true;
-                    p.volume = 0.01;
+                    p.volume = 0.001;
                     let s = r.core.register_clip(&p).unwrap();
                     r.core.play_sound(s, g, 1.0, 1.0).unwrap();
                     if i % 32 == 31 {
@@ -230,15 +414,12 @@ fn speed() {
                     .collect::<Vec<_>>()
             };
             let budget = frames as f64 / RATE as f64 * 1e9;
-            let [pcm, adpcm] = [false, true].map(|a| {
-                let mut t = run(a);
+            let [pcm, full, lod] = [(false, false), (true, false), (true, true)].map(|(a, lod)| {
+                let mut t = run(a, lod);
                 t.sort_by(f64::total_cmp);
                 t[t.len() / 2] / budget * 100.0
             });
-            println!(
-                "| {voices} | {frames} | {channels} | {pcm:.2}% | {adpcm:.2}% | +{:.2}% |",
-                adpcm - pcm
-            );
+            println!("| {voices} | {frames} | {channels} | {pcm:.2}% | {full:.2}% | {lod:.2}% |");
         }
     }
 }

@@ -495,6 +495,7 @@ impl AudioThread {
             &mut self.emitter_results,
         );
 
+        self.adpcm.lod.update_buses(&self.bus_world);
         // Source ミキシング → BusWorld の mix_buffer に加算。
         {
             let mix_buf = self.bus_world.mix_buffer_mut();

@@ -23,6 +23,7 @@
 //! ワーカ責務 (`docs/design/core/streaming.md`) なので mixing 側 inner loop には現れない。
 //! 静的・streaming で per-source 1 度の cold dispatch + dense 配列 inner loop 構造は同形。
 
+mod lod;
 mod mix_adpcm;
 mod mix_static;
 mod mix_streaming;
@@ -42,6 +43,7 @@ use super::MAX_SENDS_PER_SOURCE;
 use super::virtualizer::VoiceVirtualizer;
 use super::world::{SourceState, SourceWorld};
 
+pub(crate) use lod::{AudioLod, VoiceLod};
 pub(crate) use mix_adpcm::AdpcmWork;
 use mix_adpcm::{mix_adpcm, prepare};
 use mix_static::mix_static;
@@ -251,7 +253,9 @@ impl SourceMixingSystem {
             let from = start_offset_scratch.get(source_i).copied().unwrap_or(0) as usize;
             // ADPCM は、この先のボイスのぶんもまとめて展開しておく。
             if ctx.adpcm.needs_prepare(source_i) {
-                prepare(world, &mut ctx, source_i, |i| {
+                // 層の状態だけを書き換えるので、いったん取り出す (確保は起きない)。
+                let mut lod = std::mem::take(&mut world.lod);
+                prepare(world, &mut lod, &mut ctx, source_i, |i| {
                     if world.state[i] != SourceState::Playing || !world.sequence[i].is_none() {
                         return None;
                     }
@@ -259,6 +263,7 @@ impl SourceMixingSystem {
                     let from = start_offset_scratch.get(i).copied().unwrap_or(0) as usize;
                     (!stop.done_before).then(|| from..frames.min(stop.frame_limit))
                 });
+                world.lod = lod;
             }
             let out = mix_voice(
                 world,
@@ -333,6 +338,27 @@ pub(crate) fn advance_of(
     world.pitch[i] * spatial.doppler_pitches[i] * (buffer.sample_rate as f32 / device_sample_rate)
 }
 
+/// ボイスがマスターを出るまでの音量。Send があれば、大きいほうの経路で数える。
+/// ノイズを大きめに見積もるため、左右は大きいほうを使い、停止のフェードは数えない。
+pub(crate) fn loudness(
+    world: &SourceWorld,
+    spatial: &SpatialWorld,
+    lod: &AudioLod,
+    i: usize,
+) -> f32 {
+    let mut path = lod.bus_gain(world.output_bus[i]);
+    for slot in 0..world.send_count_at(i) {
+        let (dest, gain, _, kind) = world.send_at(i, slot);
+        if SendDestKind::from_u8(kind) == Some(SendDestKind::Bus) {
+            path = path.max(gain.abs() * lod.bus_gain(dest));
+        }
+    }
+    spatial.left_gains[i]
+        .abs()
+        .max(spatial.right_gains[i].abs())
+        * path
+}
+
 /// ボイス 1 体を、コールバックの `[from, to)` フレームにミックスして再生位置を進める。
 ///
 /// 停止・予約・状態の遷移は呼び出し側が扱う。`gain` は空間ゲインに掛ける (フェード)。
@@ -381,6 +407,7 @@ pub(crate) fn mix_voice(
     // streaming は frame_count=0 (worker 管理) のため looping wrap は適用されない。
     if world.is_virtual[source_i] {
         ctx.spatial.reset_voice_lpf(source_i);
+        world.lod[source_i].restart();
         world.sample_offset[source_i] = if looping && frame_count_f > 0.0 {
             end_offset.rem_euclid(frame_count_f)
         } else {
@@ -396,6 +423,7 @@ pub(crate) fn mix_voice(
         return out;
     }
 
+    let loudness = loudness(world, ctx.spatial, &ctx.adpcm.lod, source_i);
     let device_channels = ctx.device_channels.max(1);
     let src_channels = audio_buf.channels as usize;
     let left_gain = ctx.spatial.left_gains[source_i] * gain;
@@ -492,6 +520,8 @@ pub(crate) fn mix_voice(
         mix_adpcm(
             data,
             source_i,
+            &mut world.lod[source_i],
+            loudness,
             start_offset,
             advance,
             looping,

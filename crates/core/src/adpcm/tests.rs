@@ -236,13 +236,54 @@ fn simd_matches_the_scalar_decoder_bit_for_bit() {
         }
         assert_eq!(got, want, "Base");
         for i in 0..8 {
-            simd::add_mid(&base[i], &mid[i], &mut got[i]);
+            simd::add_mid(&base[i], &mid[i], &LayerRamp::FULL, &mut got[i]);
             add_mid(&base[i], &mid[i], &mut want[i]);
             assert_eq!(got[i], want[i], "Mid");
-            simd::add_high(&high[i], &mut got[i]);
+            simd::add_high(&high[i], &LayerRamp::FULL, &mut got[i]);
             add_high(&high[i], &mut want[i]);
             assert_eq!(got[i], want[i], "High");
         }
+    }
+}
+
+/// 割合を掛けて足した結果が、差分に割合を掛けた値から 1 LSB 以上ずれない。
+#[test]
+fn ramped_layers_scale_the_difference() {
+    let x: Vec<i16> = (0..BLOCK_FRAMES)
+        .map(|i| ((i as f32 * 0.3).sin() * 9000.0) as i16 + (i * 7919 % 800) as i16)
+        .collect();
+    let data = AdpcmData::encode(&x, 1, 48_000, AdpcmLayer::High).unwrap();
+    let block = |layers| {
+        let mut out = [[0; BLOCK_FRAMES]];
+        decode_refs(1, &mut out, |_| {
+            Some(BlockRef {
+                data: &data,
+                index: 0,
+                layers,
+            })
+        });
+        out[0].map(f32::from)
+    };
+    let [base, mid, high] = [AdpcmLayer::Base, AdpcmLayer::Mid, AdpcmLayer::High]
+        .map(|layer| block(LayerRamps::up_to(layer)));
+    let ramp = LayerRamp {
+        start: -0.5,
+        slope: 0.03,
+        min: 0.1,
+        max: 0.9,
+    };
+    let only_mid = block(LayerRamps {
+        mid: ramp,
+        high: LayerRamp::OFF,
+    });
+    let both = block(LayerRamps {
+        mid: LayerRamp::FULL,
+        high: ramp,
+    });
+    for i in 0..BLOCK_FRAMES {
+        let gain = ramp.at((i / 8 * 8) as f32 + 3.5);
+        assert!((only_mid[i] - base[i] - (mid[i] - base[i]) * gain).abs() < 1.0);
+        assert!((both[i] - mid[i] - (high[i] - mid[i]) * gain).abs() < 1.0);
     }
 }
 
@@ -300,7 +341,7 @@ fn speed() {
     });
     time("Mid SIMD", &mut |o| {
         for ((o, b), m) in o.iter_mut().zip(base).zip(mid) {
-            simd::add_mid(b, m, o);
+            simd::add_mid(b, m, &LayerRamp::FULL, o);
         }
     });
     time("High 通常版", &mut |o| {
@@ -309,6 +350,6 @@ fn speed() {
     time("High SIMD", &mut |o| {
         o.iter_mut()
             .zip(high)
-            .for_each(|(o, h)| simd::add_high(h, o));
+            .for_each(|(o, h)| simd::add_high(h, &LayerRamp::FULL, o));
     });
 }

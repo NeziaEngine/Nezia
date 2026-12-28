@@ -89,6 +89,24 @@ pub(crate) fn decode_base8(blocks: &[&[u8; BASE_BYTES]; LANES], out: &mut [Block
     }
 }
 
+/// `out` に、8 サンプルごとの差分 `diff(i)` を割合を掛けて足す。
+///
+/// 割合は 8 サンプルの中では一定にする。0.2 ms ごとに変わるので、段差は差分の 1% に満たない。
+#[inline(always)]
+fn add_layer(ramp: &LayerRamp, out: &mut Block, diff: impl Fn(usize) -> i16x8) {
+    let groups = out.chunks_exact_mut(LANES).enumerate();
+    if ramp.is_full() {
+        for (i, out) in groups {
+            add(out, diff(i));
+        }
+    } else {
+        for (i, out) in groups {
+            let gain = ramp.at((i * LANES) as f32 + 3.5) * i16::MAX as f32;
+            add(out, diff(i).mul_scale_round_n(gain as i16));
+        }
+    }
+}
+
 /// `out` の 8 サンプルに `diff` を足す。
 fn add(out: &mut [i16], diff: i16x8) {
     if let Some(out) = out.first_chunk_mut::<LANES>() {
@@ -102,27 +120,30 @@ fn test(bits: i16x8, masks: i16x8) -> i16x8 {
 }
 
 /// Mid を 1 ブロック足す。
-pub(crate) fn add_mid(base: &[u8; BASE_BYTES], mid: &[u8; MID_BYTES], out: &mut Block) {
+pub(crate) fn add_mid(
+    base: &[u8; BASE_BYTES],
+    mid: &[u8; MID_BYTES],
+    ramp: &LayerRamp,
+    out: &mut Block,
+) {
     let bits = i16x8::new([1, 2, 4, 8, 16, 32, 64, 128]);
-    for (i, (out, &code)) in out.chunks_exact_mut(LANES).zip(mid).enumerate() {
+    add_layer(ramp, out, |i| {
         let (_, s) = split_ctrl(base[BASE_CTRL + i * LANES / GROUP]);
         let half = step(s) >> 1;
-        let up = test(i16x8::splat(code as i16), bits);
-        add(out, (up & i16x8::splat(half * 2)) - i16x8::splat(half));
-    }
+        let up = test(i16x8::splat(mid[i] as i16), bits);
+        (up & i16x8::splat(half * 2)) - i16x8::splat(half)
+    });
 }
 
 /// High を 1 ブロック足す。
-pub(crate) fn add_high(high: &[u8; HIGH_BYTES], out: &mut Block) {
+pub(crate) fn add_high(high: &[u8; HIGH_BYTES], ramp: &LayerRamp, out: &mut Block) {
     let low = i16x8::new([1, 1 << 2, 1 << 4, 1 << 6, 1 << 8, 1 << 10, 1 << 12, 1 << 14]);
     let top = low + low;
-    for (i, out) in out.chunks_exact_mut(LANES).enumerate() {
+    add_layer(ramp, out, |i| {
         let t = step(high[i * LANES / GROUP]);
         let code = i16x8::splat(word(high, HIGH_CODES + i * 2));
         // (2r - 3) * t = -3t + 2t * (下位ビット) + 4t * (上位ビット)
-        let diff = (test(code, low) & i16x8::splat(t * 2))
-            + (test(code, top) & i16x8::splat(t * 4))
-            - i16x8::splat(t * 3);
-        add(out, diff);
-    }
+        (test(code, low) & i16x8::splat(t * 2)) + (test(code, top) & i16x8::splat(t * 4))
+            - i16x8::splat(t * 3)
+    });
 }

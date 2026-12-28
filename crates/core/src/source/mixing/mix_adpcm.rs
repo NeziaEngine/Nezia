@@ -8,12 +8,13 @@
 
 use std::ops::Range;
 
-use crate::adpcm::{AdpcmData, AdpcmLayer, BLOCK_FRAMES, Block, decode_refs};
+use crate::adpcm::{AdpcmData, BLOCK_FRAMES, Block, BlockRef, LayerRamps, decode_refs};
 use crate::audio::I16_TO_F32;
 use crate::source::world::SourceWorld;
 
+use super::lod::{AudioLod, VoiceLayers, VoiceLod};
 use super::output::VoiceOutput;
-use super::{MixCtx, advance_of};
+use super::{MixCtx, advance_of, loudness};
 
 /// まとめて展開するブロック数 (32 KB)。
 const BATCH_BLOCKS: usize = 256;
@@ -76,6 +77,28 @@ impl Window {
         ch * data.blocks() + block
     }
 
+    /// `slot` 番目に置くブロックを、層の割合とともに指す。`layers` は範囲の先頭からの割合。
+    fn block<'a>(&self, data: &'a AdpcmData, slot: usize, layers: LayerRamps) -> BlockRef<'a> {
+        BlockRef {
+            data,
+            index: self.source(data, slot),
+            layers: layers.skip(slot % self.blocks * BLOCK_FRAMES),
+        }
+    }
+
+    /// `offset` から鳴らすときの、範囲の先頭からの層の割合。
+    fn ramps(&self, layers: &VoiceLayers, cursor: &Cursor, frames: usize) -> LayerRamps {
+        let offset = cursor.offset - (self.first * BLOCK_FRAMES) as f32;
+        layers.ramps(offset, cursor.advance, cursor.produced, frames)
+    }
+
+    /// 使うブロックの目盛りの最大値。
+    fn max_step(&self, data: &AdpcmData) -> i32 {
+        (0..self.len(data)).fold(0, |max, slot| {
+            max.max(data.max_step(self.source(data, slot)))
+        })
+    }
+
     /// 補間に使う「最後の次のフレーム」を置く。ループなら先頭、そうでなければ最後のフレーム。
     fn close(&self, data: &AdpcmData, looping: bool, out: &mut [Block]) {
         if !self.tail {
@@ -103,48 +126,66 @@ impl Window {
 }
 
 /// 展開済みのボイス。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 struct Prepared {
     row: usize,
+    buffer: u32,
     window: Window,
     /// 展開領域の中の位置。
     at: usize,
+    layers: VoiceLayers,
+    ramps: LayerRamps,
+}
+
+impl Prepared {
+    const EMPTY: Self = Self {
+        row: 0,
+        buffer: 0,
+        window: Window {
+            first: 0,
+            blocks: 0,
+            tail: false,
+        },
+        at: 0,
+        layers: VoiceLayers::FULL,
+        ramps: LayerRamps::up_to(crate::adpcm::AdpcmLayer::High),
+    };
 }
 
 /// 展開の作業領域。すべて初期化時に確保する。
 pub(crate) struct AdpcmWork {
     batch: Box<[Block]>,
-    /// `batch` に入れるブロック (SoA): バッファの番号と、層の中での番号。
-    batch_buffer: Box<[u32]>,
-    batch_block: Box<[u32]>,
+    /// `batch` のブロックごとの、`prepared` の番号。
+    batch_voice: Box<[u16]>,
     prepared: Box<[Prepared]>,
     prepared_len: usize,
     next: usize,
     /// この行より前は、展開が要るかどうかを調べ終えている。
     scanned: usize,
     voice: Box<[Block]>,
+    pub(crate) lod: AudioLod,
 }
 
 impl AdpcmWork {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(lod: AudioLod) -> Self {
         Self {
             batch: vec![[0; BLOCK_FRAMES]; BATCH_BLOCKS].into_boxed_slice(),
-            batch_buffer: vec![0; BATCH_BLOCKS].into_boxed_slice(),
-            batch_block: vec![0; BATCH_BLOCKS].into_boxed_slice(),
-            prepared: vec![Prepared::default(); BATCH_BLOCKS].into_boxed_slice(),
+            batch_voice: vec![0; BATCH_BLOCKS].into_boxed_slice(),
+            prepared: vec![Prepared::EMPTY; BATCH_BLOCKS].into_boxed_slice(),
             prepared_len: 0,
             next: 0,
             scanned: 0,
             voice: vec![[0; BLOCK_FRAMES]; VOICE_BLOCKS].into_boxed_slice(),
+            lod,
         }
     }
 
     pub(crate) fn memory_bytes(&self) -> usize {
         size_of_val(&*self.batch)
-            + size_of_val(&*self.batch_buffer)
-            + size_of_val(&*self.batch_block)
+            + size_of_val(&*self.batch_voice)
             + size_of_val(&*self.prepared)
             + size_of_val(&*self.voice)
+            + self.lod.memory_bytes()
     }
 
     pub(super) fn needs_prepare(&self, row: usize) -> bool {
@@ -175,6 +216,7 @@ impl AdpcmWork {
 /// `span` は、その行がこのコールバックで鳴らす区間 (鳴らさなければ `None`)。
 pub(super) fn prepare(
     world: &SourceWorld,
+    voice_lod: &mut [VoiceLod],
     ctx: &mut MixCtx<'_>,
     start: usize,
     span: impl Fn(usize) -> Option<Range<usize>>,
@@ -199,19 +241,31 @@ pub(super) fn prepare(
                 data.frame_count(),
             );
             if (offset as usize) < data.frame_count() {
-                let window = Window::new(data, offset, forward(advance), span.len());
+                let cursor = Cursor {
+                    offset,
+                    advance: forward(advance),
+                    produced: 0,
+                };
+                let window = Window::new(data, offset, cursor.advance, span.len());
                 let len = window.len(data);
                 if used + len > BATCH_BLOCKS || work.prepared_len == work.prepared.len() {
                     break;
                 }
-                for slot in 0..len {
-                    work.batch_buffer[used + slot] = buffer_index;
-                    work.batch_block[used + slot] = window.source(data, slot) as u32;
-                }
+                let layers = work.lod.layers(
+                    &mut voice_lod[row],
+                    data,
+                    &window,
+                    loudness(world, ctx.spatial, &work.lod, row),
+                    span.len(),
+                );
+                work.batch_voice[used..used + len].fill(work.prepared_len as u16);
                 work.prepared[work.prepared_len] = Prepared {
                     row,
+                    buffer: buffer_index,
                     window,
                     at: used,
+                    layers,
+                    ramps: window.ramps(&layers, &cursor, span.len()),
                 };
                 work.prepared_len += 1;
                 used += len;
@@ -221,11 +275,29 @@ pub(super) fn prepare(
     }
     work.scanned = row;
 
-    let (buffers, buffer, block) = (ctx.buffers, &work.batch_buffer, &work.batch_block);
-    decode_refs(used, AdpcmLayer::High, &mut work.batch, |i| {
-        let data = buffers.get(buffer[i] as usize)?.as_ref()?.adpcm()?;
-        Some((data, block[i] as usize))
+    let (buffers, voice, prepared) = (ctx.buffers, &work.batch_voice, &work.prepared);
+    decode_refs(used, &mut work.batch, |i| {
+        let p = &prepared[voice[i] as usize];
+        let data = buffers.get(p.buffer as usize)?.as_ref()?.adpcm()?;
+        Some(p.window.block(data, i - p.at, p.ramps))
     });
+}
+
+impl AudioLod {
+    /// これから `window` を鳴らすボイスの、層の割合を決める。
+    fn layers(
+        &self,
+        voice: &mut VoiceLod,
+        data: &AdpcmData,
+        window: &Window,
+        loudness: f32,
+        frames: usize,
+    ) -> VoiceLayers {
+        if !self.enabled() {
+            return VoiceLayers::FULL;
+        }
+        self.update(voice, window.max_step(data), loudness, frames)
+    }
 }
 
 /// 進む量。0 以下や非有限なら進めない (その場のフレームを読み続ける)。
@@ -291,10 +363,14 @@ fn lerp(samples: &[i16], at: usize, frac: f32) -> f32 {
     s0 + (s1 - s0) * frac
 }
 
+/// `loudness` は、マスターを出るまでの音量 (層を決めるのに使う)。
 /// 戻り値は (次の再生位置, 鳴らしたフレーム数)。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn mix_adpcm(
     data: &AdpcmData,
     row: usize,
+    voice_lod: &mut VoiceLod,
+    loudness: f32,
     initial_offset: f32,
     advance: f32,
     looping: bool,
@@ -309,6 +385,7 @@ pub(super) fn mix_adpcm(
         produced: 0,
     };
     let mut ready = work.take(row);
+    let mut layers = ready.map(|p| p.layers);
     while cursor.produced < out.frames {
         cursor.offset = wrap(cursor.offset, looping, frame_count);
         if cursor.offset as usize >= frame_count {
@@ -320,9 +397,13 @@ pub(super) fn mix_adpcm(
                 let left = out.frames - cursor.produced;
                 let window = Window::new(data, cursor.offset, cursor.advance, left);
                 let len = window.len(data);
-                decode_refs(len, AdpcmLayer::High, &mut work.voice, |i| {
-                    Some((data, window.source(data, i)))
+                // 割合を決めるのは、コールバックにつき 1 回だけ。
+                let layers = layers.get_or_insert_with(|| {
+                    work.lod
+                        .layers(voice_lod, data, &window, loudness, out.frames)
                 });
+                let ramps = window.ramps(layers, &cursor, out.frames);
+                decode_refs(len, &mut work.voice, |i| Some(window.block(data, i, ramps)));
                 (window, &mut work.voice[..len])
             }
         };
@@ -429,6 +510,7 @@ fn mix_window(
 mod tests {
     use super::super::mix_static::mix_static;
     use super::*;
+    use crate::adpcm::AdpcmLayer;
     use crate::effect::{EffectWorld, EffectWorlds};
     use crate::source::mixing::send_route::SendOutput;
 
@@ -485,7 +567,7 @@ mod tests {
 
     #[test]
     fn matches_mix_static_bit_for_bit() {
-        let mut work = AdpcmWork::new();
+        let mut work = AdpcmWork::new(AudioLod::new(false, 0.0, 48_000.0));
         // ブロックの境目ちょうどと、その前後の長さ。
         for frames in [5, 63, 64, 65, 128, 3000] {
             for channels in [1, 2, 3, 8] {
@@ -509,7 +591,17 @@ mod tests {
                                     )
                                 });
                                 let got = render(device, send, |offset, out| {
-                                    mix_adpcm(&data, 0, offset, advance, looping, &mut work, out)
+                                    mix_adpcm(
+                                        &data,
+                                        0,
+                                        &mut VoiceLod::new(AdpcmLayer::Base),
+                                        1.0,
+                                        offset,
+                                        advance,
+                                        looping,
+                                        &mut work,
+                                        out,
+                                    )
                                 });
                                 assert!(
                                     want == got,
@@ -527,10 +619,20 @@ mod tests {
     #[test]
     fn invalid_advance_holds_the_position() {
         let data = AdpcmData::encode(&pcm(500, 1), 1, 48_000, AdpcmLayer::High).unwrap();
-        let mut work = AdpcmWork::new();
+        let mut work = AdpcmWork::new(AudioLod::new(false, 0.0, 48_000.0));
         for advance in [-1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let (_, _, at) = render(2, false, |offset, out| {
-                mix_adpcm(&data, 0, offset, advance, true, &mut work, out)
+                mix_adpcm(
+                    &data,
+                    0,
+                    &mut VoiceLod::new(AdpcmLayer::Base),
+                    1.0,
+                    offset,
+                    advance,
+                    true,
+                    &mut work,
+                    out,
+                )
             });
             assert!(at.iter().all(|&(o, _)| o == 3.25_f32.to_bits()));
         }
@@ -538,11 +640,21 @@ mod tests {
 
     #[test]
     fn empty_data_and_positions_past_the_end_are_silent() {
-        let mut work = AdpcmWork::new();
+        let mut work = AdpcmWork::new(AudioLod::new(false, 0.0, 48_000.0));
         for frames in [0, 2] {
             let data = AdpcmData::encode(&pcm(frames, 1), 1, 48_000, AdpcmLayer::High).unwrap();
             let (bus, _, at) = render(2, false, |offset, out| {
-                mix_adpcm(&data, 0, offset, 1.0, false, &mut work, out)
+                mix_adpcm(
+                    &data,
+                    0,
+                    &mut VoiceLod::new(AdpcmLayer::Base),
+                    1.0,
+                    offset,
+                    1.0,
+                    false,
+                    &mut work,
+                    out,
+                )
             });
             assert!(bus.iter().all(|&v| v == 0.125));
             assert!(at.iter().all(|&(_, n)| n == 0));

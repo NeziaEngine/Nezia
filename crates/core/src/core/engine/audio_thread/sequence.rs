@@ -670,6 +670,7 @@ impl AudioThread {
             bus,
             def.looping(),
             def.priority,
+            def.min_layer(),
         );
         self.spatial_world.set_params(
             row,

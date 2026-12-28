@@ -196,6 +196,7 @@ impl NeziaClipParams {
             pitch: self.pitch,
             looping: self.looping != 0,
             priority: self.priority,
+            min_layer: nezia_core::AdpcmLayer::Base,
             output_bus: (self.has_output_bus != 0).then(|| self.output_bus.to_core()),
             spatial: (self.spatial != 0).then(|| ClipSpatial {
                 model: self.model.to_core(),

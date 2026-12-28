@@ -80,6 +80,88 @@ impl AdpcmLayer {
     }
 }
 
+/// 上乗せする層の割合。ブロックの列の先頭からのフレーム数に対して直線で変わる。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LayerRamp {
+    /// 0 フレーム目の値 (`min..=max` に丸める前)。
+    pub start: f32,
+    /// 1 フレームごとの変化。
+    pub slope: f32,
+    pub min: f32,
+    pub max: f32,
+}
+
+impl LayerRamp {
+    pub(crate) const FULL: Self = Self::constant(1.0);
+    pub(crate) const OFF: Self = Self::constant(0.0);
+
+    pub(crate) const fn constant(v: f32) -> Self {
+        Self {
+            start: v,
+            slope: 0.0,
+            min: v,
+            max: v,
+        }
+    }
+
+    /// 層をそのまま足す (割合を掛けなくてよい)。
+    pub(crate) fn is_full(&self) -> bool {
+        self.min >= 1.0
+    }
+
+    /// 層を読まなくてよい。
+    pub(crate) fn is_off(&self) -> bool {
+        self.max <= 0.0
+    }
+
+    pub(crate) fn at(&self, frame: f32) -> f32 {
+        (self.start + self.slope * frame).clamp(self.min, self.max)
+    }
+
+    /// `frames` フレーム先を先頭にする。
+    fn skip(self, frames: usize) -> Self {
+        Self {
+            start: self.start + self.slope * frames as f32,
+            ..self
+        }
+    }
+}
+
+/// Mid と High の割合。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LayerRamps {
+    pub mid: LayerRamp,
+    pub high: LayerRamp,
+}
+
+impl LayerRamps {
+    /// `layer` までをそのまま足す。
+    pub(crate) const fn up_to(layer: AdpcmLayer) -> Self {
+        let (mid, high) = match layer {
+            AdpcmLayer::Base => (LayerRamp::OFF, LayerRamp::OFF),
+            AdpcmLayer::Mid => (LayerRamp::FULL, LayerRamp::OFF),
+            AdpcmLayer::High => (LayerRamp::FULL, LayerRamp::FULL),
+        };
+        Self { mid, high }
+    }
+
+    /// `frames` フレーム先を先頭にする。
+    pub(crate) fn skip(self, frames: usize) -> Self {
+        Self {
+            mid: self.mid.skip(frames),
+            high: self.high.skip(frames),
+        }
+    }
+}
+
+/// 復元する 1 ブロック。
+pub(crate) struct BlockRef<'a> {
+    pub data: &'a AdpcmData,
+    /// 層の中での番号。
+    pub index: usize,
+    pub layers: LayerRamps,
+}
+
 /// 層つき ADPCM の音声データ。
 ///
 /// 層ごとに別の配列で、その中はチャンネル 0 の全ブロック、チャンネル 1 の全ブロック…と並ぶ。
@@ -168,6 +250,15 @@ impl AdpcmData {
         }
     }
 
+    /// `index` 番目のブロックの、Base の目盛りの最大値 (無音なら 0)。
+    pub(crate) fn max_step(&self, index: usize) -> i32 {
+        let block: &[u8; BASE_BYTES] = nth(&self.base, index);
+        block[BASE_CTRL..BASE_CTRL + GROUPS]
+            .iter()
+            .map(|&ctrl| STEPS.get(split_ctrl(ctrl).1 as usize).copied())
+            .fold(0, |max, step| max.max(step.unwrap_or(0)))
+    }
+
     /// 1 チャンネルあたりのブロック数。
     pub(crate) fn blocks(&self) -> usize {
         self.frame_count.div_ceil(BLOCK_FRAMES)
@@ -182,25 +273,32 @@ impl AdpcmData {
         out: &mut [Block],
     ) {
         let at = channel * self.blocks() + first;
-        decode_refs(out.len(), layer, out, |i| Some((self, at + i)));
+        decode_refs(out.len(), out, |i| {
+            Some(BlockRef {
+                data: self,
+                index: at + i,
+                layers: LayerRamps::up_to(layer),
+            })
+        });
     }
 }
 
-/// `n` 個のブロックを `out` の先頭から詰めて復元する。`block(i)` は i 番目の (データ, 層の中での番号)。
+/// `n` 個のブロックを `out` の先頭から詰めて復元する。
 ///
 /// 別々のデータのブロックを混ぜてよい。`None` のブロックは中身を決めない (呼び出し側は使わない)。
 pub(crate) fn decode_refs<'a>(
     n: usize,
-    layer: AdpcmLayer,
     out: &mut [Block],
-    block: impl Fn(usize) -> Option<(&'a AdpcmData, usize)>,
+    block: impl Fn(usize) -> Option<BlockRef<'a>>,
 ) {
     static EMPTY: [u8; BASE_BYTES] = [0; BASE_BYTES];
     for first in (0..n).step_by(LANES) {
         let used = (n - first).min(LANES);
         // 8 個に満たなければ、空きレーンに最後のブロックを入れて捨てる。
         let refs: [_; LANES] = std::array::from_fn(|i| block(first + i.min(used - 1)));
-        let base = refs.map(|r| r.map_or(&EMPTY, |(d, i)| nth(&d.base, i)));
+        let base = refs
+            .each_ref()
+            .map(|r| r.as_ref().map_or(&EMPTY, |r| nth(&r.data.base, r.index)));
         let out = &mut out[first..];
         if let Some(out) = out.first_chunk_mut::<LANES>() {
             simd::decode_base8(&base, out);
@@ -210,16 +308,23 @@ pub(crate) fn decode_refs<'a>(
             out[..used].copy_from_slice(&all[..used]);
         }
         for ((out, base), r) in out[..used].iter_mut().zip(base).zip(refs) {
-            let Some((data, i)) = r else { continue };
+            let Some(BlockRef {
+                data,
+                index,
+                layers,
+            }) = r
+            else {
+                continue;
+            };
             if let Some(mid) = &data.mid
-                && layer >= AdpcmLayer::Mid
+                && !layers.mid.is_off()
             {
-                simd::add_mid(base, nth(mid, i), out);
+                simd::add_mid(base, nth(mid, index), &layers.mid, out);
             }
             if let Some(high) = &data.high
-                && layer >= AdpcmLayer::High
+                && !layers.high.is_off()
             {
-                simd::add_high(nth(high, i), out);
+                simd::add_high(nth(high, index), &layers.high, out);
             }
         }
     }

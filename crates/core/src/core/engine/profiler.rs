@@ -67,6 +67,9 @@ pub struct ProfilerSource {
     /// このボイスを生んだ Playing のスロット (`PlayingId::index`)。ゲームは Playing しか
     /// 持たないので、行 → 呼び出し元の逆引きに使う (生きている間はスロットが再利用されない)。
     pub playing: u32,
+    /// 層つき ADPCM の、足している層の割合 `[Mid, High]` (Audio LOD)。ADPCM を鳴らして
+    /// いなければ `None` (LOD が無効のときも)。
+    pub layer_gains: Option<[f32; 2]>,
 }
 
 /// サウンドスレッドが publish する 1 フレームぶんの一貫スナップショット。
@@ -324,6 +327,7 @@ pub(crate) fn publish_profiler_frame(
     let emitter_slots = spatial_world.emitter_slots();
     let spatial_enableds = spatial_world.spatial_enableds();
     let playings = source_world.playings();
+    let lods = source_world.lods();
     for dense in 0..source_world.len() {
         // Sequence は今の子の行だけを載せる。
         if source_world.sequence_at(dense).is_hidden() {
@@ -357,6 +361,7 @@ pub(crate) fn publish_profiler_frame(
                 .get(dense)
                 .map_or([0.0; 3], |&slot| emitter_shared.position(slot)),
             playing: playings[dense],
+            layer_gains: lods[dense].gains(),
         });
     }
 

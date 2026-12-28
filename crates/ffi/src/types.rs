@@ -441,6 +441,7 @@ impl NeziaEngineConfig {
             } else {
                 nezia_core::UpdateMode::Sync
             },
+            ..EngineConfig::default()
         }
     }
 

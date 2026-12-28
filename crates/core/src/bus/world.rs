@@ -264,6 +264,36 @@ impl BusWorld {
         }
     }
 
+    /// バスごとに、マスターを出るまでの音量 (フェーダーの積) を書く。
+    /// Send があれば、大きいほうの経路で数える。エフェクトによる増減は含まない。
+    pub(crate) fn write_path_gains(&self, out: &mut [f32]) {
+        // 子から親への順に並んでいるので、逆にたどれば親が先に決まる。
+        for &bus in self.process_order.iter().rev() {
+            let bus = bus as usize;
+            let parent = self.output_bus_dense[bus] as usize;
+            let mut post = if parent == bus { 1.0 } else { out[parent] };
+            let mut pre = 0.0_f32;
+            for slot in 0..self.send_count_at(bus) {
+                let (dest, gain, position, kind) = self.send_at(bus, slot);
+                if SendDestKind::from_u8(kind) != Some(SendDestKind::Bus) {
+                    continue;
+                }
+                let path = gain.abs() * out[dest as usize];
+                if position == SendPosition::Pre as u8 {
+                    pre = pre.max(path);
+                } else {
+                    post = post.max(path);
+                }
+            }
+            let fader = if self.muted[bus] {
+                0.0
+            } else {
+                self.gain[bus].abs()
+            };
+            out[bus] = pre.max(fader * post);
+        }
+    }
+
     /// dense 配列のゲインスライス (Phase 3-2 Snapshot 補間で使用)。
     #[inline]
     #[must_use]

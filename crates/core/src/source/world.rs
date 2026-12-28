@@ -1,9 +1,10 @@
+use crate::adpcm::AdpcmLayer;
 use crate::bus::{MAX_SENDS, SendDestKind, SendId, SendPosition, SendTable};
 use crate::core::sparse_set::SparseSet;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
 use crate::entity::EntityId;
 
-use super::MAX_SENDS_PER_SOURCE;
+use super::{MAX_SENDS_PER_SOURCE, VoiceLod};
 
 /// Source 生成時の初期パラメータ。
 pub struct SourceComponent {
@@ -19,6 +20,8 @@ pub struct SourceComponent {
     /// Voice Virtualization 用優先度。Wwise / CRI ADX2 互換 (0..255、**高いほど高優先**)。
     /// 既定値 128 (中央値)。Wwise は 0..100、ADX2 は 0..255 だが、いずれも「高い値ほど重要」が共通。
     pub priority: u8,
+    /// 音が小さくても使う ADPCM の層 (Audio LOD の下限)。
+    pub min_layer: AdpcmLayer,
     /// Phase 3-4: 予約再生開始時刻 (絶対 DSP frame)。
     /// `0` は「未指定 = 即時再生」のセンチネル。それ以外は engine の DSP clock
     /// (`SoundEngine::dsp_time_samples`) 基準で発音開始する frame。
@@ -93,6 +96,7 @@ impl Default for SourceComponent {
             output_bus: 0,
             looping: false,
             priority: 128,
+            min_layer: AdpcmLayer::Base,
             start_dsp_frame: 0,
             playing: PLAYING_NONE,
             sound: u32::MAX,
@@ -152,6 +156,8 @@ pub struct SourceWorld {
     /// `sample_offset` だけ前進する (時間同期維持)。
     /// 毎フレーム冒頭の rebalance で再評価される。
     pub(super) is_virtual: Vec<bool>,
+    /// Audio LOD の状態。
+    pub(super) lod: Vec<VoiceLod>,
 
     // ── DSP Pre-Spatial エフェクトチェーン (Phase 2-3) ──
     /// Pre-Spatial エフェクトチェーン (resampler 後、Spatial 適用前のモノラル信号に作用)。
@@ -213,6 +219,7 @@ impl SourceWorld {
             looping: Vec::with_capacity(max_sources),
             priority: Vec::with_capacity(max_sources),
             is_virtual: Vec::with_capacity(max_sources),
+            lod: Vec::with_capacity(max_sources),
             pre_chain: Vec::with_capacity(max_sources),
             pre_count: Vec::with_capacity(max_sources),
             start_dsp_frame: Vec::with_capacity(max_sources),
@@ -246,6 +253,7 @@ impl SourceWorld {
         self.priority.push(params.priority);
         // 仮想化判定は次のフレーム冒頭で行う。spawn 時点では物理として登録。
         self.is_virtual.push(false);
+        self.lod.push(VoiceLod::new(params.min_layer));
         self.pre_chain.push(
             [EffectId {
                 index: 0,
@@ -309,6 +317,7 @@ impl SourceWorld {
         self.looping.swap_remove(dense_index);
         self.priority.swap_remove(dense_index);
         self.is_virtual.swap_remove(dense_index);
+        self.lod.swap_remove(dense_index);
         self.pre_chain.swap_remove(dense_index);
         self.pre_count.swap_remove(dense_index);
         self.start_dsp_frame.swap_remove(dense_index);
@@ -349,6 +358,7 @@ impl SourceWorld {
             + vec_cap_bytes(&self.looping)
             + vec_cap_bytes(&self.priority)
             + vec_cap_bytes(&self.is_virtual)
+            + vec_cap_bytes(&self.lod)
             + vec_cap_bytes(&self.pre_chain)
             + vec_cap_bytes(&self.pre_count)
             + vec_cap_bytes(&self.start_dsp_frame)
@@ -410,6 +420,7 @@ impl SourceWorld {
     pub fn set_sample_offset(&mut self, id: EntityId, value: f32) -> bool {
         if let Some(i) = self.resolve(id) {
             self.sample_offset[i] = value;
+            self.lod[i].restart();
             true
         } else {
             false
@@ -546,7 +557,13 @@ impl SourceWorld {
     pub(crate) fn write_sample_offset(&mut self, dense: usize, value: f32) {
         if let Some(s) = self.sample_offset.get_mut(dense) {
             *s = value;
+            self.lod[dense].restart();
         }
+    }
+
+    /// Audio LOD の状態の dense 配列。
+    pub(crate) fn lods(&self) -> &[VoiceLod] {
+        &self.lod
     }
 
     pub(crate) fn looping_at(&self, dense: usize) -> bool {
@@ -602,6 +619,7 @@ impl SourceWorld {
         output_bus: u32,
         looping: bool,
         priority: u8,
+        min_layer: AdpcmLayer,
     ) {
         self.vol[dense] = vol;
         self.pitch[dense] = pitch;
@@ -610,6 +628,7 @@ impl SourceWorld {
         self.output_bus[dense] = output_bus;
         self.looping[dense] = looping;
         self.priority[dense] = priority;
+        self.lod[dense] = VoiceLod::new(min_layer);
     }
 
     /// dense のボイスを `stop_frame` から `fade_frames` かけて止める (Event の `Stop`)。
