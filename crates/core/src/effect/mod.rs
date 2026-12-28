@@ -208,7 +208,6 @@ mod tests {
         // 1 LPF が 10kHz サイン波を 1kHz cutoff で減衰させることをチェーン経由で確認。
         let mut meta = EffectWorld::new();
         let mut lpf = LpfWorld::new();
-        let mut hpf = HpfWorld::new();
         let id = EntityId {
             index: 0,
             generation: 0,
@@ -245,7 +244,6 @@ mod tests {
     fn disabled_effect_passes_through() {
         let mut meta = EffectWorld::new();
         let mut lpf = LpfWorld::new();
-        let mut hpf = HpfWorld::new();
         let id = EntityId {
             index: 0,
             generation: 0,
