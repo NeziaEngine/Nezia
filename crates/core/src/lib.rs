@@ -1,3 +1,4 @@
+mod adpcm;
 mod audio;
 mod buffer_pool;
 mod bus;
@@ -33,6 +34,9 @@ pub use core::engine::{ProfilerFrameGuard, SnapshotBuilder, SoundEngine};
 
 /// エンジン初期化時のキャパシティ設定 (`SoundEngine::with_config` に渡す)。
 pub use config::{EngineConfig, UpdateMode};
+
+/// 層つき ADPCM (音声データの圧縮保持)。
+pub use adpcm::{AdpcmData, AdpcmLayer};
 
 /// メモリ上のバイト列からオーディオメタデータを取得する。
 pub use audio::{AudioBuffer, AudioMetadata, I16_TO_F32, load_from_memory, peek_metadata};
