@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use crossbeam_channel::{RecvTimeoutError, Sender, unbounded};
 use nezia_core::{
-    AttenuationCurveId, BufferId, ClipSpatial, EmitterOverride, EntityId, Notification, PlayingId,
-    SoundEngine, SoundId,
+    AttenuationCurveId, BufferId, ClipSpatial, EmitterOverride, EntityId, LoadOptions,
+    Notification, PlayingId, SoundEngine, SoundId,
 };
 use tokio::sync::{broadcast, oneshot};
 
@@ -36,10 +36,13 @@ const EVENT_CHANNEL_CAPACITY: usize = 256;
 
 /// エンジンスレッドへの要求。応答は同梱した oneshot で返す。
 enum EngineRequest {
-    Load {
+    /// デコード済みのバッファを登録する。
+    AddBuffer {
+        buffer: nezia_core::AudioBuffer,
+        reply: oneshot::Sender<Result<BufferId, String>>,
+    },
+    LoadStreaming {
         path: String,
-        /// true でストリーミングバッファとしてロードする (フルデコードなし)。
-        streaming: bool,
         /// ストリーミング時のリング容量目安 (秒)。0 以下 = core 既定 (1.0)。
         buffer_seconds: f32,
         reply: oneshot::Sender<Result<BufferId, String>>,
@@ -121,22 +124,39 @@ impl EngineHandle {
         self.events.subscribe()
     }
 
-    /// オーディオファイルをロードする。`streaming = true` でストリーミング
-    /// バッファ (フルデコードなし・即応答) としてロードする。
-    pub async fn load(
+    /// オーディオファイルをロードする。デコードは別のスレッドで行い、エンジンを待たせない。
+    pub async fn load(&self, path: String, options: LoadOptions) -> Result<BufferId, EngineError> {
+        let buffer = tokio::task::spawn_blocking(move || {
+            nezia_core::load_with(path, options).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| EngineError::Load(format!("load task panicked: {e}")))?
+        .map_err(EngineError::Load)?;
+        self.request_buffer(|reply| EngineRequest::AddBuffer { buffer, reply })
+            .await
+    }
+
+    /// ストリーミングバッファ (フルデコードなし・即応答) としてロードする。
+    pub async fn load_streaming(
         &self,
         path: String,
-        streaming: bool,
         buffer_seconds: f32,
+    ) -> Result<BufferId, EngineError> {
+        self.request_buffer(|reply| EngineRequest::LoadStreaming {
+            path,
+            buffer_seconds,
+            reply,
+        })
+        .await
+    }
+
+    async fn request_buffer(
+        &self,
+        request: impl FnOnce(oneshot::Sender<Result<BufferId, String>>) -> EngineRequest,
     ) -> Result<BufferId, EngineError> {
         let (reply, rx) = oneshot::channel();
         self.tx
-            .send(EngineRequest::Load {
-                path,
-                streaming,
-                buffer_seconds,
-                reply,
-            })
+            .send(request(reply))
             .map_err(|_| EngineError::Disconnected)?;
         match rx.await {
             Ok(Ok(id)) => Ok(id),
@@ -451,29 +471,27 @@ fn handle(
     req: EngineRequest,
 ) {
     match req {
-        EngineRequest::Load {
+        EngineRequest::AddBuffer { buffer, reply } => {
+            let _ = reply.send(Ok(engine.add_buffer(buffer)));
+        }
+        EngineRequest::LoadStreaming {
             path,
-            streaming,
             buffer_seconds,
             reply,
         } => {
-            let result = if streaming {
-                let opts = nezia_core::StreamingOpts {
-                    buffer_seconds: if buffer_seconds > 0.0 {
-                        buffer_seconds
-                    } else {
-                        nezia_core::StreamingOpts::default().buffer_seconds
-                    },
-                };
-                engine
-                    .load_streaming(&path, opts)
-                    .map_err(|e| e.to_string())
-                    .inspect(|id| {
-                        res.streaming_buffers.insert(*id);
-                    })
-            } else {
-                engine.load(&path).map_err(|e| e.to_string())
+            let opts = nezia_core::StreamingOpts {
+                buffer_seconds: if buffer_seconds > 0.0 {
+                    buffer_seconds
+                } else {
+                    nezia_core::StreamingOpts::default().buffer_seconds
+                },
             };
+            let result = engine
+                .load_streaming(&path, opts)
+                .map_err(|e| e.to_string())
+                .inspect(|id| {
+                    res.streaming_buffers.insert(*id);
+                });
             let _ = reply.send(result);
         }
         EngineRequest::Play {

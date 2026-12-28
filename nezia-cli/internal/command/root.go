@@ -28,9 +28,10 @@ Usage:
 Commands:
   ping                       daemon の疎通確認とバージョン取得
   load <path> [flags]        オーディオファイルをロードし buffer handle を返す
-  peaks <path> [--bins n]    波形ピーク列を計算する (Editor の波形表示用)
       --streaming            ストリーミングバッファとしてロード (長尺 BGM 向け、即応答)
       --buffer-seconds <f>   ストリーミングリング容量の目安 (省略 = daemon 既定)
+      --storage adpcm|pcm16 --max-layer base|mid|high   メモリでの持ち方と層の上限
+  peaks <path> [--bins n]    波形ピーク列を計算する (Editor の波形表示用)
   play <buffer> [flags]      buffer を再生し playing handle を返す
       --volume <f> --pitch <f> --loop
       --bus <name>           出力先バス (mixer load の論理名、省略 = Master)

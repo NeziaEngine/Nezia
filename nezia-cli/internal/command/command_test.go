@@ -138,6 +138,25 @@ func TestLoadDefaultIsStatic(t *testing.T) {
 	}
 }
 
+func TestLoadStorageFlags(t *testing.T) {
+	fake := &fakeDaemon{}
+	env, _ := newEnv(t, fake, output.JSON)
+	if code := Dispatch(env, "load", []string{"--storage", "adpcm", "--max-layer", "mid", "x.wav"}); code != 0 {
+		t.Fatalf("exit=%d", code)
+	}
+	if got := fake.lastLoad.GetStorage(); got != neziav1.BufferStorage_BUFFER_STORAGE_ADPCM {
+		t.Errorf("storage=%v", got)
+	}
+	if got := fake.lastLoad.GetMaxLayer(); got != neziav1.AdpcmLayer_ADPCM_LAYER_MID {
+		t.Errorf("max_layer=%v", got)
+	}
+	for _, args := range [][]string{{"--storage", "mp3", "x.wav"}, {"--max-layer", "top", "x.wav"}} {
+		if code := Dispatch(env, "load", args); code != client.ExitAppErr {
+			t.Errorf("%v: exit=%d", args, code)
+		}
+	}
+}
+
 func TestPeaksSendsBinsAndPath(t *testing.T) {
 	fake := &fakeDaemon{}
 	env, stdout := newEnv(t, fake, output.JSON)

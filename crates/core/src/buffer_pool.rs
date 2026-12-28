@@ -1,10 +1,9 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
-use crate::audio::{self, AudioBuffer};
-use crate::streaming::{StreamCmd, StreamingHandle, StreamingOpts, spawn_streaming_worker};
+use crate::audio::AudioBuffer;
+use crate::streaming::{StreamCmd, StreamingHandle};
 
 /// バッファスロットの最大数。
 const MAX_BUFFERS: usize = 1024;
@@ -75,24 +74,18 @@ impl AudioBufferPool {
         total
     }
 
-    /// オーディオファイルをストリーミング再生用にロードする (Phase 2-4)。
+    /// 起動済みのデコードワーカーを、ストリーミングバッファとして登録する (Phase 2-4)。
     ///
-    /// バックグラウンドのデコードワーカを spawn し、`AudioBuffer::Streaming` を
-    /// 同じ `BufferId` 空間のスロットに格納する。`play_with_handle` 等の既存 API は
+    /// 静的バッファと同じ `BufferId` 空間のスロットに格納する。再生などの API は
     /// 静的・streaming の区別なく利用できる。
     /// 詳細は `docs/design/core/streaming.md` を参照。
-    pub fn load_streaming<P: AsRef<Path>>(
-        &mut self,
-        path: P,
-        opts: StreamingOpts,
-    ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        let handle = spawn_streaming_worker(path, opts)?;
-        let channels = handle.channels;
-        let sample_rate = handle.sample_rate;
-        let state = Arc::clone(&handle.state);
-        let buffer = Arc::new(AudioBuffer::from_streaming(state, channels, sample_rate));
-        let id = self.insert_with_streaming(buffer, Some(handle));
-        Ok(id)
+    pub fn insert_streaming(&mut self, handle: StreamingHandle) -> BufferId {
+        let buffer = Arc::new(AudioBuffer::from_streaming(
+            Arc::clone(&handle.state),
+            handle.channels,
+            handle.sample_rate,
+        ));
+        self.insert_with_streaming(buffer, Some(handle))
     }
 
     /// streaming source の seek (worker に転送)。
@@ -122,36 +115,6 @@ impl AudioBufferPool {
             };
             h.send(StreamCmd::SetLoopRegion(region));
         }
-    }
-
-    /// オーディオファイルをロードし、ハンドルを返す。
-    pub fn load<P: AsRef<Path>>(
-        &mut self,
-        path: P,
-    ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        let buffer = Arc::new(audio::load(path)?);
-        Ok(self.insert(buffer))
-    }
-
-    /// メモリ上のエンコード済みバイト列からロードし、ハンドルを返す。
-    ///
-    /// `NeziaAudioClip.encodedBytes` / Resources / Addressables / WebRequest 経由の
-    /// バイト列を直接デコードする経路。Symphonia がフォーマットを自動判別する。
-    pub fn load_from_memory(
-        &mut self,
-        bytes: &[u8],
-    ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        let buffer = Arc::new(audio::load_from_memory(bytes)?);
-        Ok(self.insert(buffer))
-    }
-
-    /// 既にデコード済みの PCM サンプル列からロードし、ハンドルを返す。
-    ///
-    /// Unity の `AudioClip.GetData()` 結果を直接アップロードする経路（移行用ブリッジ）。
-    /// `samples` はインターリーブ形式。内部では i16 に量子化して保持する。
-    pub fn load_from_pcm(&mut self, samples: &[f32], channels: u16, sample_rate: u32) -> BufferId {
-        let buffer = Arc::new(AudioBuffer::from_pcm(samples, channels, sample_rate));
-        self.insert(buffer)
     }
 
     /// バッファをアンロードする。
@@ -202,9 +165,9 @@ impl AudioBufferPool {
         Some(id.index)
     }
 
-    /// デコード済みバッファをスロットに格納してハンドルを返す内部実装。
-    fn insert(&mut self, buffer: Arc<AudioBuffer>) -> BufferId {
-        self.insert_with_streaming(buffer, None)
+    /// ロード済みのバッファをスロットに格納してハンドルを返す。
+    pub fn insert(&mut self, buffer: AudioBuffer) -> BufferId {
+        self.insert_with_streaming(Arc::new(buffer), None)
     }
 
     /// streaming worker handle 付きでバッファを格納する内部実装。

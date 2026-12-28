@@ -69,7 +69,27 @@ message LoadBufferRequest {
   bool streaming = 2;
   // ストリーミング時のリング容量目安 (秒)。0 以下 = daemon 既定 (1.0 秒)。
   float buffer_seconds = 3;
+  // メモリでの持ち方。省略 = エンジンの既定。streaming = true のときは無視する。
+  // 実機と同じ音で試聴するために、クリップの設定をそのまま渡す。
+  BufferStorage storage = 4;
+  // これより上の ADPCM の層は持たない。省略 = 全層。
+  AdpcmLayer max_layer = 5;
 }
+
+enum BufferStorage {
+  BUFFER_STORAGE_UNSPECIFIED = 0;
+  BUFFER_STORAGE_ADPCM = 1;
+  BUFFER_STORAGE_PCM16 = 2;
+}
+
+// 層つき ADPCM の層。下の層ほど小さく、音質が低い。
+enum AdpcmLayer {
+  ADPCM_LAYER_UNSPECIFIED = 0;
+  ADPCM_LAYER_BASE = 1;
+  ADPCM_LAYER_MID = 2;
+  ADPCM_LAYER_HIGH = 3;
+}
+
 message LoadBufferResponse {
   BufferId buffer = 1;
 }

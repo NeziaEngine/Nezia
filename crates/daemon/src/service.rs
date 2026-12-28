@@ -5,6 +5,7 @@
 
 use std::pin::Pin;
 
+use nezia_core::{AdpcmLayer, BufferStorage, LoadOptions};
 use tokio::sync::broadcast;
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
@@ -14,12 +15,13 @@ use crate::proto::v1 as pb;
 use crate::proto::v1::notification::Kind;
 use crate::proto::v1::preview_daemon_server::PreviewDaemon;
 use crate::proto::v1::{
-    BufferId as ProtoBufferId, BusHandle as ProtoBusHandle, ComputePeaksRequest,
-    ComputePeaksResponse, ContainerHandle as ProtoContainerHandle, CreateContainerRequest,
-    CreateContainerResponse, DestroyContainerRequest, DestroyContainerResponse, LoadBufferRequest,
-    LoadBufferResponse, LoadMixerRequest, LoadMixerResponse, NamedBus, PingRequest, PingResponse,
-    PlayContainerRequest, PlayRequest, PlayResponse, PlayingHandle, StopAllRequest,
-    StopAllResponse, StopRequest, StopResponse, SubscribeNotificationsRequest,
+    AdpcmLayer as ProtoLayer, BufferId as ProtoBufferId, BufferStorage as ProtoStorage,
+    BusHandle as ProtoBusHandle, ComputePeaksRequest, ComputePeaksResponse,
+    ContainerHandle as ProtoContainerHandle, CreateContainerRequest, CreateContainerResponse,
+    DestroyContainerRequest, DestroyContainerResponse, LoadBufferRequest, LoadBufferResponse,
+    LoadMixerRequest, LoadMixerResponse, NamedBus, PingRequest, PingResponse, PlayContainerRequest,
+    PlayRequest, PlayResponse, PlayingHandle, StopAllRequest, StopAllResponse, StopRequest,
+    StopResponse, SubscribeNotificationsRequest,
 };
 
 pub struct PreviewService {
@@ -171,6 +173,24 @@ fn to_proto_notification(n: nezia_core::Notification) -> Kind {
     }
 }
 
+/// 省略した項目はエンジンの既定にする。
+fn load_options(storage: ProtoStorage, max_layer: ProtoLayer) -> LoadOptions {
+    let default = LoadOptions::default();
+    LoadOptions {
+        storage: match storage {
+            ProtoStorage::Unspecified => default.storage,
+            ProtoStorage::Adpcm => BufferStorage::Adpcm,
+            ProtoStorage::Pcm16 => BufferStorage::Pcm16,
+        },
+        max_layer: match max_layer {
+            ProtoLayer::Unspecified => default.max_layer,
+            ProtoLayer::Base => AdpcmLayer::Base,
+            ProtoLayer::Mid => AdpcmLayer::Mid,
+            ProtoLayer::High => AdpcmLayer::High,
+        },
+    }
+}
+
 #[tonic::async_trait]
 impl PreviewDaemon for PreviewService {
     async fn load_buffer(
@@ -181,11 +201,15 @@ impl PreviewDaemon for PreviewService {
         if req.path.is_empty() {
             return Err(Status::invalid_argument("path must not be empty"));
         }
-        match self
-            .engine
-            .load(req.path, req.streaming, req.buffer_seconds)
-            .await
-        {
+        let options = load_options(req.storage(), req.max_layer());
+        let result = if req.streaming {
+            self.engine
+                .load_streaming(req.path, req.buffer_seconds)
+                .await
+        } else {
+            self.engine.load(req.path, options).await
+        };
+        match result {
             Ok(id) => Ok(Response::new(LoadBufferResponse {
                 buffer: Some(to_proto_buffer(id)),
             })),
@@ -287,13 +311,17 @@ impl PreviewDaemon for PreviewService {
         let peaks = tokio::task::spawn_blocking(move || -> Result<Vec<f32>, Status> {
             let bytes = std::fs::read(&path)
                 .map_err(|e| Status::not_found(format!("read {path:?}: {e}")))?;
-            let buffer = nezia_core::load_from_memory(&bytes)
+            let options = LoadOptions {
+                storage: BufferStorage::Pcm16,
+                ..LoadOptions::default()
+            };
+            let buffer = nezia_core::load_from_memory_with(&bytes, options)
                 .map_err(|e| Status::internal(format!("decode failed: {e}")))?;
             let samples = buffer
-                .samples()
+                .to_pcm()
                 .ok_or_else(|| Status::internal("decoded buffer is not static"))?;
             Ok(compute_peak_bins(
-                samples,
+                &samples,
                 buffer.channels.max(1) as usize,
                 bins,
             ))

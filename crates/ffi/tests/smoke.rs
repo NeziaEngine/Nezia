@@ -4,9 +4,12 @@
 //! オーディオデバイスがない CI 等では `nezia_engine_new` が NULL を返す可能性があるため、
 //! その場合は早期 return する。
 
+use nezia::nezia_audio_encode_adpcm;
 use nezia::nezia_audio_peek_metadata;
 use nezia::nezia_buffer_load_from_memory;
+use nezia::nezia_buffer_load_from_memory_ex;
 use nezia::nezia_buffer_load_from_pcm;
+use nezia::nezia_buffer_load_from_pcm_ex;
 use nezia::nezia_buffer_reader_channels;
 use nezia::nezia_buffer_reader_close;
 use nezia::nezia_buffer_reader_open;
@@ -17,6 +20,7 @@ use nezia::nezia_buffer_unload;
 use nezia::nezia_bus_create;
 use nezia::nezia_bus_destroy;
 use nezia::nezia_bus_set_gain;
+use nezia::nezia_bytes_free;
 use nezia::nezia_engine_free;
 use nezia::nezia_engine_master_bus;
 use nezia::nezia_engine_new;
@@ -24,7 +28,25 @@ use nezia::nezia_engine_poll_notifications;
 use nezia::nezia_engine_set_volume;
 use nezia::nezia_engine_stop_all;
 use nezia::nezia_listener_set;
-use nezia::{NeziaAudioMetadata, NeziaResult, NeziaVec3};
+use nezia::nezia_load_options_default;
+use nezia::{
+    NEZIA_ADPCM_LAYER_BASE, NEZIA_ADPCM_LAYER_HIGH, NEZIA_BUFFER_STORAGE_PCM16, NeziaAudioMetadata,
+    NeziaBytes, NeziaLoadOptions, NeziaResult, NeziaVec3,
+};
+
+/// モノラル 48 kHz、16bit の WAV。
+fn wav(frames: usize) -> Vec<u8> {
+    let bytes = frames as u32 * 2;
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + bytes).to_le_bytes());
+    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    out.extend(48_000_u32.to_le_bytes());
+    out.extend(96_000_u32.to_le_bytes());
+    out.extend(b"\x02\0\x10\0data");
+    out.extend(bytes.to_le_bytes());
+    out.extend((0..frames).flat_map(|i| ((i % 90 * 200) as i16).to_le_bytes()));
+    out
+}
 
 #[test]
 fn lifecycle_smoke() {
@@ -76,7 +98,12 @@ fn lifecycle_smoke() {
         for (i, s) in pcm.iter_mut().enumerate() {
             *s = (i as f32) * 0.001;
         }
-        let pcm_id = nezia_buffer_load_from_pcm(engine, pcm.as_ptr(), pcm.len(), 2, 48_000);
+        let raw = NeziaLoadOptions {
+            storage: NEZIA_BUFFER_STORAGE_PCM16,
+            max_layer: NEZIA_ADPCM_LAYER_HIGH,
+        };
+        let pcm_id =
+            nezia_buffer_load_from_pcm_ex(engine, pcm.as_ptr(), pcm.len(), 2, 48_000, &raw);
         assert_ne!(pcm_id.index, u32::MAX, "load_from_pcm must succeed");
 
         // BufferReader: 任意スレッドから PCM を取り出せること
@@ -91,7 +118,7 @@ fn lifecycle_smoke() {
         let mut dst = vec![0.0f32; 8];
         let read = nezia_buffer_reader_read(reader, 0, dst.as_mut_ptr(), dst.len());
         assert_eq!(read, 4); // 4 frames (8 samples / 2 channels)
-        // 静的バッファは i16 で保持する (0.001 刻みは 16bit 格子に乗らないので TPDF ディザ付き
+        // i16 で保持する (0.001 刻みは 16bit 格子に乗らないので TPDF ディザ付き
         // 量子化)。誤差は 2 LSB 以内。
         let lsb2 = 2.0 / 32768.0;
         assert!(dst[0].abs() <= lsb2);
@@ -104,6 +131,42 @@ fn lifecycle_smoke() {
         // 不正引数: channels=0
         let bad = nezia_buffer_load_from_pcm(engine, pcm.as_ptr(), pcm.len(), 0, 48_000);
         assert_eq!(bad.index, u32::MAX);
+
+        // 未知の設定は失敗する。既定の設定は受け付ける。
+        let mut options = NeziaLoadOptions {
+            storage: 99,
+            max_layer: 0,
+        };
+        let load = |o: &NeziaLoadOptions| {
+            nezia_buffer_load_from_pcm_ex(engine, pcm.as_ptr(), pcm.len(), 2, 48_000, o)
+        };
+        assert_eq!(load(&options).index, u32::MAX);
+        assert_eq!(nezia_load_options_default(&mut options), NeziaResult::Ok);
+        assert_ne!(load(&options).index, u32::MAX);
+
+        // 圧縮してからロードする。層を減らすと小さくなる。
+        let wav = wav(6400);
+        let encode = |bytes: &[u8], layer: u32| {
+            let mut out = NeziaBytes {
+                ptr: std::ptr::null_mut(),
+                len: 0,
+            };
+            let r = nezia_audio_encode_adpcm(bytes.as_ptr(), bytes.len(), layer, &mut out);
+            (r, out)
+        };
+        let (r, full) = encode(&wav, NEZIA_ADPCM_LAYER_HIGH);
+        assert_eq!((r, full.len), (NeziaResult::Ok, 32 + 100 * 60));
+        let id = nezia_buffer_load_from_memory_ex(engine, full.ptr, full.len, std::ptr::null());
+        assert_ne!(id.index, u32::MAX);
+        let (r, base) = encode(
+            std::slice::from_raw_parts(full.ptr, full.len),
+            NEZIA_ADPCM_LAYER_BASE,
+        );
+        assert_eq!((r, base.len), (NeziaResult::Ok, 32 + 100 * 32));
+        nezia_bytes_free(full);
+        nezia_bytes_free(base);
+        assert_eq!(encode(&wav, 3).0, NeziaResult::InvalidArgument);
+        assert_eq!(encode(&[0; 32], 0).0, NeziaResult::DecodeError);
 
         // load_from_memory: 不正バイト列はデコード失敗 → INVALID
         let garbage = [0u8; 32];

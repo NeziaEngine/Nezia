@@ -41,7 +41,7 @@ unsafe fn clip(engine: *mut NeziaEngine, frames: usize, looping: bool) -> NeziaS
         effect_count: 0,
         send_count: 0,
         has_cone: 0,
-        _pad: 0,
+        min_layer: 0,
         cone_inner_angle: 360.0,
         cone_outer_angle: 360.0,
         cone_outer_gain: 1.0,

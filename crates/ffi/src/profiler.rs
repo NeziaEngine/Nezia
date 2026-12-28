@@ -55,13 +55,16 @@ pub struct NeziaProfilerSource {
     pub position_z: f32,
     /// このボイスを生んだ Playing の index (`NeziaPlayingId::index`)。行 → 呼び出し元の逆引き用。
     pub playing_index: u32,
+    /// 層つき ADPCM の、足している Mid / High の割合 (0..=1)。ADPCM を鳴らしていなければ -1。
+    pub layer_mid: f32,
+    pub layer_high: f32,
 }
 
 // C# 側 (Nezia.Unity) の StructLayout と一致させるためサイズを固定する。
 // フィールドを追加したら Unity 側の構造体定義も合わせて更新すること。
 const _: () = {
     assert!(size_of::<NeziaProfilerBus>() == 24);
-    assert!(size_of::<NeziaProfilerSource>() == 52);
+    assert!(size_of::<NeziaProfilerSource>() == 60);
 };
 
 /// プロファイラ publish の有効/無効を切り替える。
@@ -222,6 +225,7 @@ pub unsafe extern "C" fn nezia_profiler_copy_sources(
         // SAFETY: 呼出側契約により out_ptr は capacity 個の書き込み可能領域。
         let out = unsafe { slice::from_raw_parts_mut(out_ptr, count) };
         for (dst, src) in out.iter_mut().zip(frame.sources.iter()) {
+            let [layer_mid, layer_high] = src.layer_gains.unwrap_or([-1.0; 2]);
             *dst = NeziaProfilerSource {
                 index: src.index,
                 generation: src.generation,
@@ -239,6 +243,8 @@ pub unsafe extern "C" fn nezia_profiler_copy_sources(
                 position_y: src.position[1],
                 position_z: src.position[2],
                 playing_index: src.playing,
+                layer_mid,
+                layer_high,
             };
         }
         count

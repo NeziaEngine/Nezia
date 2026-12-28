@@ -509,10 +509,9 @@ fn streaming_children_join_without_a_gap_and_replay() {
     let path = std::env::temp_dir().join(format!("nezia_seq_{}.wav", std::process::id()));
     std::fs::write(&path, wav(&samples)).unwrap();
     let mut r = Rig::new(64);
-    let buf = r
-        .core
-        .load_streaming(&path, crate::streaming::StreamingOpts::default())
-        .unwrap();
+    let worker =
+        crate::streaming::spawn_streaming_worker(&path, crate::streaming::StreamingOpts::default());
+    let buf = r.core.add_streaming(worker.unwrap());
     let stream = r.core.register_clip(&ClipParams::new(buf)).unwrap();
     let still = r.clip(&dc(1600, 0.5), 48_000);
     let s = r.sequence(&[stream, still], SequenceJoin::Crossfade(0.01), true);

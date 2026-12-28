@@ -43,6 +43,8 @@ func cmdSchema(env *Env) int {
 					{Name: "path", Type: "string", Positional: true},
 					{Name: "--streaming", Type: "bool", Default: false},
 					{Name: "--buffer-seconds", Type: "float", Default: 0.0},
+					{Name: "--storage", Type: "string (adpcm|pcm16)", Default: ""},
+					{Name: "--max-layer", Type: "string (base|mid|high)", Default: ""},
 				},
 				Output: map[string]string{"buffer": "string (<index>-<generation>)"},
 			},

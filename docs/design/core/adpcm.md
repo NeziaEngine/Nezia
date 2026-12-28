@@ -285,7 +285,7 @@ Unity アセットは丸ごと読まれるため、層を別に読めるファ�
 ## API
 
 ```rust
-pub enum BufferStorage { Adpcm, Pcm16 }          // 既定 Adpcm。Pcm16 は非常口
+pub enum BufferStorage { Adpcm, Pcm16 }          // 既定は試聴に合格したら Adpcm。今は Pcm16
 
 pub enum AdpcmLayer { Base, Mid, High }          // 既定 High
 
@@ -294,21 +294,22 @@ pub struct LoadOptions { pub storage: BufferStorage, pub max_layer: AdpcmLayer }
 engine.load_with(path, LoadOptions)
 engine.load_from_memory_with(bytes, LoadOptions)
 engine.load_from_pcm_with(samples, channels, sample_rate, LoadOptions)
+engine.add_buffer(AudioBuffer)                   // 別スレッドで nezia::load_with したものを登録
 
 pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  // → NZAD。エンジン不要
 ```
 
 - 既存の `load` / `load_from_memory` / `load_from_pcm` の既定も `Adpcm` (全層) に変える。**既存プロジェクトの
-  音とロード時間が変わる** ので、リリースノートに書く。切り替えは PR 1 の試聴とエンコード速度の目標を
-  満たしてから PR 5 で行う。
+  音とロード時間が変わる** ので、リリースノートに書く。切り替えは試聴に合格してから、
+  `BufferStorage` の `#[default]` を移すだけで行う。
 - `max_layer` より上の層は読み込まない。`Pcm16` のときは無視する。
 - 入力が `NZAD` なら、`storage` の指定によらず ADPCM のまま保持する。`peek_metadata` も `NZAD` を読む。
 - 9 チャンネル以上は i16 で保持する。既定が ADPCM になっても、今までロードできたファイルは失敗させない。
 - `storage` は後から Vorbis などを足せるように、真偽値ではなく enum にする。FFI は `u32` で受け、
   未知の値はエラーにする。
 - **デコードとエンコードは `EngineCore` のロックの外で行い、スロットへの登録だけをロック内にする。**
-  現在はロックしたままデコードしており、非同期モードの制御スレッドを待たせる。エンコードが加わると
-  悪化するので、既存のロード API も合わせて直す。
+  長いロードの間も、非同期モードの制御スレッドは止まらない。daemon もデコードを別スレッドで行い、
+  エンジンのスレッドには登録だけを頼む。
 
 | 層 | 追加 |
 |---|---|
