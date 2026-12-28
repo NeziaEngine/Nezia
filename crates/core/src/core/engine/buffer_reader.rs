@@ -38,22 +38,22 @@ impl BufferReader {
         if channels == 0 {
             return 0;
         }
-        // BufferReader は静的バッファ (内部は i16) を前提とし、f32 に戻して書き込む。
-        // streaming バッファ向けには別途 streaming reader を提供する想定 (Phase 2-4 では未対応)。
-        let Some(samples) = self.buffer.static_samples() else {
+        if self.buffer.is_streaming() {
+            // streaming は PCM を全量持たないので読めない。
             return 0;
-        };
-        let requested_frames = dst.len() / channels;
+        }
         let total_frames = self.buffer.frame_count();
-        let available = total_frames.saturating_sub(frame_offset);
-        let frames = requested_frames.min(available);
-        let sample_offset = frame_offset * channels;
-        let sample_count = frames * channels;
-        for (d, &s) in dst[..sample_count]
-            .iter_mut()
-            .zip(&samples[sample_offset..sample_offset + sample_count])
-        {
-            *d = s as f32 * crate::audio::I16_TO_F32;
+        let frames = (dst.len() / channels).min(total_frames.saturating_sub(frame_offset));
+        if frames == 0 {
+            return 0;
+        }
+        let dst = &mut dst[..frames * channels];
+        if let Some(data) = self.buffer.adpcm() {
+            data.read(frame_offset, dst);
+        } else if let Some(samples) = self.buffer.static_samples() {
+            for (d, &s) in dst.iter_mut().zip(&samples[frame_offset * channels..]) {
+                *d = s as f32 * crate::audio::I16_TO_F32;
+            }
         }
         frames
     }

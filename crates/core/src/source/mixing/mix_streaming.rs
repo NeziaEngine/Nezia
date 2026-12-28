@@ -6,30 +6,17 @@
 
 use std::sync::Arc;
 
-use crate::effect::{EffectId, EffectSystem, EffectWorld, EffectWorlds, MAX_EFFECTS_PER_SOURCE};
-use crate::spatial::VoiceLpf;
 use crate::streaming::StreamingState;
 
-use super::send_route::{SendOutput, apply_send_outputs};
+use super::output::VoiceOutput;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn mix_streaming(
     stream: &Arc<StreamingState>,
     src_channels: usize,
     advance: f32,
-    left_gain: f32,
-    right_gain: f32,
-    bus_buf: &mut [f32],
-    device_channels: usize,
-    total_frames: usize,
-    pre_count: usize,
-    chain_copy: &[EffectId; MAX_EFFECTS_PER_SOURCE],
-    lpf: Option<&mut VoiceLpf<'_>>,
-    mono_scratch: &mut [f32],
-    effect_world: &EffectWorld,
-    effect_worlds: &mut EffectWorlds,
-    send_outputs: &[SendOutput],
+    out: &mut VoiceOutput<'_>,
 ) -> (usize, Option<usize>) {
+    let total_frames = out.frames;
     // 終わりの判定は peek より先に読む (後で読むと、間に書かれた分を捨ててしまう)。
     let complete = stream.is_complete();
     // ring から最大限の contiguous slice を peek (lookahead +2 frame で線形補間用)。
@@ -62,9 +49,8 @@ pub(super) fn mix_streaming(
     // looping wrap は worker 責務なので静的版の `frame_count_f` 比較は不要。
     // 線形補間の上限を win_frames - 1 で守るだけ。
 
-    let needs_mono_path = pre_count > 0 || !send_outputs.is_empty() || lpf.is_some();
-
-    if needs_mono_path && total_frames <= mono_scratch.len() {
+    if out.needs_mono() {
+        let mono_scratch = &mut *out.mono;
         let mut local_offset = 0.0_f32;
         let mut underrun_at: Option<usize> = None;
         for (n, slot) in mono_scratch.iter_mut().take(total_frames).enumerate() {
@@ -92,41 +78,7 @@ pub(super) fn mix_streaming(
                 stream.mark_underrun();
             }
         }
-        if pre_count > 0 {
-            EffectSystem::apply_chain(
-                effect_world,
-                effect_worlds,
-                &chain_copy[..pre_count],
-                &mut mono_scratch[..total_frames],
-                1,
-            );
-        }
-        if let Some(lpf) = lpf {
-            lpf.process(&mut mono_scratch[..total_frames]);
-        }
-        for (n, frame) in bus_buf
-            .chunks_mut(device_channels)
-            .take(total_frames)
-            .enumerate()
-        {
-            let s = mono_scratch[n];
-            for (ch, out) in frame.iter_mut().enumerate() {
-                let gain = match ch {
-                    0 => left_gain,
-                    1 => right_gain,
-                    _ => (left_gain + right_gain) * 0.5,
-                };
-                *out += s * gain;
-            }
-        }
-        apply_send_outputs(
-            mono_scratch,
-            total_frames,
-            left_gain,
-            right_gain,
-            device_channels,
-            send_outputs,
-        );
+        out.finish_mono();
         let consumed = (local_offset.floor() as usize).min(win_frames);
         stream.ring.advance_read(consumed);
         return (consumed, underrun_at.filter(|_| last_window));
@@ -135,7 +87,8 @@ pub(super) fn mix_streaming(
     // 最速経路 (Pre-Spatial chain なし)。
     let mut local_offset = 0.0_f32;
     let mut underrun_at: Option<usize> = None;
-    for (n, frame) in bus_buf.chunks_mut(device_channels).enumerate() {
+    let (left_gain, right_gain) = (out.left_gain, out.right_gain);
+    for (n, frame) in out.bus.chunks_mut(out.device_channels).enumerate() {
         let frame_idx = local_offset as usize;
         if frame_idx >= limit {
             underrun_at = Some(n);
