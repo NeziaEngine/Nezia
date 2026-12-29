@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use crossbeam_channel::{RecvTimeoutError, Sender, unbounded};
 use nezia_core::{
-    AttenuationCurveId, BufferId, ClipSpatial, EmitterOverride, EntityId, LoadOptions,
-    Notification, PlayingId, SoundEngine, SoundId,
+    AttenuationCurveId, BufferId, ClipSpatial, EmitterOverride, EngineConfig, EntityId,
+    LoadOptions, Notification, PlayingId, SoundEngine, SoundId,
 };
 use tokio::sync::{broadcast, oneshot};
 
@@ -267,9 +267,20 @@ impl EngineHandle {
     }
 }
 
+/// オーサリング用の設定。どのプロジェクトのミキサーも試聴できるよう、バスとエフェクトの上限は
+/// ゲーム向けの既定より大きくする。
+fn authoring_config() -> EngineConfig {
+    EngineConfig {
+        max_buses: 64,
+        max_reverbs: 16,
+        max_compressors: 16,
+        ..EngineConfig::default()
+    }
+}
+
 /// エンジンスレッドを起動し、初期化完了を待ってから `EngineHandle` を返す。
 ///
-/// `SoundEngine::new()` (cpal デバイス確保) はスレッド内で行う。初期化失敗は
+/// `SoundEngine::with_config()` (cpal デバイス確保) はスレッド内で行う。初期化失敗は
 /// `io::Error` として呼出側へ伝える。
 pub fn spawn() -> io::Result<EngineHandle> {
     let (tx, rx) = unbounded::<EngineRequest>();
@@ -284,7 +295,7 @@ pub fn spawn() -> io::Result<EngineHandle> {
     std::thread::Builder::new()
         .name("nezia-engine".into())
         .spawn(move || {
-            let mut engine = match SoundEngine::new() {
+            let mut engine = match SoundEngine::with_config(authoring_config()) {
                 Ok(mut engine) => {
                     // 購読者ごとに種類を選べるよう、エンジンではすべての種類を出す
                     // (絞り込みは配信側、`service.rs`)。プレビュー用途なのでボイスは少ない。

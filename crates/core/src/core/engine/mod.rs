@@ -12,6 +12,8 @@ mod dictionary_api;
 mod direct_api;
 mod effect_alloc;
 mod effect_api;
+#[cfg(test)]
+mod effect_limit_tests;
 mod emitter_api;
 mod event_api;
 mod handle;
@@ -45,15 +47,14 @@ use ringbuf::{HeapRb, traits::Split};
 use crate::audio::AudioBuffer;
 use crate::buffer_pool::AudioBufferPool;
 use crate::bus::BusWorld;
-use crate::capture::{CaptureReader, CaptureShared};
+use crate::capture::{CaptureHost, CaptureShared};
 use crate::command::Command;
-use crate::config::EngineConfig;
+use crate::config::{EngineConfig, MemoryBudget};
 use crate::core::bus_routing::BusRoutingMirror;
 use crate::effect::{EffectWorld, EffectWorlds};
 use crate::emitter::{
     EmitterAllocator, EmitterReleaseState, EmitterResults, EmitterShared, EmitterWorld,
 };
-use crate::entity::EntityId;
 use crate::metrics::EngineMetrics;
 use crate::notification::{NOTIFICATION_RING_CAPACITY, Notification, VoiceEndState};
 use crate::snapshot::{Snapshot, SnapshotRegistry};
@@ -164,10 +165,13 @@ pub(crate) struct EngineCore {
     pub(super) pending_notifications: Vec<Notification>,
     /// Playing の実行済み数の読み取り用の作業領域。
     pub(super) playing_done_scratch: Vec<u16>,
-    /// Phase 3-3 PR2: Compressor EffectId → 所属バス EntityId のマッピング。
-    /// `add_send_to_compressor` で sidechain Send を貼る際、メインスレッドが
-    /// 所属バスを resolve して DAG topological sort のエッジに反映するために使う。
-    pub(super) compressor_owners: HashMap<crate::effect::EffectId, EntityId>,
+    /// バス・Reverb・Compressor の上限 (`EngineConfig`)。
+    pub(super) max_buses: usize,
+    pub(super) max_reverbs: usize,
+    pub(super) max_compressors: usize,
+    /// バスに付けたエフェクト → 種別・バス・位置。上限の判定、バス削除時の後始末と、
+    /// sidechain Send の DAG エッジ (Compressor の所属バス) に使う。
+    pub(super) bus_effects: HashMap<crate::effect::EffectId, effect_api::BusEffect>,
     /// メイン⇄サウンド両スレッドで共有する SoA ライブパラメータ。
     /// `set_source_volume` 等は SPSC コマンドではなくこちらに直接 atomic store する。
     pub(super) live_params: Arc<SourceLiveParams>,
@@ -202,9 +206,8 @@ pub(crate) struct EngineCore {
     pub(super) device_channels: u16,
     /// マスター出力キャプチャの enabled フラグ + ドロップ累積。audio thread と共有。
     pub(super) capture_shared: Arc<CaptureShared>,
-    /// 初回 `enable_master_capture()` 呼び出しで `take()` される唯一のリーダー。
-    /// 取った後は再 enable しても `None` のまま (既存ハンドルが流量を受け続ける)。
-    pub(super) capture_reader: Option<CaptureReader>,
+    /// 録音用リングの遅延確保 (初回 `enable_master_capture()` で確保する)。
+    pub(super) capture_host: CaptureHost,
     /// エンジン起動以降の累積処理フレーム数。`dsp_time_samples()` で公開。
     pub(super) dsp_time_frames: Arc<AtomicU64>,
     /// audio thread と共有するベンチマーク用ランタイム計測値。
@@ -215,9 +218,28 @@ pub(crate) struct EngineCore {
     /// audio thread 側 World は capacity を増やさない設計なので静的でよい。
     /// `memory_stats()` の breakdown 集計で使う。
     pub(super) audio_thread_static_bytes: u64,
-    /// マスター出力キャプチャ SPSC リングの確保バイト (= capacity_samples * 4)。
-    /// `device_sample_rate` × `device_channels` × `CAPTURE_RING_SECONDS` から init 時に算出。
-    pub(super) capture_ring_bytes: u64,
+}
+
+/// 録音用リングのサンプル数。
+fn capture_ring_samples(sample_rate: f32, channels: usize) -> usize {
+    ((sample_rate * CAPTURE_RING_SECONDS) as usize).max(1) * channels.max(1)
+}
+
+/// [`EngineConfig::memory_budget`] の中身。式の写しではなく本物を作って数えるので、
+/// 構造が変わってもずれない。
+pub(crate) fn memory_budget(
+    config: &EngineConfig,
+    sample_rate: u32,
+    channels: u16,
+) -> MemoryBudget {
+    let channels = usize::from(channels.max(1));
+    let (core, _audio) = EngineCore::build(config, sample_rate as f32, channels);
+    MemoryBudget {
+        fixed_bytes: core.memory_stats().breakdown_total(),
+        capture_bytes: (capture_ring_samples(sample_rate as f32, channels)
+            * std::mem::size_of::<f32>()) as u64,
+        profiler_bytes: profiler::profiler_buffer_bytes(config.max_sources),
+    }
 }
 
 impl EngineCore {
@@ -318,7 +340,7 @@ impl EngineCore {
             Arc::new(ArcSwap::from_pointee(Vec::new()));
         let shared_snapshots_clone = Arc::clone(&shared_snapshots);
 
-        let bus_world = BusWorld::new();
+        let bus_world = BusWorld::with_capacity(config.max_buses);
         let master_bus_id = bus_world.master_entity();
 
         let source_world = SourceWorld::with_capacity(config.max_sources);
@@ -328,30 +350,20 @@ impl EngineCore {
             device_sample_rate,
         );
         let effect_world = EffectWorld::new();
-        let effect_worlds = EffectWorlds::new();
+        let effect_worlds = EffectWorlds::with_capacity(config.max_reverbs, config.max_compressors);
 
         let live_params = Arc::new(SourceLiveParams::with_capacity(config.max_sources));
         let live_params_audio = Arc::clone(&live_params);
 
-        // マスター出力キャプチャ用 SPSC リングを構築。サンプル単位で 1 秒ぶん確保。
-        // 例: 48000 Hz / 2ch = 96000 samples = 384 KB。device_channels が 0 の場合は
-        // 後段で除算事故を起こすため、最低 1 として扱う (cpal は通常 1ch 以上を返す)。
-        let capture_capacity_samples =
-            ((device_sample_rate * CAPTURE_RING_SECONDS) as usize).max(1) * device_channels.max(1);
-        let capture_ring = HeapRb::<f32>::new(capture_capacity_samples);
-        let (capture_producer, capture_consumer) = capture_ring.split();
+        // 録音用リングは初回の `enable_master_capture()` まで確保しない。
+        let (capture_host, capture_sink) =
+            CaptureHost::new(capture_ring_samples(device_sample_rate, device_channels));
         let capture_shared = Arc::new(CaptureShared::new());
         let capture_shared_audio = Arc::clone(&capture_shared);
         let dsp_time_frames = Arc::new(AtomicU64::new(0));
         let dsp_time_frames_audio = Arc::clone(&dsp_time_frames);
         let metrics = Arc::new(EngineMetrics::new());
         let metrics_audio = Arc::clone(&metrics);
-        let capture_reader = Some(CaptureReader::new(
-            capture_consumer,
-            Arc::clone(&capture_shared),
-            device_sample_rate as u32,
-            device_channels as u16,
-        ));
 
         // Audio thread 側 World が確保している静的ヒープを memory_stats() 用に集計しておく。
         // `AudioThread::new` で move される前にこのタイミングでしか観測できない。
@@ -395,7 +407,6 @@ impl EngineCore {
             + effect_worlds.memory_bytes()
             + emitter_world.memory_bytes()
             + emitter_results.memory_bytes()) as u64;
-        let capture_ring_bytes = (capture_capacity_samples * std::mem::size_of::<f32>()) as u64;
 
         let audio_thread = AudioThread::new(
             command_consumer,
@@ -428,7 +439,7 @@ impl EngineCore {
             device_channels,
             config.max_physical_voices,
             config.max_sources,
-            capture_producer,
+            capture_sink,
             capture_shared_audio,
             dsp_time_frames_audio,
             metrics_audio,
@@ -468,7 +479,10 @@ impl EngineCore {
             direct,
             fence: 0,
             pending_notifications: Vec::new(),
-            compressor_owners: HashMap::new(),
+            bus_effects: HashMap::new(),
+            max_buses: config.max_buses,
+            max_reverbs: config.max_reverbs,
+            max_compressors: config.max_compressors,
             live_params,
             source_snapshots_output,
             profiler_host: Arc::new(std::sync::Mutex::new(profiler_host)),
@@ -482,11 +496,10 @@ impl EngineCore {
             source_state_cache: SourceStateCache::with_capacity(config.max_sources),
             device_channels: device_channels as u16,
             capture_shared,
-            capture_reader,
+            capture_host,
             dsp_time_frames,
             metrics,
             audio_thread_static_bytes,
-            capture_ring_bytes,
         };
         (core, audio_thread)
     }

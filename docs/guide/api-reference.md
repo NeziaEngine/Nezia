@@ -30,6 +30,7 @@
 |---|---|---|
 | `new()` | `Result<Self, _>` | エンジンを起動する |
 | `with_config(EngineConfig)` | `Result<Self, _>` | 容量と `update_mode` (`Sync` / `Async`: 制御側の処理を回すスレッド) を指定して起動する |
+| `EngineConfig::memory_budget(sample_rate, channels)` | `Result<MemoryBudget, _>` | 設定から使うメモリ量を、起動せずに求める（起動時に確保する分・録音を有効にしたとき・プロファイラを有効にしたとき） |
 | `update_mode()` | `UpdateMode` | 起動したモード |
 | `update(&mut self)` | `()` | このフレームに積んだ要求 (再生・`post_event`・Playing やバスへの操作) を送る (同期: その場で解決、非同期: 制御スレッドを起こす) |
 | `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (再生終了など) を取り出して `f` に渡す (同期: 先に制御側の処理を行う、非同期: 処理済みの通知を受け取り制御スレッドを起こす) |
@@ -91,9 +92,9 @@ Playing が終わっていれば何もせず `false`。
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `master_bus()` | `EntityId` | マスターバスを取得 |
-| `create_bus(gain)` | `Option<EntityId>` | マスター直下にバスを作成 |
+| `create_bus(gain)` | `Option<EntityId>` | マスター直下にバスを作成。上限は `EngineConfig::max_buses`（マスターを含む、既定 32、最大 64） |
 | `create_bus_routed(gain, parent)` | `Option<EntityId>` | 任意の親の下に作成 |
-| `destroy_bus(id)` | `bool` | バスを削除（master は不可）|
+| `destroy_bus(id)` | `bool` | バスと、付いているエフェクトを削除（master は不可）|
 | `set_bus_gain(id, gain)` | `bool` | バスゲインを設定 |
 | `set_bus_muted(id, muted)` | `bool` | バスをミュート |
 | `set_bus_output(id, parent)` | `bool` | バスの親を変更（ループは拒否）|

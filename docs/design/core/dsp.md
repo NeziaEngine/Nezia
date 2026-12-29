@@ -77,7 +77,7 @@ SoundEngine（ファサード）
         ├── HpfWorld   ── LPF と対称
         ├── ReverbWorld
         │     ├── パラメータ SoA（room_size, damping, wet, dry, …）
-        │     └── 遅延ラインプール（フラット f32 配列・事前確保 MAX_REVERBS × N）
+        │     └── 遅延ラインプール（フラット f32 配列・事前確保 max_reverbs × N）
         └── （将来）EqWorld / CompressorWorld / …
 ```
 
@@ -188,7 +188,7 @@ struct ReverbWorld {
     effect_id_at_dense: Vec<EffectId>,
     states: Vec<ReverbState>,
     // 遅延ラインプール（フラット、初期化時に一括確保）
-    delay_pool: Vec<f32>,        // MAX_REVERBS × (N_COMBS × COMB_LEN + N_ALLPASS × AP_LEN)
+    delay_pool: Vec<f32>,        // max_reverbs × (N_COMBS × COMB_LEN + N_ALLPASS × AP_LEN)
 }
 
 struct ReverbState {
@@ -200,7 +200,7 @@ struct ReverbState {
 }
 ```
 
-- `delay_pool` は `EffectWorld` ではなく `ReverbWorld` が保有。Phase 2 は `MAX_REVERBS = 16`（Freeverb 既定で 1 体 ~100 KB、合計 1.6 MB を事前確保）。サウンドスレッドでは alloc しない。
+- `delay_pool` は `EffectWorld` ではなく `ReverbWorld` が保有。`EngineConfig::max_reverbs`（既定 4）体ぶんを初期化時に確保する（Freeverb 既定で 1 体 ~100 KB、合計 ~400 KB）。サウンドスレッドでは alloc しない。上限を超えると `add_effect` が `None` を返す。
 - Source 対象に Reverb を指定された場合、`add_effect` は `None` を返す（プール枯渇を待たず API 段階で拒否）。これは Phase 2-3 時点での暫定制約であり、業界標準 (Wwise / FMOD / Unity) では per-voice Reverb は技術的に可能だが運用上ほぼ使われず、**Aux Bus + Send/Return で 1 個の Reverb を共有**する形が標準パターンとなる。NEZIA も Phase 3-3 で Send/Return が入った時点で同じパターンが組めるようになり、Source 単位 Reverb の直接挿入機能を別途追加する必要はない。
 
 ### despawn と state_index の再マッピング
@@ -419,7 +419,7 @@ API 形は **Unity AudioMixer の AddEffect/RemoveEffect/SetEffectParameter** �
 | LPF/HPF state（per instance） | ~64 byte | 係数 + z 状態 × 2ch |
 | Reverb state（per instance） | ~100 KB | Freeverb 既定 8 comb + 4 allpass |
 | EffectWorld メタ層 | ~6 KB | 256 エフェクト × ~24 byte |
-| Reverb プール合計 | ~1.6 MB | 100 KB × 16 |
+| Reverb プール合計 | ~400 KB | 100 KB × `max_reverbs` (既定 4) |
 | EffectSystem スクラッチ | 32 KB | `MAX_MIX_BUFFER_SIZE × 4 byte`、wet 用一時 |
 | `UpdateEffectOrder` コマンドサイズ | 65 byte | 8 × `EffectId(8B)` + `len(1B)`、`UpdateProcessOrder` (257B) より小さく ringbuf 幅に影響なし |
 

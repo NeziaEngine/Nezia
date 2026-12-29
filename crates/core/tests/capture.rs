@@ -118,3 +118,26 @@ fn disable_capture_stops_filling_ring() {
         "after disable + drain, no new samples should arrive (got {n})"
     );
 }
+
+/// 止めた後に再び有効にすると、同じリーダーに流れ込む。
+#[test]
+fn capture_resumes_after_disable() {
+    let mut engine = match SoundEngine::new() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let mut reader = engine.enable_master_capture().expect("reader");
+    sleep_callbacks();
+    engine.disable_master_capture();
+    sleep_callbacks();
+    let mut buf = vec![0.0f32; 16384];
+    while reader.read_interleaved(&mut buf) > 0 {}
+    assert!(engine.enable_master_capture().is_none());
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut read = 0;
+    while read == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        read = reader.read_interleaved(&mut buf);
+    }
+    assert!(read > 0);
+}

@@ -378,6 +378,11 @@ impl SourceWorld {
             + self.sends.memory_bytes()
     }
 
+    /// Compressor の despawn に合わせて sidechain Send の宛先を更新する。
+    pub(crate) fn compressor_despawned(&mut self, removed: u32, last_was: u32) {
+        self.sends.compressor_despawned(removed, last_was);
+    }
+
     // ── 個別アクセス ──
 
     pub fn vol(&self, id: EntityId) -> Option<f32> {

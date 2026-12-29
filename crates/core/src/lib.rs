@@ -33,7 +33,7 @@ pub use core::engine::{ProfilerBus, ProfilerFrame, ProfilerSource};
 pub use core::engine::{ProfilerFrameGuard, SnapshotBuilder, SoundEngine};
 
 /// エンジン初期化時のキャパシティ設定 (`SoundEngine::with_config` に渡す)。
-pub use config::{EngineConfig, UpdateMode};
+pub use config::{EngineConfig, MemoryBudget, UpdateMode};
 
 /// 層つき ADPCM (音声データの圧縮保持)。
 pub use adpcm::{AdpcmData, AdpcmLayer};

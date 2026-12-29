@@ -43,18 +43,12 @@ pub const MAX_EFFECTS_PER_SOURCE: usize = 4;
 pub const MAX_LPF: usize = 256;
 pub const MAX_HPF: usize = 256;
 
-/// Reverb プール上限 (Bus 専用、遅延ラインメモリが大きいため少数)。
-pub const MAX_REVERBS: usize = 16;
-
-/// Phase 3-3: Compressor プール上限 (Bus 専用)。1 体あたり 32KB の sidechain buffer を持つ。
-pub const MAX_COMPRESSORS: usize = 16;
-
 /// Phase 3-5: PeakingEq プール上限。1 体 = 1 バンドで、複数バンド EQ は同一バスに
 /// 複数 chain することで構成する。LPF/HPF と同程度の余裕を持たせる。
 pub const MAX_PEQ: usize = 256;
 
 /// Phase 3-5: 単体 Limiter プール上限 (Bus 専用)。master / 集約バスに 1 体載せる
-/// 用途が中心で、Compressor (16) と同程度に抑える。
+/// 用途が中心で、少数に抑える。
 pub const MAX_LIMITERS: usize = 16;
 
 /// EffectId は EntityId を再利用する (sparse-set ベースで二層 ID を踏襲)。

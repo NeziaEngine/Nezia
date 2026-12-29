@@ -12,6 +12,9 @@
 //! モバイルなら `max_sources=512, max_physical_voices=24` 程度、PC なら
 //! `max_sources=4096, max_physical_voices=64` などタイトル別にチューニングできる。
 
+use crate::bus::MAX_BUSES;
+use crate::effect::MAX_EFFECTS;
+
 /// 既定の Playing (実行中の Event) の上限。
 pub const DEFAULT_MAX_PLAYING: usize = 4096;
 
@@ -23,6 +26,15 @@ pub const DEFAULT_MAX_FILTERED_VOICES: usize = 512;
 
 /// 既定の、Audio LOD で増えてよいノイズ (dBFS)。
 pub const DEFAULT_AUDIO_LOD_NOISE_DB: f32 = -72.0;
+
+/// 既定のバスの上限 (マスターを含む)。
+pub const DEFAULT_MAX_BUSES: usize = 32;
+
+/// 既定の Reverb の上限。
+pub const DEFAULT_MAX_REVERBS: usize = 4;
+
+/// 既定の Compressor の上限。
+pub const DEFAULT_MAX_COMPRESSORS: usize = 4;
 
 /// 制御側の処理 (`update()` と通知の処理) をどのスレッドで回すか
 /// (`docs/design/core/threading.md` の「制御スレッドと実行モード」)。
@@ -59,6 +71,15 @@ pub struct EngineConfig {
     /// コーン (`ClipSpatial::cone`) を同時に使えるボイスの上限。既定 512 (約 9 KB)。超えた
     /// ボイスはコーンなしで鳴り、`Notification::FilteredVoiceOverflow` が届く。`0` なら使わない。
     pub max_filtered_voices: usize,
+    /// バスの上限 (マスターを含む、`1..=64`)。既定 32。1 本あたり約 33 KB。超えると
+    /// `create_bus` が `None` を返す。
+    pub max_buses: usize,
+    /// 同時に使える Reverb の上限 (`0..=256`)。既定 4。1 個あたり約 102 KB。超えると
+    /// `add_effect` が `None` を返す。`0` なら使わない。
+    pub max_reverbs: usize,
+    /// 同時に使える Compressor の上限 (`0..=256`)。既定 4。1 個あたり約 33 KB
+    /// (sidechain の入力バッファ)。超えると `add_effect` が `None` を返す。`0` なら使わない。
+    pub max_compressors: usize,
     /// 音が小さいボイスで、層つき ADPCM の上の層を省く (Audio LOD)。既定は有効。
     pub audio_lod: bool,
     /// 層を省いて増えるノイズの上限 (dBFS、実効値)。既定 -72。低いほど省かなくなる。
@@ -91,11 +112,53 @@ impl EngineConfig {
         if self.max_filtered_voices >= u16::MAX as usize {
             return Err("max_filtered_voices must be < 65535");
         }
+        if self.max_buses == 0 || self.max_buses > MAX_BUSES {
+            return Err("max_buses must be in 1..=64");
+        }
+        if self.max_reverbs > MAX_EFFECTS || self.max_compressors > MAX_EFFECTS {
+            return Err("max_reverbs and max_compressors must be <= 256");
+        }
         if !(-200.0..=0.0).contains(&self.audio_lod_noise_db) {
             return Err("audio_lod_noise_db must be in -200..=0");
         }
         Ok(())
     }
+
+    /// この設定でエンジンが使うメモリ量を、デバイスを開かずに求める (メモリ予算の確認用)。
+    /// `sample_rate` / `channels` は出力デバイスのもので、録音用リングの大きさだけに効く。
+    ///
+    /// 実際と同じ確保を行ってから数えて捨てるので、起動時やツールで呼ぶ (毎フレーム呼ばない)。
+    ///
+    /// # Errors
+    /// 設定が `validate()` を通らないとき。
+    pub fn memory_budget(
+        &self,
+        sample_rate: u32,
+        channels: u16,
+    ) -> Result<MemoryBudget, &'static str> {
+        self.validate()?;
+        Ok(crate::core::engine::memory_budget(
+            self,
+            sample_rate,
+            channels,
+        ))
+    }
+}
+
+/// [`EngineConfig::memory_budget`] の結果 (バイト)。
+///
+/// 音声データ・Clip・Event・名前・カーブなど登録した量に比例するもの、1 フレームに積んだ要求の数で
+/// 伸びる待ち列、OS・オーディオドライバ・
+/// スレッドのスタックは含まない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub struct MemoryBudget {
+    /// 起動時に確保し、終了まで変わらない分。
+    pub fixed_bytes: u64,
+    /// 初めて `enable_master_capture()` したときに加わる分。
+    pub capture_bytes: u64,
+    /// 初めて `set_profiling_enabled(true)` したときに加わる分。
+    pub profiler_bytes: u64,
 }
 
 impl Default for EngineConfig {
@@ -107,6 +170,9 @@ impl Default for EngineConfig {
             max_playing: DEFAULT_MAX_PLAYING,
             max_sequences: DEFAULT_MAX_SEQUENCES,
             max_filtered_voices: DEFAULT_MAX_FILTERED_VOICES,
+            max_buses: DEFAULT_MAX_BUSES,
+            max_reverbs: DEFAULT_MAX_REVERBS,
+            max_compressors: DEFAULT_MAX_COMPRESSORS,
             audio_lod: true,
             audio_lod_noise_db: DEFAULT_AUDIO_LOD_NOISE_DB,
             update_mode: UpdateMode::Sync,
@@ -141,5 +207,31 @@ mod tests {
             ..EngineConfig::default()
         };
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_out_of_range_graph_limits() {
+        let base = EngineConfig::default();
+        for cfg in [
+            EngineConfig {
+                max_buses: 0,
+                ..base
+            },
+            EngineConfig {
+                max_buses: MAX_BUSES + 1,
+                ..base
+            },
+            EngineConfig {
+                max_reverbs: MAX_EFFECTS + 1,
+                ..base
+            },
+            EngineConfig {
+                max_compressors: MAX_EFFECTS + 1,
+                ..base
+            },
+        ] {
+            assert!(cfg.validate().is_err());
+            assert!(cfg.memory_budget(48_000, 2).is_err());
+        }
     }
 }

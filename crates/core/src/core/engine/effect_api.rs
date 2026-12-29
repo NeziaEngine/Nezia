@@ -1,22 +1,71 @@
 use crate::command::Command;
 use crate::effect::{
     EffectHost, EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget,
+    MAX_EFFECTS_PER_BUS, MAX_LIMITERS,
 };
+use crate::entity::EntityId;
 
 use super::EngineCore;
 use super::control::PlayingOp;
 
+/// バスに付けたエフェクトの控え (制御側)。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BusEffect {
+    pub(super) kind: EffectKind,
+    pub(super) bus: EntityId,
+    pub(super) position: EffectPosition,
+}
+
 impl EngineCore {
+    /// Compressor の所属バス。Compressor でなければ `None`。
+    pub(super) fn compressor_bus(&self, id: EffectId) -> Option<EntityId> {
+        self.bus_effects
+            .get(&id)
+            .filter(|e| e.kind == EffectKind::Compressor)
+            .map(|e| e.bus)
+    }
+
+    /// バスのチェーンと、バス専用の種別の数に空きがあるか。バス専用の種別はボイスには
+    /// 付かないので、控えの数がサウンドスレッドの数と一致する。
+    fn has_bus_effect_room(&self, new: BusEffect) -> bool {
+        let count =
+            |f: &dyn Fn(&BusEffect) -> bool| self.bus_effects.values().filter(|e| f(e)).count();
+        let limit = match new.kind {
+            EffectKind::Reverb => self.max_reverbs,
+            EffectKind::Compressor => self.max_compressors,
+            EffectKind::Limiter => MAX_LIMITERS,
+            EffectKind::Lpf | EffectKind::Hpf | EffectKind::PeakingEq => usize::MAX,
+        };
+        count(&|e| e.kind == new.kind) < limit
+            && count(&|e| e.bus == new.bus && e.position == new.position) < MAX_EFFECTS_PER_BUS
+    }
+
+    /// バスに付いたエフェクトをすべて削除する (バスの削除の直前に呼ぶ)。
+    pub(super) fn remove_bus_effects(&mut self, bus: EntityId) {
+        let ids: Vec<EffectId> = self
+            .bus_effects
+            .iter()
+            .filter(|(_, e)| e.bus == bus)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            let _ = self.remove_effect(id);
+        }
+    }
+
     /// 対象の指定チェーン末尾にエフェクトを追加する。
     ///
     /// 拒否されるケース (戻り値 `None`):
-    /// - `EffectTarget::Playing` の Playing が終わっている
+    /// - バスが無い / `EffectTarget::Playing` の Playing が終わっている
     /// - `EffectId` プール (`MAX_EFFECTS`) 枯渇
+    /// - バスのチェーンが満杯 (`MAX_EFFECTS_PER_BUS`)
+    /// - Reverb / Compressor (`EngineConfig::max_reverbs` / `max_compressors`) か Limiter の数が上限
+    /// - Playing 対象の Reverb / Compressor / Limiter、`EffectPosition::Post`
     ///
     /// Playing 対象は ID をその場で返し、最初のボイスへの取り付けは `update()` で行う
     /// (そのときボイスが無ければ付けずに ID を返却する)。
-    /// - サウンドスレッド側で対象が解決できない / チェーン満杯 / 種別 World 上限
-    ///   (sound thread で発生した時点で silently drop され、main 視点では成功として返る)
+    /// ボイスのチェーン満杯と LPF / HPF / PeakingEq の数の上限はサウンドスレッドで分かるため、
+    /// そのときは ID を返したうえで、付けずに捨てる。
     ///
     /// Playing 対象 (ボイスに付く) + `EffectKind::Reverb` は Phase 2-3 時点での暫定制約として拒否される。
     /// Wwise / FMOD / Unity いずれも per-voice Reverb は技術的には可能だが、業界標準の運用は
@@ -53,6 +102,14 @@ impl EngineCore {
                 if !self.playings.is_live(playing) {
                     return None;
                 }
+                if position == EffectPosition::Post
+                    || matches!(
+                        kind,
+                        EffectKind::Reverb | EffectKind::Compressor | EffectKind::Limiter
+                    )
+                {
+                    return None;
+                }
                 let id = self.effect_slots.alloc()?;
                 self.queue_playing(
                     playing,
@@ -66,6 +123,15 @@ impl EngineCore {
                 return Some(id);
             }
         };
+        self.bus_routing.resolve_dense(bus)?;
+        let entry = BusEffect {
+            kind,
+            bus,
+            position,
+        };
+        if !self.has_bus_effect_room(entry) {
+            return None;
+        }
         let id = self.effect_slots.alloc()?;
         let cmd = Command::SpawnEffect {
             id,
@@ -75,10 +141,7 @@ impl EngineCore {
             position,
         };
         self.queue_command(cmd);
-        // Phase 3-3 PR2: Compressor のオーナーバスを記録 (sidechain Send の DAG エッジ用)。
-        if matches!(kind, EffectKind::Compressor) {
-            self.compressor_owners.insert(id, bus);
-        }
+        self.bus_effects.insert(id, entry);
         Some(id)
     }
 
@@ -86,8 +149,7 @@ impl EngineCore {
     #[must_use]
     pub fn remove_effect(&mut self, id: EffectId) -> bool {
         self.queue_command(Command::DespawnEffect { id });
-        // Phase 3-3 PR2: Compressor だった場合 owner マップから除去。
-        self.compressor_owners.remove(&id);
+        self.bus_effects.remove(&id);
         // メインスレッド側 slot を即時解放 (audio thread からの delete 通知は出さない)。
         self.effect_slots.free(id);
         true

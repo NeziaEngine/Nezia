@@ -91,7 +91,7 @@ SoundEngine（ファサード）
         │     ├── gain[]
         │     ├── muted[]            ← SoA タグコンポーネント（BusComponent 外）
         │     └── output_bus_dense[] ← 親バスの密配列インデックス
-        ├── mix_buffer[]  ← フラット中間バッファ（MAX_BUSES × MAX_MIX_BUFFER_SIZE）
+        ├── mix_buffer[]  ← フラット中間バッファ（max_buses × MAX_MIX_BUFFER_SIZE）
         ├── process_order[]  ← リーフ→ルート順の処理順序
         └── update()
               ├── process_order 順に gain 適用・mute 処理・親バスへ加算
@@ -196,7 +196,9 @@ CPU 処理を増やすことは積極的に採用する。ただし **増やす 
 - サウンドスレッドの容量はすべて `EngineConfig` の上限から算出して初期化時に確保する。
   各設計書に **算出式とバイト数の表** を書く。
 - アセットは登録量に比例させ、最大数ぶんを先取りしない。
-- 任意機能は遅延確保 (例: プロファイラ)。
+- 任意機能は遅延確保 (例: プロファイラ、録音用リング)。
+- 設定から決まる量は `EngineConfig::memory_budget()` で起動前に求められる
+  ([guardrails.md](../../roadmap/guardrails.md#メモリ))。
 - 事前確保が実際に効いていること (triple buffer の clone で capacity が失われる等) と、
   既定設定での `memory_stats()` 合計が予算内であることをテストで担保する。
 

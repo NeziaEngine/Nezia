@@ -7,9 +7,9 @@
 //!   - comb: 8 × 平均 1500 frame × 4 byte × 2ch ≈ 96 KB → 実際は短い lengths で ~50KB
 //!   - allpass: 4 × 平均 400 frame × 4 byte × 2ch ≈ 12 KB
 //!
-//! 合計 `MAX_REVERBS = 16` 体で約 1 MB を事前確保 (sound thread alloc 0)。
+//! `EngineConfig::max_reverbs` 体ぶんを初期化時に確保する (sound thread alloc 0)。
 
-use super::{EffectId, MAX_REVERBS};
+use super::EffectId;
 
 /// comb filter 数 (Freeverb 既定)。
 const N_COMBS: usize = 8;
@@ -78,29 +78,31 @@ pub struct ReverbState {
     pub(super) dirty: bool,
 }
 
-/// Reverb ワールド。`MAX_REVERBS` 体ぶんの状態と遅延ラインプールを保持する。
+/// Reverb ワールド。上限 (`EngineConfig::max_reverbs`) 体ぶんの状態と遅延ラインプールを保持する。
 pub struct ReverbWorld {
     pub(super) states: Vec<ReverbState>,
     /// フラット遅延ラインプール。各 ReverbState のオフセットから参照される。
-    /// `MAX_REVERBS × delay_total_44k()` を初期化時に一括確保。
+    /// `上限 × delay_total_44k()` を初期化時に一括確保。
     pub(super) delay_pool: Vec<f32>,
     /// 1 reverb あたりの遅延ライン総サンプル数 (delay_pool 上のストライド)。
     delay_stride: u32,
+    max: usize,
 }
 
 impl Default for ReverbWorld {
     fn default() -> Self {
-        Self::new()
+        Self::with_capacity(crate::config::DEFAULT_MAX_REVERBS)
     }
 }
 
 impl ReverbWorld {
-    pub fn new() -> Self {
+    pub fn with_capacity(max: usize) -> Self {
         let stride = delay_total_44k();
         Self {
-            states: Vec::with_capacity(MAX_REVERBS),
-            delay_pool: vec![0.0; MAX_REVERBS * stride],
+            states: Vec::with_capacity(max),
+            delay_pool: vec![0.0; max * stride],
             delay_stride: stride as u32,
+            max,
         }
     }
 
@@ -113,9 +115,9 @@ impl ReverbWorld {
         vec_cap_bytes(&self.states) + vec_cap_bytes(&self.delay_pool)
     }
 
-    /// 新規 Reverb を確保し、種別 World 内 dense index を返す。`MAX_REVERBS` 到達時は `None`。
+    /// 新規 Reverb を確保し、種別 World 内 dense index を返す。上限到達時は `None`。
     pub fn spawn(&mut self, effect_id: EffectId) -> Option<u32> {
-        if self.states.len() >= MAX_REVERBS {
+        if self.states.len() >= self.max {
             return None;
         }
         let dense = self.states.len() as u32;
@@ -397,11 +399,12 @@ impl ReverbWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DEFAULT_MAX_REVERBS;
     use crate::entity::EntityId;
 
     #[test]
     fn spawn_and_despawn() {
-        let mut w = ReverbWorld::new();
+        let mut w = ReverbWorld::default();
         let id = EntityId {
             index: 0,
             generation: 0,
@@ -414,8 +417,8 @@ mod tests {
 
     #[test]
     fn capacity_limit() {
-        let mut w = ReverbWorld::new();
-        for k in 0..MAX_REVERBS {
+        let mut w = ReverbWorld::default();
+        for k in 0..DEFAULT_MAX_REVERBS {
             let id = EntityId {
                 index: k as u32,
                 generation: 0,
@@ -432,7 +435,7 @@ mod tests {
     #[test]
     fn passthrough_when_wet_is_zero() {
         // wet=0, dry=1.0 で完全に dry 信号通過 (リバーブ無効)。
-        let mut w = ReverbWorld::new();
+        let mut w = ReverbWorld::default();
         let id = EntityId {
             index: 0,
             generation: 0,
@@ -458,7 +461,7 @@ mod tests {
     #[test]
     fn reverb_extends_signal_decay() {
         // インパルス入力 → wet 信号がしばらく続くことを確認 (residual energy)。
-        let mut w = ReverbWorld::new();
+        let mut w = ReverbWorld::default();
         let id = EntityId {
             index: 0,
             generation: 0,

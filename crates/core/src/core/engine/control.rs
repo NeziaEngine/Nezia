@@ -342,7 +342,7 @@ impl EngineCore {
             } => {
                 let voice = self
                     .first_voice_id(playing)
-                    .filter(|_| self.compressor_owners.contains_key(&compressor));
+                    .filter(|_| self.compressor_bus(compressor).is_some());
                 self.attach_source_send(
                     id,
                     voice,

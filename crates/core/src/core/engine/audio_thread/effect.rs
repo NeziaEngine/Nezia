@@ -138,7 +138,10 @@ pub(super) fn despawn_effect(
     // 1. owner のチェーンから slot を除去。
     match owner {
         Owner::Bus(d) => {
-            let _ = bus_world.remove_effect(d as usize, position, id);
+            // バスの行は他のバスの削除で変わるので、記録した行に無ければ全体から探す。
+            if !bus_world.remove_effect(d as usize, position, id) {
+                let _ = (0..bus_world.len()).any(|i| bus_world.remove_effect(i, position, id));
+            }
         }
         Owner::Source(d) => {
             // ボイスの行は他のボイスの終了や Sequence の子の交代で変わるので、記録した行に
@@ -149,7 +152,15 @@ pub(super) fn despawn_effect(
         }
     }
 
+    let kind = effect_world.kinds()[meta_dense];
+    let state_index = effect_world.state_indices()[meta_dense];
     despawn_effect_state(id, effect_world, worlds);
+    if kind == EffectKind::Compressor {
+        // despawn 後の len = 旧末尾の番号。
+        let last_was = worlds.compressor.len() as u32;
+        bus_world.compressor_despawned(state_index, last_was);
+        source_world.compressor_despawned(state_index, last_was);
+    }
 }
 
 /// メタ層と種別 World から消す (チェーンからの除去は呼出側)。
@@ -598,6 +609,60 @@ mod tests {
                 .dropped_clip_effects
                 .load(std::sync::atomic::Ordering::Relaxed),
             1
+        );
+    }
+
+    /// Compressor を消すと、それ宛ての sidechain Send は外れ、番号が詰まった別の Compressor 宛ての
+    /// Send は付いていく。同じ番号のバス宛ての Send には触らない。
+    #[test]
+    fn removing_a_compressor_keeps_other_sends_on_target() {
+        let id = |index| EntityId {
+            index,
+            generation: 0,
+        };
+        let mut buses = BusWorld::new();
+        for i in 1..=2 {
+            let c = BusComponent {
+                gain: 1.0,
+                output_bus_dense: 0,
+            };
+            assert!(buses.spawn_with_id(id(i), c));
+        }
+        let mut sources = SourceWorld::new();
+        let mut meta = EffectWorld::new();
+        let mut worlds = EffectWorlds::new();
+        for (comp, bus) in [(3, 1), (4, 2)] {
+            spawn_effect(
+                id(comp),
+                crate::effect::EffectHost::Bus(id(bus)),
+                EffectKind::Compressor,
+                0,
+                EffectPosition::Pre,
+                &mut buses,
+                &mut sources,
+                &mut meta,
+                &mut worlds,
+            );
+        }
+        let d = voice(&mut sources);
+        for (dest, kind) in [
+            (0, SendDestKind::CompressorSidechain),
+            (1, SendDestKind::CompressorSidechain),
+            (0, SendDestKind::Bus),
+        ] {
+            sources.add_template_send(d, dest, kind, 1.0, SendPosition::Pre);
+        }
+        despawn_effect(id(3), &mut buses, &mut sources, &mut meta, &mut worlds);
+        let mut left: Vec<(u32, u8)> = (0..sources.send_count_at(d))
+            .map(|i| (sources.send_at(d, i).0, sources.send_at(d, i).3))
+            .collect();
+        left.sort_by_key(|x| x.1);
+        assert_eq!(
+            left,
+            [
+                (0, SendDestKind::Bus as u8),
+                (0, SendDestKind::CompressorSidechain as u8)
+            ]
         );
     }
 }

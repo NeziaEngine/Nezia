@@ -7,10 +7,10 @@
 //! ステレオリンクは `max(|L|, |R|)` を検波器入力に使い、L/R に同じ gain reduction を適用する。
 //! L/R 像が崩れない (業界標準パターン)。
 //!
-//! `MAX_COMPRESSORS` 体ぶん (= 16) の状態と sidechain_buffer を初期化時に一括確保する。
+//! `EngineConfig::max_compressors` 体ぶんの状態と sidechain_buffer を初期化時に一括確保する。
 //! 1 体あたり: パラメータ + envelope L/R + 係数キャッシュ + 32KB sidechain buffer。
 
-use super::{EffectId, MAX_COMPRESSORS};
+use super::EffectId;
 use crate::bus::MAX_MIX_BUFFER_SIZE;
 
 /// 1 体ぶんの状態 (AoS)。パラメータと envelope/係数キャッシュを同居。
@@ -46,19 +46,21 @@ pub struct CompressorWorld {
     /// レイアウト: `[dense * MAX_MIX_BUFFER_SIZE .. (dense+1) * MAX_MIX_BUFFER_SIZE]`
     /// Send writer が複数の場合は加算ミックスされる。callback 冒頭で `clear_sidechain_buffers` する。
     pub(super) sidechain_buffer: Vec<f32>,
+    max: usize,
 }
 
 impl Default for CompressorWorld {
     fn default() -> Self {
-        Self::new()
+        Self::with_capacity(crate::config::DEFAULT_MAX_COMPRESSORS)
     }
 }
 
 impl CompressorWorld {
-    pub fn new() -> Self {
+    pub fn with_capacity(max: usize) -> Self {
         Self {
-            states: Vec::with_capacity(MAX_COMPRESSORS),
-            sidechain_buffer: vec![0.0; MAX_COMPRESSORS * MAX_MIX_BUFFER_SIZE],
+            states: Vec::with_capacity(max),
+            sidechain_buffer: vec![0.0; max * MAX_MIX_BUFFER_SIZE],
+            max,
         }
     }
 
@@ -79,7 +81,7 @@ impl CompressorWorld {
     /// 新規 Compressor を確保し、種別 World 内 dense index を返す。
     /// 容量超過時は `None`。
     pub fn spawn(&mut self, effect_id: EffectId) -> Option<u32> {
-        if self.states.len() >= MAX_COMPRESSORS {
+        if self.states.len() >= self.max {
             return None;
         }
         let dense = self.states.len() as u32;
@@ -307,6 +309,7 @@ fn db_to_linear(db: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DEFAULT_MAX_COMPRESSORS;
     use crate::entity::EntityId;
 
     fn id(i: u32) -> EntityId {
@@ -318,7 +321,7 @@ mod tests {
 
     #[test]
     fn spawn_and_despawn() {
-        let mut w = CompressorWorld::new();
+        let mut w = CompressorWorld::default();
         let d = w.spawn(id(0)).unwrap();
         assert_eq!(w.len(), 1);
         let _ = w.despawn(d);
@@ -327,8 +330,8 @@ mod tests {
 
     #[test]
     fn capacity_limit() {
-        let mut w = CompressorWorld::new();
-        for k in 0..MAX_COMPRESSORS {
+        let mut w = CompressorWorld::default();
+        for k in 0..DEFAULT_MAX_COMPRESSORS {
             assert!(w.spawn(id(k as u32)).is_some());
         }
         assert!(w.spawn(id(999)).is_none());
@@ -337,7 +340,7 @@ mod tests {
     #[test]
     fn below_threshold_passes_through() {
         // 信号 < threshold なら gain reduction なし (= 元信号と一致)。
-        let mut w = CompressorWorld::new();
+        let mut w = CompressorWorld::default();
         let d = w.spawn(id(0)).unwrap();
         w.set_threshold_db(d, -10.0);
         w.set_attack_ms(d, 0.0);
@@ -360,7 +363,7 @@ mod tests {
     #[test]
     fn above_threshold_reduces_gain() {
         // 信号 > threshold なら gain reduction が乗る。
-        let mut w = CompressorWorld::new();
+        let mut w = CompressorWorld::default();
         let d = w.spawn(id(0)).unwrap();
         w.set_threshold_db(d, -20.0);
         w.set_ratio(d, 4.0);
@@ -384,7 +387,7 @@ mod tests {
     #[test]
     fn sidechain_drives_reduction_when_bound() {
         // 自バスは無音、sidechain_buffer に信号 → use_sidechain=true で検波器が反応する。
-        let mut w = CompressorWorld::new();
+        let mut w = CompressorWorld::default();
         let d = w.spawn(id(0)).unwrap();
         w.set_threshold_db(d, -20.0);
         w.set_ratio(d, 4.0);
@@ -409,7 +412,7 @@ mod tests {
 
     #[test]
     fn clear_sidechain_buffers_zeros_used_slots() {
-        let mut w = CompressorWorld::new();
+        let mut w = CompressorWorld::default();
         let d = w.spawn(id(0)).unwrap();
         let sc = w.sidechain_slice_mut(d, 16).unwrap();
         for s in sc.iter_mut() {

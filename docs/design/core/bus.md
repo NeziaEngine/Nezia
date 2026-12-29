@@ -67,14 +67,14 @@ BusSystem
   │     ├── gain[]
   │     ├── muted[]          ── BusComponent 外のタグ相当フィールド
   │     └── output_bus_dense[]  ── 密配列インデックスで格納
-  ├── mix_buffer[]   ── フラット配列（MAX_BUSES × MAX_MIX_BUFFER_SIZE）
+  ├── mix_buffer[]   ── フラット配列（max_buses × MAX_MIX_BUFFER_SIZE）
   └── process_order[]  ── 処理順序（トポロジカル順）
 ```
 
 ### 定数
 
 ```rust
-pub const MAX_BUSES: usize = 64;
+pub const MAX_BUSES: usize = 64;  // EngineConfig::max_buses に指定できる最大値
 const MAX_MIX_BUFFER_SIZE: usize = 8192;  // 4096フレーム × 2ch
 ```
 
@@ -94,7 +94,8 @@ bus d のスライス = mix_buffer[d * stride .. d * stride + sample_count]
 フラット配列にする理由:
 - `SourceWorld::update()` に `&mut [f32]` を渡す際に、複数の可変参照が必要になる問題を回避できる。
   フラット配列であれば `BusSystem` から一度だけ `&mut [f32]` を借用し、ストライドで各バスのスライスに分割できる。
-- `BusSystem::new()` で `MAX_BUSES * MAX_MIX_BUFFER_SIZE` 要素を事前確保する。
+- 初期化時に `EngineConfig::max_buses * MAX_MIX_BUFFER_SIZE` 要素を確保する
+  (既定 32 本 × 32 KB = 1 MB、マスターを含む)。上限を超えると `create_bus` が `None` を返す。
   サウンドスレッドでのヒープ確保を避けるため、実行時はスライスとして使用する。
 
 ### output_bus_dense の設計判断
@@ -182,7 +183,7 @@ enum Command {
 ### UpdateProcessOrder の設計判断
 
 `process_order` は可変長だが、コマンドは固定サイズでなければならない（リングバッファ制約）。
-`MAX_BUSES = 64` なので `[u32; 64]` + `len: u8` で固定サイズに収まる。
+`max_buses` は `MAX_BUSES = 64` 以下なので `[u32; 64]` + `len: u8` で固定サイズに収まる。
 
 ## 公開 API
 

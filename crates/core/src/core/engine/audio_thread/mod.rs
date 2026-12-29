@@ -18,12 +18,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use arc_swap::ArcSwap;
-use ringbuf::HeapProd;
 use ringbuf::traits::{Consumer, Producer};
 
 use crate::audio::AudioBuffer;
 use crate::bus::{BusSystem, BusWorld};
-use crate::capture::CaptureShared;
+use crate::capture::{CaptureShared, CaptureSink};
 use crate::command::Command;
 use crate::effect::{EffectWorld, EffectWorlds};
 use crate::emitter::{
@@ -117,9 +116,9 @@ pub(in crate::core::engine) struct AudioThread {
     max_physical_voices: usize,
     /// Voice Virtualizer (スコア・state スナップショットのスクラッチを保持)。
     virtualizer: VoiceVirtualizer,
-    /// マスター出力キャプチャ用 SPSC リングの producer。
+    /// マスター出力キャプチャ用 SPSC リングの producer (初回の enable で届く)。
     /// `capture_shared.enabled` が false のときは触らない (hot path コスト 0)。
-    capture_producer: HeapProd<f32>,
+    capture_sink: CaptureSink,
     /// メインスレッドと共有する制御フラグ + ドロップ累積。
     capture_shared: Arc<CaptureShared>,
     /// エンジン起動以降の累積処理フレーム数 (per-channel sample count)。
@@ -174,7 +173,7 @@ impl AudioThread {
         device_channels: usize,
         max_physical_voices: usize,
         max_sources: usize,
-        capture_producer: HeapProd<f32>,
+        capture_sink: CaptureSink,
         capture_shared: Arc<CaptureShared>,
         dsp_time_frames: Arc<AtomicU64>,
         metrics: Arc<EngineMetrics>,
@@ -224,7 +223,7 @@ impl AudioThread {
             device_channels,
             max_physical_voices,
             virtualizer: VoiceVirtualizer::with_capacity(max_sources),
-            capture_producer,
+            capture_sink,
             capture_shared,
             dsp_time_frames,
             metrics,
@@ -582,10 +581,12 @@ impl AudioThread {
         // この後で取るため、外部録音にもリミッタ後の信号が反映される。
         apply_soft_clip(data);
 
-        // マスター出力キャプチャ。enabled でない限り capture_producer には触らない。
-        // SPSC リングは事前確保済みで alloc 0、push_slice は memcpy + atomic 1 回。
-        if self.capture_shared.enabled.load(Ordering::Relaxed) {
-            let pushed = self.capture_producer.push_slice(data);
+        // マスター出力キャプチャ。enabled でない限り capture_sink には触らない。
+        // SPSC リングはメインが確保して渡すので alloc 0、push_slice は memcpy + atomic 1 回。
+        if self.capture_shared.enabled.load(Ordering::Relaxed)
+            && let Some(producer) = self.capture_sink.producer_mut()
+        {
+            let pushed = producer.push_slice(data);
             if pushed < data.len() {
                 let dropped = (data.len() - pushed) as u64;
                 self.capture_shared
