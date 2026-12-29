@@ -39,7 +39,10 @@ pub use config::{EngineConfig, UpdateMode};
 pub use adpcm::{AdpcmData, AdpcmLayer};
 
 /// メモリ上のバイト列からオーディオメタデータを取得する。
-pub use audio::{AudioBuffer, AudioMetadata, I16_TO_F32, load_from_memory, peek_metadata};
+pub use audio::{
+    AudioBuffer, AudioMetadata, BufferStorage, I16_TO_F32, LoadOptions, encode_adpcm,
+    load_from_memory_with, load_from_pcm_with, load_with, peek_metadata,
+};
 
 /// バッファリーダー（任意スレッドから PCM を読める読み取りハンドル）。
 pub use core::engine::BufferReader;

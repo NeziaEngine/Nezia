@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
@@ -12,6 +13,27 @@ use symphonia::core::probe::Hint;
 
 use crate::adpcm::{AdpcmData, AdpcmLayer, NZAD_MAGIC, NzadHeader};
 use crate::streaming::StreamingState;
+
+/// メモリでの持ち方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BufferStorage {
+    /// 層つき ADPCM。i16 の半分以下 (全層で 1/2.13、Base だけなら 1/4)。
+    Adpcm,
+    /// i16 のまま持つ。
+    // 既定は Adpcm にする予定。ブラインド試聴で聞き分けられないことを確かめてから、
+    // `#[default]` を上へ移す (docs/design/core/adpcm.md)。
+    #[default]
+    Pcm16,
+}
+
+/// ロードの設定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LoadOptions {
+    /// 入力が圧縮済みの `NZAD` なら、これによらず ADPCM のまま持つ。
+    pub storage: BufferStorage,
+    /// これより上の層は持たない。`Pcm16` で持つときは無視する。
+    pub max_layer: AdpcmLayer,
+}
 
 /// オーディオバッファ。静的にデコード済みの PCM、または進行中のストリーミング供給を表す。
 ///
@@ -133,6 +155,30 @@ impl AudioBuffer {
         }
     }
 
+    /// インターリーブの i16 PCM。ADPCM は展開する。ストリーミングでは None。
+    #[must_use]
+    pub fn to_pcm(&self) -> Option<Cow<'_, [i16]>> {
+        match &self.inner {
+            AudioBufferInner::Static(s) => Some(Cow::Borrowed(s)),
+            AudioBufferInner::Adpcm(d) => Some(Cow::Owned(d.decode(AdpcmLayer::High))),
+            AudioBufferInner::Streaming(_) => None,
+        }
+    }
+
+    /// `options` の持ち方に変える。i16 → ADPCM だけを行い、圧縮できないもの
+    /// (9 チャンネル以上など) とすでに ADPCM のものは、そのまま返す。
+    #[must_use]
+    fn stored(self, options: LoadOptions) -> Self {
+        if options.storage == BufferStorage::Adpcm
+            && let Some(pcm) = self.static_samples()
+            && let Ok(data) =
+                AdpcmData::encode(pcm, self.channels, self.sample_rate, options.max_layer)
+        {
+            return Self::from_adpcm(data);
+        }
+        self
+    }
+
     /// 既にデコード済みの PCM サンプル列から `AudioBuffer` を構築する。
     ///
     /// Unity の `AudioClip.GetData()` 結果のような、ホスト側で既にデコード済みの
@@ -177,15 +223,18 @@ impl AudioBuffer {
 /// オーディオファイルを読み込み、デコードして `AudioBuffer` を返す。
 ///
 /// Symphonia が対応するフォーマット (MP3, WAV, FLAC, OGG Vorbis 等) を
-/// 自動判別してデコードする。
-pub fn load<P: AsRef<Path>>(path: P) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
+/// 自動判別してデコードする。エンジンは要らないので、どのスレッドで呼んでもよい。
+pub fn load_with<P: AsRef<Path>>(
+    path: P,
+    options: LoadOptions,
+) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
     let mut file = File::open(path.as_ref())?;
     let mut magic = Vec::with_capacity(NZAD_MAGIC.len());
     (&mut file)
         .take(NZAD_MAGIC.len() as u64)
         .read_to_end(&mut magic)?;
     if magic == NZAD_MAGIC {
-        return load_from_memory(&std::fs::read(path.as_ref())?);
+        return load_from_memory_with(&std::fs::read(path.as_ref())?, options);
     }
     file.rewind()?;
     let extension_hint = path
@@ -193,7 +242,7 @@ pub fn load<P: AsRef<Path>>(path: P) -> Result<AudioBuffer, Box<dyn std::error::
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_string());
-    decode(Box::new(file), extension_hint.as_deref())
+    Ok(decode(Box::new(file), extension_hint.as_deref())?.stored(options))
 }
 
 /// オーディオデータをメモリ上のバイト列から読み込み、デコードして `AudioBuffer` を返す。
@@ -203,14 +252,43 @@ pub fn load<P: AsRef<Path>>(path: P) -> Result<AudioBuffer, Box<dyn std::error::
 /// バイト列はコピーされるため、呼出後に `bytes` を解放してよい。
 ///
 /// 圧縮済みの `NZAD` ([`AdpcmData::to_bytes`]) なら、ADPCM のまま保持する。
-pub fn load_from_memory(bytes: &[u8]) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
+pub fn load_from_memory_with(
+    bytes: &[u8],
+    options: LoadOptions,
+) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
     if NzadHeader::peek(bytes).is_some() {
-        let data = AdpcmData::from_bytes(bytes, AdpcmLayer::High)?;
+        let data = AdpcmData::from_bytes(bytes, options.max_layer)?;
         return Ok(AudioBuffer::from_adpcm(data));
     }
     // symphonia の MediaSource は 'static を要求する。`Cursor<Vec<u8>>` を所有させる。
     let cursor = Cursor::new(bytes.to_vec());
-    decode(Box::new(cursor), None)
+    Ok(decode(Box::new(cursor), None)?.stored(options))
+}
+
+/// 既にデコード済みの PCM サンプル列から、`options` の持ち方の `AudioBuffer` を作る。
+#[must_use]
+pub fn load_from_pcm_with(
+    samples: &[f32],
+    channels: u16,
+    sample_rate: u32,
+    options: LoadOptions,
+) -> AudioBuffer {
+    AudioBuffer::from_pcm(samples, channels, sample_rate).stored(options)
+}
+
+/// エンコード済みのバイト列を、圧縮済みの `NZAD` に変える (インポーター用)。
+///
+/// 入力が `NZAD` なら、`max_layer` より上の層を取り除く。9 チャンネル以上は `Err`。
+pub fn encode_adpcm(
+    bytes: &[u8],
+    max_layer: AdpcmLayer,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if NzadHeader::peek(bytes).is_some() {
+        return Ok(AdpcmData::from_bytes(bytes, max_layer)?.to_bytes());
+    }
+    let buffer = decode(Box::new(Cursor::new(bytes.to_vec())), None)?;
+    let pcm = buffer.static_samples().unwrap_or_default();
+    Ok(AdpcmData::encode(pcm, buffer.channels, buffer.sample_rate, max_layer)?.to_bytes())
 }
 
 /// オーディオファイルのメタデータ。
@@ -610,5 +688,59 @@ mod tests {
         let a = AudioBuffer::from_pcm(&src, 1, 48_000);
         let b = AudioBuffer::from_pcm(&src, 1, 48_000);
         assert_eq!(a.samples(), b.samples());
+    }
+
+    fn options(storage: BufferStorage, max_layer: AdpcmLayer) -> LoadOptions {
+        LoadOptions { storage, max_layer }
+    }
+
+    #[test]
+    fn storage_and_layers_decide_the_size() {
+        let pcm: Vec<f32> = (0..1280).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+        // ステレオ 640 フレーム = 10 ブロック × 2。
+        for (storage, layer, bytes) in [
+            (BufferStorage::Pcm16, AdpcmLayer::Base, 2560),
+            (BufferStorage::Adpcm, AdpcmLayer::Base, 20 * 32),
+            (BufferStorage::Adpcm, AdpcmLayer::Mid, 20 * 40),
+            (BufferStorage::Adpcm, AdpcmLayer::High, 20 * 60),
+        ] {
+            let b = load_from_pcm_with(&pcm, 2, 48_000, options(storage, layer));
+            assert_eq!(b.payload_bytes(), bytes, "{storage:?} {layer:?}");
+            assert_eq!(b.frame_count(), 640);
+            assert_eq!(b.to_pcm().unwrap().len(), 1280);
+        }
+    }
+
+    #[test]
+    fn unsupported_channel_counts_stay_uncompressed() {
+        let b = load_from_pcm_with(
+            &[0.5; 90],
+            9,
+            48_000,
+            options(BufferStorage::Adpcm, AdpcmLayer::High),
+        );
+        assert_eq!(b.samples().map(<[i16]>::len), Some(90));
+    }
+
+    #[test]
+    fn encoded_files_stay_compressed_whatever_the_storage() {
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + 2000_u32).to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend(44_100_u32.to_le_bytes());
+        wav.extend(88_200_u32.to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data");
+        wav.extend(2000_u32.to_le_bytes());
+        wav.extend((0..1000_i16).flat_map(|i| (i % 50 * 100).to_le_bytes()));
+
+        let full = encode_adpcm(&wav, AdpcmLayer::High).unwrap();
+        let b = load_from_memory_with(&full, options(BufferStorage::Pcm16, AdpcmLayer::High));
+        assert_eq!(b.unwrap().payload_bytes(), 16 * 60);
+        // 圧縮済みのファイルからは、上の層を取り除くだけ。作り直したものと一致する。
+        let mid = encode_adpcm(&full, AdpcmLayer::Mid).unwrap();
+        assert_eq!(mid, encode_adpcm(&wav, AdpcmLayer::Mid).unwrap());
+        let b = load_from_memory_with(&full, options(BufferStorage::Pcm16, AdpcmLayer::Base));
+        assert_eq!(b.unwrap().payload_bytes(), 16 * 32);
+        assert!(encode_adpcm(b"not audio", AdpcmLayer::High).is_err());
     }
 }

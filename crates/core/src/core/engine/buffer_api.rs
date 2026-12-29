@@ -1,40 +1,31 @@
-use std::path::Path;
-
+use crate::audio::AudioBuffer;
 use crate::buffer_pool::BufferId;
-use crate::streaming::StreamingOpts;
+use crate::streaming::StreamingHandle;
 
 use super::EngineCore;
 use super::buffer_reader::BufferReader;
 
 impl EngineCore {
-    /// オーディオファイルをロードし、ハンドルを返す。
-    pub fn load<P: AsRef<Path>>(
-        &mut self,
-        path: P,
-    ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        self.buffer_pool.load(path)
+    /// ロード済みのバッファを登録し、ハンドルを返す。
+    ///
+    /// デコードとエンコードは時間がかかるので、`EngineCore` をロックする前に済ませておく
+    /// (`SoundEngine::load_with` など)。
+    pub fn add_buffer(&mut self, buffer: AudioBuffer) -> BufferId {
+        self.buffer_pool.insert(buffer)
     }
 
-    /// メモリ上のエンコード済みバイト列からロードし、ハンドルを返す。
-    ///
-    /// 統合層からの主要ロード経路。`NeziaAudioClip` の保持バイト列、Addressables、
-    /// `UnityWebRequest` などホスト側で取得したバイト列をそのままデコードする。
+    #[cfg(test)]
     pub fn load_from_memory(
         &mut self,
         bytes: &[u8],
     ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        self.buffer_pool.load_from_memory(bytes)
+        let options = crate::audio::LoadOptions::default();
+        crate::audio::load_from_memory_with(bytes, options).map(|b| self.add_buffer(b))
     }
 
-    /// 既にデコード済みの PCM サンプル列からロードし、ハンドルを返す。
-    ///
-    /// Unity 標準 `AudioClip.GetData()` 結果のような、ホスト側で既に展開済みの
-    /// PCM を Nezia バッファに取り込む経路（移行期間用ブリッジ）。
-    /// `samples` はインターリーブ形式（ステレオなら `[L0, R0, L1, R1, ...]`）。
-    /// 内部では i16 に量子化して保持する (16bit 格子上なら誤差なし、それ以外は TPDF ディザ)。
+    #[cfg(test)]
     pub fn load_from_pcm(&mut self, samples: &[f32], channels: u16, sample_rate: u32) -> BufferId {
-        self.buffer_pool
-            .load_from_pcm(samples, channels, sample_rate)
+        self.add_buffer(AudioBuffer::from_pcm(samples, channels, sample_rate))
     }
 
     /// バッファをアンロードする。
@@ -42,17 +33,9 @@ impl EngineCore {
         self.buffer_pool.unload(id)
     }
 
-    /// オーディオファイルを **ストリーミング再生用** にロードする (Phase 2-4)。
-    ///
-    /// バックグラウンドのデコードワーカが起動し、再生位置に応じて部分デコードを行う。
-    /// 戻り値の `BufferId` は静的バッファと同じ ID 空間で、`play_with_handle` 等の
-    /// 既存 API がそのまま利用できる。長尺 BGM 用途を想定。
-    pub fn load_streaming<P: AsRef<Path>>(
-        &mut self,
-        path: P,
-        opts: StreamingOpts,
-    ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        self.buffer_pool.load_streaming(path, opts)
+    /// 起動済みのデコードワーカーを、ストリーミングバッファとして登録する (Phase 2-4)。
+    pub(crate) fn add_streaming(&mut self, handle: StreamingHandle) -> BufferId {
+        self.buffer_pool.insert_streaming(handle)
     }
 
     /// ストリーミングバッファをシークする (worker に転送)。

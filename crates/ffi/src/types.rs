@@ -3,7 +3,9 @@
 //! `nezia` クレート側の型は ABI 安定性を持たないため、ここで `#[repr(C)]` の
 //! 鏡像を定義し、各エントリポイントで相互変換する。
 
-use nezia_core::{AttenuationModel, BufferId, EngineConfig, EntityId};
+use nezia_core::{
+    AdpcmLayer, AttenuationModel, BufferId, BufferStorage, EngineConfig, EntityId, LoadOptions,
+};
 
 /// API 結果コード。
 ///
@@ -384,6 +386,70 @@ pub struct NeziaAudioMetadata {
     pub total_frames: u64,
 }
 
+/// `NeziaLoadOptions::storage`: 層つき ADPCM で持つ。
+pub const NEZIA_BUFFER_STORAGE_ADPCM: u32 = 0;
+/// `NeziaLoadOptions::storage`: i16 のまま持つ。
+pub const NEZIA_BUFFER_STORAGE_PCM16: u32 = 1;
+
+/// 層つき ADPCM の層: Base だけ (i16 の 1/4)。
+pub const NEZIA_ADPCM_LAYER_BASE: u32 = 0;
+/// 層つき ADPCM の層: Base + Mid (i16 の 1/3.2)。
+pub const NEZIA_ADPCM_LAYER_MID: u32 = 1;
+/// 層つき ADPCM の層: 全層 (i16 の 1/2.13)。
+pub const NEZIA_ADPCM_LAYER_HIGH: u32 = 2;
+
+/// 層の番号を core の型に変える。未知の値は `None`。
+pub(crate) fn adpcm_layer(layer: u32) -> Option<AdpcmLayer> {
+    match layer {
+        NEZIA_ADPCM_LAYER_BASE => Some(AdpcmLayer::Base),
+        NEZIA_ADPCM_LAYER_MID => Some(AdpcmLayer::Mid),
+        NEZIA_ADPCM_LAYER_HIGH => Some(AdpcmLayer::High),
+        _ => None,
+    }
+}
+
+/// ロードの設定 (`nezia_buffer_load_ex` など)。`nezia_load_options_default` で既定値を書き込む。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct NeziaLoadOptions {
+    /// メモリでの持ち方 (`NEZIA_BUFFER_STORAGE_*`)。入力が圧縮済み (`NZAD`) なら無視する。
+    pub storage: u32,
+    /// これより上の層は持たない (`NEZIA_ADPCM_LAYER_*`)。i16 で持つときは無視する。
+    pub max_layer: u32,
+}
+
+impl NeziaLoadOptions {
+    /// 未知の値があれば `None`。
+    pub(crate) fn to_core(self) -> Option<LoadOptions> {
+        Some(LoadOptions {
+            storage: match self.storage {
+                NEZIA_BUFFER_STORAGE_ADPCM => BufferStorage::Adpcm,
+                NEZIA_BUFFER_STORAGE_PCM16 => BufferStorage::Pcm16,
+                _ => return None,
+            },
+            max_layer: adpcm_layer(self.max_layer)?,
+        })
+    }
+
+    pub(crate) fn from_core(o: LoadOptions) -> Self {
+        Self {
+            storage: match o.storage {
+                BufferStorage::Adpcm => NEZIA_BUFFER_STORAGE_ADPCM,
+                BufferStorage::Pcm16 => NEZIA_BUFFER_STORAGE_PCM16,
+            },
+            max_layer: o.max_layer as u32,
+        }
+    }
+}
+
+/// NEZIA が確保したバイト列。使い終わったら `nezia_bytes_free` に渡す。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct NeziaBytes {
+    pub ptr: *mut u8,
+    pub len: usize,
+}
+
 /// エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
 ///
 /// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` と `max_filtered_voices` は `>= 0`) で
@@ -419,6 +485,10 @@ pub struct NeziaEngineConfig {
     /// `NEZIA_UPDATE_MODE_ASYNC` (1) は NEZIA の制御スレッドが回す (ゲームエンジン統合向け)。
     /// それ以外の値は同期として扱う。
     pub update_mode: u32,
+    /// 音が小さいボイスで、層つき ADPCM の上の層を省く (Audio LOD)。0 = 無効 / 1 = 有効 (既定)。
+    pub audio_lod: u32,
+    /// 層を省いて増えるノイズの上限 (dBFS、-200..=0)。既定 -72。低いほど省かなくなる。
+    pub audio_lod_noise_db: f32,
 }
 
 /// `NeziaEngineConfig::update_mode`: ゲームスレッドが制御側の処理を回す。
@@ -441,7 +511,8 @@ impl NeziaEngineConfig {
             } else {
                 nezia_core::UpdateMode::Sync
             },
-            ..EngineConfig::default()
+            audio_lod: self.audio_lod != 0,
+            audio_lod_noise_db: self.audio_lod_noise_db,
         }
     }
 
@@ -458,6 +529,8 @@ impl NeziaEngineConfig {
                 nezia_core::UpdateMode::Sync => NEZIA_UPDATE_MODE_SYNC,
                 nezia_core::UpdateMode::Async => NEZIA_UPDATE_MODE_ASYNC,
             },
+            audio_lod: u32::from(c.audio_lod),
+            audio_lod_noise_db: c.audio_lod_noise_db,
         }
     }
 }

@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use nezia::{AdpcmData, AdpcmLayer, load_from_memory};
+use nezia::{AdpcmData, AdpcmLayer, BufferStorage, LoadOptions, load_with};
 
 const LAYERS: [AdpcmLayer; 3] = [AdpcmLayer::Base, AdpcmLayer::Mid, AdpcmLayer::High];
 
@@ -51,7 +51,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|_| args.next())
         .map(PathBuf::from);
     for path in args {
-        let buffer = load_from_memory(&std::fs::read(&path)?)?;
+        let buffer = load_with(
+            &path,
+            LoadOptions {
+                storage: BufferStorage::Pcm16,
+                ..LoadOptions::default()
+            },
+        )?;
         let x = buffer.samples().ok_or("streaming buffer")?;
         let (channels, rate) = (buffer.channels, buffer.sample_rate);
 

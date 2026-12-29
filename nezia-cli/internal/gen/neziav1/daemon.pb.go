@@ -31,6 +31,108 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type BufferStorage int32
+
+const (
+	BufferStorage_BUFFER_STORAGE_UNSPECIFIED BufferStorage = 0
+	BufferStorage_BUFFER_STORAGE_ADPCM       BufferStorage = 1
+	BufferStorage_BUFFER_STORAGE_PCM16       BufferStorage = 2
+)
+
+// Enum value maps for BufferStorage.
+var (
+	BufferStorage_name = map[int32]string{
+		0: "BUFFER_STORAGE_UNSPECIFIED",
+		1: "BUFFER_STORAGE_ADPCM",
+		2: "BUFFER_STORAGE_PCM16",
+	}
+	BufferStorage_value = map[string]int32{
+		"BUFFER_STORAGE_UNSPECIFIED": 0,
+		"BUFFER_STORAGE_ADPCM":       1,
+		"BUFFER_STORAGE_PCM16":       2,
+	}
+)
+
+func (x BufferStorage) Enum() *BufferStorage {
+	p := new(BufferStorage)
+	*p = x
+	return p
+}
+
+func (x BufferStorage) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BufferStorage) Descriptor() protoreflect.EnumDescriptor {
+	return file_nezia_v1_daemon_proto_enumTypes[0].Descriptor()
+}
+
+func (BufferStorage) Type() protoreflect.EnumType {
+	return &file_nezia_v1_daemon_proto_enumTypes[0]
+}
+
+func (x BufferStorage) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BufferStorage.Descriptor instead.
+func (BufferStorage) EnumDescriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{0}
+}
+
+// 層つき ADPCM の層。下の層ほど小さく、音質が低い。
+type AdpcmLayer int32
+
+const (
+	AdpcmLayer_ADPCM_LAYER_UNSPECIFIED AdpcmLayer = 0
+	AdpcmLayer_ADPCM_LAYER_BASE        AdpcmLayer = 1
+	AdpcmLayer_ADPCM_LAYER_MID         AdpcmLayer = 2
+	AdpcmLayer_ADPCM_LAYER_HIGH        AdpcmLayer = 3
+)
+
+// Enum value maps for AdpcmLayer.
+var (
+	AdpcmLayer_name = map[int32]string{
+		0: "ADPCM_LAYER_UNSPECIFIED",
+		1: "ADPCM_LAYER_BASE",
+		2: "ADPCM_LAYER_MID",
+		3: "ADPCM_LAYER_HIGH",
+	}
+	AdpcmLayer_value = map[string]int32{
+		"ADPCM_LAYER_UNSPECIFIED": 0,
+		"ADPCM_LAYER_BASE":        1,
+		"ADPCM_LAYER_MID":         2,
+		"ADPCM_LAYER_HIGH":        3,
+	}
+)
+
+func (x AdpcmLayer) Enum() *AdpcmLayer {
+	p := new(AdpcmLayer)
+	*p = x
+	return p
+}
+
+func (x AdpcmLayer) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AdpcmLayer) Descriptor() protoreflect.EnumDescriptor {
+	return file_nezia_v1_daemon_proto_enumTypes[1].Descriptor()
+}
+
+func (AdpcmLayer) Type() protoreflect.EnumType {
+	return &file_nezia_v1_daemon_proto_enumTypes[1]
+}
+
+func (x AdpcmLayer) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AdpcmLayer.Descriptor instead.
+func (AdpcmLayer) EnumDescriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{1}
+}
+
 type AttenuationModel int32
 
 const (
@@ -71,11 +173,11 @@ func (x AttenuationModel) String() string {
 }
 
 func (AttenuationModel) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[0].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[2].Descriptor()
 }
 
 func (AttenuationModel) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[0]
+	return &file_nezia_v1_daemon_proto_enumTypes[2]
 }
 
 func (x AttenuationModel) Number() protoreflect.EnumNumber {
@@ -84,7 +186,7 @@ func (x AttenuationModel) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AttenuationModel.Descriptor instead.
 func (AttenuationModel) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{0}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{2}
 }
 
 // 通知の種類。値は core の `NotificationKind` (FFI の `NEZIA_NOTIFICATION_*`) + 1
@@ -164,11 +266,11 @@ func (x NotificationKind) String() string {
 }
 
 func (NotificationKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[1].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[3].Descriptor()
 }
 
 func (NotificationKind) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[1]
+	return &file_nezia_v1_daemon_proto_enumTypes[3]
 }
 
 func (x NotificationKind) Number() protoreflect.EnumNumber {
@@ -177,7 +279,7 @@ func (x NotificationKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NotificationKind.Descriptor instead.
 func (NotificationKind) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{1}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{3}
 }
 
 // ボイスの終了理由 (core の `EndReason`)。
@@ -220,11 +322,11 @@ func (x EndReason) String() string {
 }
 
 func (EndReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[2].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[4].Descriptor()
 }
 
 func (EndReason) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[2]
+	return &file_nezia_v1_daemon_proto_enumTypes[4]
 }
 
 func (x EndReason) Number() protoreflect.EnumNumber {
@@ -233,7 +335,7 @@ func (x EndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EndReason.Descriptor instead.
 func (EndReason) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{2}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{4}
 }
 
 // 制御側で発音に失敗した理由 (core の `PlayFailReason`)。
@@ -273,11 +375,11 @@ func (x PlayFailReason) String() string {
 }
 
 func (PlayFailReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[3].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[5].Descriptor()
 }
 
 func (PlayFailReason) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[3]
+	return &file_nezia_v1_daemon_proto_enumTypes[5]
 }
 
 func (x PlayFailReason) Number() protoreflect.EnumNumber {
@@ -286,7 +388,7 @@ func (x PlayFailReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PlayFailReason.Descriptor instead.
 func (PlayFailReason) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{3}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{5}
 }
 
 // Event のアクションを実行できなかった理由 (core の `EventFailReason`)。
@@ -323,11 +425,11 @@ func (x EventFailReason) String() string {
 }
 
 func (EventFailReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[4].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[6].Descriptor()
 }
 
 func (EventFailReason) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[4]
+	return &file_nezia_v1_daemon_proto_enumTypes[6]
 }
 
 func (x EventFailReason) Number() protoreflect.EnumNumber {
@@ -336,7 +438,7 @@ func (x EventFailReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EventFailReason.Descriptor instead.
 func (EventFailReason) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{4}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{6}
 }
 
 type ChainPosition int32
@@ -370,11 +472,11 @@ func (x ChainPosition) String() string {
 }
 
 func (ChainPosition) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[5].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[7].Descriptor()
 }
 
 func (ChainPosition) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[5]
+	return &file_nezia_v1_daemon_proto_enumTypes[7]
 }
 
 func (x ChainPosition) Number() protoreflect.EnumNumber {
@@ -383,7 +485,7 @@ func (x ChainPosition) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChainPosition.Descriptor instead.
 func (ChainPosition) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{5}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{7}
 }
 
 type LoadBufferRequest struct {
@@ -400,6 +502,11 @@ type LoadBufferRequest struct {
 	Streaming bool `protobuf:"varint,2,opt,name=streaming,proto3" json:"streaming,omitempty"`
 	// ストリーミング時のリング容量目安 (秒)。0 以下 = daemon 既定 (1.0 秒)。
 	BufferSeconds float32 `protobuf:"fixed32,3,opt,name=buffer_seconds,json=bufferSeconds,proto3" json:"buffer_seconds,omitempty"`
+	// メモリでの持ち方。省略 = エンジンの既定。streaming = true のときは無視する。
+	// 実機と同じ音で試聴するために、クリップの設定をそのまま渡す。
+	Storage BufferStorage `protobuf:"varint,4,opt,name=storage,proto3,enum=nezia.v1.BufferStorage" json:"storage,omitempty"`
+	// これより上の ADPCM の層は持たない。省略 = 全層。
+	MaxLayer      AdpcmLayer `protobuf:"varint,5,opt,name=max_layer,json=maxLayer,proto3,enum=nezia.v1.AdpcmLayer" json:"max_layer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -453,6 +560,20 @@ func (x *LoadBufferRequest) GetBufferSeconds() float32 {
 		return x.BufferSeconds
 	}
 	return 0
+}
+
+func (x *LoadBufferRequest) GetStorage() BufferStorage {
+	if x != nil {
+		return x.Storage
+	}
+	return BufferStorage_BUFFER_STORAGE_UNSPECIFIED
+}
+
+func (x *LoadBufferRequest) GetMaxLayer() AdpcmLayer {
+	if x != nil {
+		return x.MaxLayer
+	}
+	return AdpcmLayer_ADPCM_LAYER_UNSPECIFIED
 }
 
 type LoadBufferResponse struct {
@@ -3473,11 +3594,13 @@ var File_nezia_v1_daemon_proto protoreflect.FileDescriptor
 
 const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\n" +
-	"\x15nezia/v1/daemon.proto\x12\bnezia.v1\x1a\x15nezia/v1/common.proto\"l\n" +
+	"\x15nezia/v1/daemon.proto\x12\bnezia.v1\x1a\x15nezia/v1/common.proto\"\xd2\x01\n" +
 	"\x11LoadBufferRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1c\n" +
 	"\tstreaming\x18\x02 \x01(\bR\tstreaming\x12%\n" +
-	"\x0ebuffer_seconds\x18\x03 \x01(\x02R\rbufferSeconds\"@\n" +
+	"\x0ebuffer_seconds\x18\x03 \x01(\x02R\rbufferSeconds\x121\n" +
+	"\astorage\x18\x04 \x01(\x0e2\x17.nezia.v1.BufferStorageR\astorage\x121\n" +
+	"\tmax_layer\x18\x05 \x01(\x0e2\x14.nezia.v1.AdpcmLayerR\bmaxLayer\"@\n" +
 	"\x12LoadBufferResponse\x12*\n" +
 	"\x06buffer\x18\x01 \x01(\v2\x12.nezia.v1.BufferIdR\x06buffer\"\xbd\x01\n" +
 	"\vPlayRequest\x12*\n" +
@@ -3666,7 +3789,17 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x17DestroyContainerRequest\x127\n" +
 	"\tcontainer\x18\x01 \x01(\v2\x19.nezia.v1.ContainerHandleR\tcontainer\"8\n" +
 	"\x18DestroyContainerResponse\x12\x1c\n" +
-	"\tdestroyed\x18\x01 \x01(\bR\tdestroyed*\xb5\x01\n" +
+	"\tdestroyed\x18\x01 \x01(\bR\tdestroyed*c\n" +
+	"\rBufferStorage\x12\x1e\n" +
+	"\x1aBUFFER_STORAGE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14BUFFER_STORAGE_ADPCM\x10\x01\x12\x18\n" +
+	"\x14BUFFER_STORAGE_PCM16\x10\x02*j\n" +
+	"\n" +
+	"AdpcmLayer\x12\x1b\n" +
+	"\x17ADPCM_LAYER_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10ADPCM_LAYER_BASE\x10\x01\x12\x13\n" +
+	"\x0fADPCM_LAYER_MID\x10\x02\x12\x14\n" +
+	"\x10ADPCM_LAYER_HIGH\x10\x03*\xb5\x01\n" +
 	"\x10AttenuationModel\x12&\n" +
 	"\"ATTENUATION_MODEL_INVERSE_DISTANCE\x10\x00\x12\x1a\n" +
 	"\x16ATTENUATION_MODEL_NONE\x10\x01\x12\x1c\n" +
@@ -3736,161 +3869,165 @@ func file_nezia_v1_daemon_proto_rawDescGZIP() []byte {
 	return file_nezia_v1_daemon_proto_rawDescData
 }
 
-var file_nezia_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_nezia_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
 var file_nezia_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_nezia_v1_daemon_proto_goTypes = []any{
-	(AttenuationModel)(0),                 // 0: nezia.v1.AttenuationModel
-	(NotificationKind)(0),                 // 1: nezia.v1.NotificationKind
-	(EndReason)(0),                        // 2: nezia.v1.EndReason
-	(PlayFailReason)(0),                   // 3: nezia.v1.PlayFailReason
-	(EventFailReason)(0),                  // 4: nezia.v1.EventFailReason
-	(ChainPosition)(0),                    // 5: nezia.v1.ChainPosition
-	(*LoadBufferRequest)(nil),             // 6: nezia.v1.LoadBufferRequest
-	(*LoadBufferResponse)(nil),            // 7: nezia.v1.LoadBufferResponse
-	(*PlayRequest)(nil),                   // 8: nezia.v1.PlayRequest
-	(*ClipParams)(nil),                    // 9: nezia.v1.ClipParams
-	(*SpatialParams)(nil),                 // 10: nezia.v1.SpatialParams
-	(*SourceSendDef)(nil),                 // 11: nezia.v1.SourceSendDef
-	(*PlayResponse)(nil),                  // 12: nezia.v1.PlayResponse
-	(*StopRequest)(nil),                   // 13: nezia.v1.StopRequest
-	(*StopResponse)(nil),                  // 14: nezia.v1.StopResponse
-	(*StopAllRequest)(nil),                // 15: nezia.v1.StopAllRequest
-	(*StopAllResponse)(nil),               // 16: nezia.v1.StopAllResponse
-	(*ComputePeaksRequest)(nil),           // 17: nezia.v1.ComputePeaksRequest
-	(*ComputePeaksResponse)(nil),          // 18: nezia.v1.ComputePeaksResponse
-	(*PingRequest)(nil),                   // 19: nezia.v1.PingRequest
-	(*PingResponse)(nil),                  // 20: nezia.v1.PingResponse
-	(*SubscribeNotificationsRequest)(nil), // 21: nezia.v1.SubscribeNotificationsRequest
-	(*Notification)(nil),                  // 22: nezia.v1.Notification
-	(*VoiceEnded)(nil),                    // 23: nezia.v1.VoiceEnded
-	(*StreamingUnderrun)(nil),             // 24: nezia.v1.StreamingUnderrun
-	(*CaptureOverflow)(nil),               // 25: nezia.v1.CaptureOverflow
-	(*EventEnded)(nil),                    // 26: nezia.v1.EventEnded
-	(*UserNotify)(nil),                    // 27: nezia.v1.UserNotify
-	(*EventFailed)(nil),                   // 28: nezia.v1.EventFailed
-	(*EventStarted)(nil),                  // 29: nezia.v1.EventStarted
-	(*PlayFailed)(nil),                    // 30: nezia.v1.PlayFailed
-	(*ContainerPicked)(nil),               // 31: nezia.v1.ContainerPicked
-	(*SnapshotFadeCompleted)(nil),         // 32: nezia.v1.SnapshotFadeCompleted
-	(*DeviceLost)(nil),                    // 33: nezia.v1.DeviceLost
-	(*VoiceStarted)(nil),                  // 34: nezia.v1.VoiceStarted
-	(*VoiceVirtualized)(nil),              // 35: nezia.v1.VoiceVirtualized
-	(*VoiceRestored)(nil),                 // 36: nezia.v1.VoiceRestored
-	(*LoopWrapped)(nil),                   // 37: nezia.v1.LoopWrapped
-	(*FilteredVoiceOverflow)(nil),         // 38: nezia.v1.FilteredVoiceOverflow
-	(*SubscriberLagged)(nil),              // 39: nezia.v1.SubscriberLagged
-	(*LoadMixerRequest)(nil),              // 40: nezia.v1.LoadMixerRequest
-	(*LoadMixerResponse)(nil),             // 41: nezia.v1.LoadMixerResponse
-	(*NamedBus)(nil),                      // 42: nezia.v1.NamedBus
-	(*MixerDef)(nil),                      // 43: nezia.v1.MixerDef
-	(*BusDef)(nil),                        // 44: nezia.v1.BusDef
-	(*EffectDef)(nil),                     // 45: nezia.v1.EffectDef
-	(*LowPassParams)(nil),                 // 46: nezia.v1.LowPassParams
-	(*HighPassParams)(nil),                // 47: nezia.v1.HighPassParams
-	(*ReverbParams)(nil),                  // 48: nezia.v1.ReverbParams
-	(*CompressorParams)(nil),              // 49: nezia.v1.CompressorParams
-	(*SendDef)(nil),                       // 50: nezia.v1.SendDef
-	(*CompressorTarget)(nil),              // 51: nezia.v1.CompressorTarget
-	(*CreateContainerRequest)(nil),        // 52: nezia.v1.CreateContainerRequest
-	(*CreateContainerResponse)(nil),       // 53: nezia.v1.CreateContainerResponse
-	(*PlayContainerRequest)(nil),          // 54: nezia.v1.PlayContainerRequest
-	(*DestroyContainerRequest)(nil),       // 55: nezia.v1.DestroyContainerRequest
-	(*DestroyContainerResponse)(nil),      // 56: nezia.v1.DestroyContainerResponse
-	(*BufferId)(nil),                      // 57: nezia.v1.BufferId
-	(*PlayingHandle)(nil),                 // 58: nezia.v1.PlayingHandle
-	(*SnapshotHandle)(nil),                // 59: nezia.v1.SnapshotHandle
-	(*BusHandle)(nil),                     // 60: nezia.v1.BusHandle
-	(*ContainerHandle)(nil),               // 61: nezia.v1.ContainerHandle
+	(BufferStorage)(0),                    // 0: nezia.v1.BufferStorage
+	(AdpcmLayer)(0),                       // 1: nezia.v1.AdpcmLayer
+	(AttenuationModel)(0),                 // 2: nezia.v1.AttenuationModel
+	(NotificationKind)(0),                 // 3: nezia.v1.NotificationKind
+	(EndReason)(0),                        // 4: nezia.v1.EndReason
+	(PlayFailReason)(0),                   // 5: nezia.v1.PlayFailReason
+	(EventFailReason)(0),                  // 6: nezia.v1.EventFailReason
+	(ChainPosition)(0),                    // 7: nezia.v1.ChainPosition
+	(*LoadBufferRequest)(nil),             // 8: nezia.v1.LoadBufferRequest
+	(*LoadBufferResponse)(nil),            // 9: nezia.v1.LoadBufferResponse
+	(*PlayRequest)(nil),                   // 10: nezia.v1.PlayRequest
+	(*ClipParams)(nil),                    // 11: nezia.v1.ClipParams
+	(*SpatialParams)(nil),                 // 12: nezia.v1.SpatialParams
+	(*SourceSendDef)(nil),                 // 13: nezia.v1.SourceSendDef
+	(*PlayResponse)(nil),                  // 14: nezia.v1.PlayResponse
+	(*StopRequest)(nil),                   // 15: nezia.v1.StopRequest
+	(*StopResponse)(nil),                  // 16: nezia.v1.StopResponse
+	(*StopAllRequest)(nil),                // 17: nezia.v1.StopAllRequest
+	(*StopAllResponse)(nil),               // 18: nezia.v1.StopAllResponse
+	(*ComputePeaksRequest)(nil),           // 19: nezia.v1.ComputePeaksRequest
+	(*ComputePeaksResponse)(nil),          // 20: nezia.v1.ComputePeaksResponse
+	(*PingRequest)(nil),                   // 21: nezia.v1.PingRequest
+	(*PingResponse)(nil),                  // 22: nezia.v1.PingResponse
+	(*SubscribeNotificationsRequest)(nil), // 23: nezia.v1.SubscribeNotificationsRequest
+	(*Notification)(nil),                  // 24: nezia.v1.Notification
+	(*VoiceEnded)(nil),                    // 25: nezia.v1.VoiceEnded
+	(*StreamingUnderrun)(nil),             // 26: nezia.v1.StreamingUnderrun
+	(*CaptureOverflow)(nil),               // 27: nezia.v1.CaptureOverflow
+	(*EventEnded)(nil),                    // 28: nezia.v1.EventEnded
+	(*UserNotify)(nil),                    // 29: nezia.v1.UserNotify
+	(*EventFailed)(nil),                   // 30: nezia.v1.EventFailed
+	(*EventStarted)(nil),                  // 31: nezia.v1.EventStarted
+	(*PlayFailed)(nil),                    // 32: nezia.v1.PlayFailed
+	(*ContainerPicked)(nil),               // 33: nezia.v1.ContainerPicked
+	(*SnapshotFadeCompleted)(nil),         // 34: nezia.v1.SnapshotFadeCompleted
+	(*DeviceLost)(nil),                    // 35: nezia.v1.DeviceLost
+	(*VoiceStarted)(nil),                  // 36: nezia.v1.VoiceStarted
+	(*VoiceVirtualized)(nil),              // 37: nezia.v1.VoiceVirtualized
+	(*VoiceRestored)(nil),                 // 38: nezia.v1.VoiceRestored
+	(*LoopWrapped)(nil),                   // 39: nezia.v1.LoopWrapped
+	(*FilteredVoiceOverflow)(nil),         // 40: nezia.v1.FilteredVoiceOverflow
+	(*SubscriberLagged)(nil),              // 41: nezia.v1.SubscriberLagged
+	(*LoadMixerRequest)(nil),              // 42: nezia.v1.LoadMixerRequest
+	(*LoadMixerResponse)(nil),             // 43: nezia.v1.LoadMixerResponse
+	(*NamedBus)(nil),                      // 44: nezia.v1.NamedBus
+	(*MixerDef)(nil),                      // 45: nezia.v1.MixerDef
+	(*BusDef)(nil),                        // 46: nezia.v1.BusDef
+	(*EffectDef)(nil),                     // 47: nezia.v1.EffectDef
+	(*LowPassParams)(nil),                 // 48: nezia.v1.LowPassParams
+	(*HighPassParams)(nil),                // 49: nezia.v1.HighPassParams
+	(*ReverbParams)(nil),                  // 50: nezia.v1.ReverbParams
+	(*CompressorParams)(nil),              // 51: nezia.v1.CompressorParams
+	(*SendDef)(nil),                       // 52: nezia.v1.SendDef
+	(*CompressorTarget)(nil),              // 53: nezia.v1.CompressorTarget
+	(*CreateContainerRequest)(nil),        // 54: nezia.v1.CreateContainerRequest
+	(*CreateContainerResponse)(nil),       // 55: nezia.v1.CreateContainerResponse
+	(*PlayContainerRequest)(nil),          // 56: nezia.v1.PlayContainerRequest
+	(*DestroyContainerRequest)(nil),       // 57: nezia.v1.DestroyContainerRequest
+	(*DestroyContainerResponse)(nil),      // 58: nezia.v1.DestroyContainerResponse
+	(*BufferId)(nil),                      // 59: nezia.v1.BufferId
+	(*PlayingHandle)(nil),                 // 60: nezia.v1.PlayingHandle
+	(*SnapshotHandle)(nil),                // 61: nezia.v1.SnapshotHandle
+	(*BusHandle)(nil),                     // 62: nezia.v1.BusHandle
+	(*ContainerHandle)(nil),               // 63: nezia.v1.ContainerHandle
 }
 var file_nezia_v1_daemon_proto_depIdxs = []int32{
-	57, // 0: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
-	57, // 1: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
-	9,  // 2: nezia.v1.PlayRequest.clip:type_name -> nezia.v1.ClipParams
-	10, // 3: nezia.v1.ClipParams.spatial:type_name -> nezia.v1.SpatialParams
-	45, // 4: nezia.v1.ClipParams.effects:type_name -> nezia.v1.EffectDef
-	11, // 5: nezia.v1.ClipParams.sends:type_name -> nezia.v1.SourceSendDef
-	0,  // 6: nezia.v1.SpatialParams.model:type_name -> nezia.v1.AttenuationModel
-	5,  // 7: nezia.v1.SourceSendDef.position:type_name -> nezia.v1.ChainPosition
-	58, // 8: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 9: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
-	1,  // 10: nezia.v1.SubscribeNotificationsRequest.kinds:type_name -> nezia.v1.NotificationKind
-	23, // 11: nezia.v1.Notification.voice_ended:type_name -> nezia.v1.VoiceEnded
-	24, // 12: nezia.v1.Notification.streaming_underrun:type_name -> nezia.v1.StreamingUnderrun
-	25, // 13: nezia.v1.Notification.capture_overflow:type_name -> nezia.v1.CaptureOverflow
-	26, // 14: nezia.v1.Notification.event_ended:type_name -> nezia.v1.EventEnded
-	27, // 15: nezia.v1.Notification.user_notify:type_name -> nezia.v1.UserNotify
-	28, // 16: nezia.v1.Notification.event_failed:type_name -> nezia.v1.EventFailed
-	29, // 17: nezia.v1.Notification.event_started:type_name -> nezia.v1.EventStarted
-	30, // 18: nezia.v1.Notification.play_failed:type_name -> nezia.v1.PlayFailed
-	31, // 19: nezia.v1.Notification.container_picked:type_name -> nezia.v1.ContainerPicked
-	32, // 20: nezia.v1.Notification.snapshot_fade_completed:type_name -> nezia.v1.SnapshotFadeCompleted
-	33, // 21: nezia.v1.Notification.device_lost:type_name -> nezia.v1.DeviceLost
-	34, // 22: nezia.v1.Notification.voice_started:type_name -> nezia.v1.VoiceStarted
-	35, // 23: nezia.v1.Notification.voice_virtualized:type_name -> nezia.v1.VoiceVirtualized
-	36, // 24: nezia.v1.Notification.voice_restored:type_name -> nezia.v1.VoiceRestored
-	37, // 25: nezia.v1.Notification.loop_wrapped:type_name -> nezia.v1.LoopWrapped
-	38, // 26: nezia.v1.Notification.filtered_voice_overflow:type_name -> nezia.v1.FilteredVoiceOverflow
-	39, // 27: nezia.v1.Notification.subscriber_lagged:type_name -> nezia.v1.SubscriberLagged
-	58, // 28: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
-	2,  // 29: nezia.v1.VoiceEnded.reason:type_name -> nezia.v1.EndReason
-	57, // 30: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
-	58, // 31: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 32: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 33: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
-	4,  // 34: nezia.v1.EventFailed.reason:type_name -> nezia.v1.EventFailReason
-	58, // 35: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 36: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
-	3,  // 37: nezia.v1.PlayFailed.reason:type_name -> nezia.v1.PlayFailReason
-	58, // 38: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
-	59, // 39: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
-	58, // 40: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 41: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 42: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
-	58, // 43: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
-	43, // 44: nezia.v1.LoadMixerRequest.mixer:type_name -> nezia.v1.MixerDef
-	42, // 45: nezia.v1.LoadMixerResponse.buses:type_name -> nezia.v1.NamedBus
-	60, // 46: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
-	44, // 47: nezia.v1.MixerDef.buses:type_name -> nezia.v1.BusDef
-	50, // 48: nezia.v1.MixerDef.sends:type_name -> nezia.v1.SendDef
-	45, // 49: nezia.v1.BusDef.effects:type_name -> nezia.v1.EffectDef
-	5,  // 50: nezia.v1.EffectDef.position:type_name -> nezia.v1.ChainPosition
-	46, // 51: nezia.v1.EffectDef.low_pass:type_name -> nezia.v1.LowPassParams
-	47, // 52: nezia.v1.EffectDef.high_pass:type_name -> nezia.v1.HighPassParams
-	48, // 53: nezia.v1.EffectDef.reverb:type_name -> nezia.v1.ReverbParams
-	49, // 54: nezia.v1.EffectDef.compressor:type_name -> nezia.v1.CompressorParams
-	51, // 55: nezia.v1.SendDef.compressor:type_name -> nezia.v1.CompressorTarget
-	5,  // 56: nezia.v1.SendDef.position:type_name -> nezia.v1.ChainPosition
-	57, // 57: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
-	61, // 58: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
-	61, // 59: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	61, // 60: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	6,  // 61: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
-	8,  // 62: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
-	13, // 63: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
-	15, // 64: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
-	19, // 65: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
-	40, // 66: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
-	52, // 67: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
-	54, // 68: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
-	55, // 69: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
-	17, // 70: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
-	21, // 71: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
-	7,  // 72: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
-	12, // 73: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
-	14, // 74: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
-	16, // 75: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
-	20, // 76: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
-	41, // 77: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
-	53, // 78: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
-	12, // 79: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
-	56, // 80: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
-	18, // 81: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
-	22, // 82: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
-	72, // [72:83] is the sub-list for method output_type
-	61, // [61:72] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	0,  // 0: nezia.v1.LoadBufferRequest.storage:type_name -> nezia.v1.BufferStorage
+	1,  // 1: nezia.v1.LoadBufferRequest.max_layer:type_name -> nezia.v1.AdpcmLayer
+	59, // 2: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
+	59, // 3: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
+	11, // 4: nezia.v1.PlayRequest.clip:type_name -> nezia.v1.ClipParams
+	12, // 5: nezia.v1.ClipParams.spatial:type_name -> nezia.v1.SpatialParams
+	47, // 6: nezia.v1.ClipParams.effects:type_name -> nezia.v1.EffectDef
+	13, // 7: nezia.v1.ClipParams.sends:type_name -> nezia.v1.SourceSendDef
+	2,  // 8: nezia.v1.SpatialParams.model:type_name -> nezia.v1.AttenuationModel
+	7,  // 9: nezia.v1.SourceSendDef.position:type_name -> nezia.v1.ChainPosition
+	60, // 10: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
+	60, // 11: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
+	3,  // 12: nezia.v1.SubscribeNotificationsRequest.kinds:type_name -> nezia.v1.NotificationKind
+	25, // 13: nezia.v1.Notification.voice_ended:type_name -> nezia.v1.VoiceEnded
+	26, // 14: nezia.v1.Notification.streaming_underrun:type_name -> nezia.v1.StreamingUnderrun
+	27, // 15: nezia.v1.Notification.capture_overflow:type_name -> nezia.v1.CaptureOverflow
+	28, // 16: nezia.v1.Notification.event_ended:type_name -> nezia.v1.EventEnded
+	29, // 17: nezia.v1.Notification.user_notify:type_name -> nezia.v1.UserNotify
+	30, // 18: nezia.v1.Notification.event_failed:type_name -> nezia.v1.EventFailed
+	31, // 19: nezia.v1.Notification.event_started:type_name -> nezia.v1.EventStarted
+	32, // 20: nezia.v1.Notification.play_failed:type_name -> nezia.v1.PlayFailed
+	33, // 21: nezia.v1.Notification.container_picked:type_name -> nezia.v1.ContainerPicked
+	34, // 22: nezia.v1.Notification.snapshot_fade_completed:type_name -> nezia.v1.SnapshotFadeCompleted
+	35, // 23: nezia.v1.Notification.device_lost:type_name -> nezia.v1.DeviceLost
+	36, // 24: nezia.v1.Notification.voice_started:type_name -> nezia.v1.VoiceStarted
+	37, // 25: nezia.v1.Notification.voice_virtualized:type_name -> nezia.v1.VoiceVirtualized
+	38, // 26: nezia.v1.Notification.voice_restored:type_name -> nezia.v1.VoiceRestored
+	39, // 27: nezia.v1.Notification.loop_wrapped:type_name -> nezia.v1.LoopWrapped
+	40, // 28: nezia.v1.Notification.filtered_voice_overflow:type_name -> nezia.v1.FilteredVoiceOverflow
+	41, // 29: nezia.v1.Notification.subscriber_lagged:type_name -> nezia.v1.SubscriberLagged
+	60, // 30: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
+	4,  // 31: nezia.v1.VoiceEnded.reason:type_name -> nezia.v1.EndReason
+	59, // 32: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
+	60, // 33: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
+	60, // 34: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
+	60, // 35: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
+	6,  // 36: nezia.v1.EventFailed.reason:type_name -> nezia.v1.EventFailReason
+	60, // 37: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
+	60, // 38: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
+	5,  // 39: nezia.v1.PlayFailed.reason:type_name -> nezia.v1.PlayFailReason
+	60, // 40: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
+	61, // 41: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
+	60, // 42: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
+	60, // 43: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
+	60, // 44: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
+	60, // 45: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
+	45, // 46: nezia.v1.LoadMixerRequest.mixer:type_name -> nezia.v1.MixerDef
+	44, // 47: nezia.v1.LoadMixerResponse.buses:type_name -> nezia.v1.NamedBus
+	62, // 48: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
+	46, // 49: nezia.v1.MixerDef.buses:type_name -> nezia.v1.BusDef
+	52, // 50: nezia.v1.MixerDef.sends:type_name -> nezia.v1.SendDef
+	47, // 51: nezia.v1.BusDef.effects:type_name -> nezia.v1.EffectDef
+	7,  // 52: nezia.v1.EffectDef.position:type_name -> nezia.v1.ChainPosition
+	48, // 53: nezia.v1.EffectDef.low_pass:type_name -> nezia.v1.LowPassParams
+	49, // 54: nezia.v1.EffectDef.high_pass:type_name -> nezia.v1.HighPassParams
+	50, // 55: nezia.v1.EffectDef.reverb:type_name -> nezia.v1.ReverbParams
+	51, // 56: nezia.v1.EffectDef.compressor:type_name -> nezia.v1.CompressorParams
+	53, // 57: nezia.v1.SendDef.compressor:type_name -> nezia.v1.CompressorTarget
+	7,  // 58: nezia.v1.SendDef.position:type_name -> nezia.v1.ChainPosition
+	59, // 59: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
+	63, // 60: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
+	63, // 61: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	63, // 62: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	8,  // 63: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
+	10, // 64: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
+	15, // 65: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
+	17, // 66: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
+	21, // 67: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
+	42, // 68: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
+	54, // 69: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
+	56, // 70: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
+	57, // 71: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
+	19, // 72: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
+	23, // 73: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
+	9,  // 74: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
+	14, // 75: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
+	16, // 76: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
+	18, // 77: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
+	22, // 78: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
+	43, // 79: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
+	55, // 80: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
+	14, // 81: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
+	58, // 82: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
+	20, // 83: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
+	24, // 84: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
+	74, // [74:85] is the sub-list for method output_type
+	63, // [63:74] is the sub-list for method input_type
+	63, // [63:63] is the sub-list for extension type_name
+	63, // [63:63] is the sub-list for extension extendee
+	0,  // [0:63] is the sub-list for field type_name
 }
 
 func init() { file_nezia_v1_daemon_proto_init() }
@@ -3933,7 +4070,7 @@ func file_nezia_v1_daemon_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nezia_v1_daemon_proto_rawDesc), len(file_nezia_v1_daemon_proto_rawDesc)),
-			NumEnums:      6,
+			NumEnums:      8,
 			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,

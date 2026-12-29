@@ -190,7 +190,7 @@ fn compressed_bytes_are_kept_as_they_are() {
     // ファイルからでも同じ。
     let path = std::env::temp_dir().join(format!("nezia-{}.nzad", std::process::id()));
     std::fs::write(&path, &bytes).unwrap();
-    let file = crate::audio::load(&path);
+    let file = crate::audio::load_with(&path, Default::default());
     std::fs::remove_file(&path).unwrap();
     assert_eq!(file.unwrap().payload_bytes(), 60_000);
 
@@ -262,7 +262,7 @@ fn lod_listening() {
         ("jump", 300, |t| if t % 1.0 < 0.5 { -50.0 } else { -6.0 }),
     ];
     for path in std::env::var("NEZIA_LOD_WAV").unwrap().split(':') {
-        let b = crate::audio::load(path).unwrap();
+        let b = crate::audio::load_with(path, Default::default()).unwrap();
         let x: Vec<i16> = b
             .samples()
             .unwrap()
@@ -331,7 +331,7 @@ fn lod_report() {
     let files = std::env::var("NEZIA_LOD_WAV").unwrap();
     println!("| 素材 | 操作 | 許容を超えた時間 | 最大のノイズ | そのときの音量との差 |");
     for path in files.split(':') {
-        let b = crate::audio::load(path).unwrap();
+        let b = crate::audio::load_with(path, Default::default()).unwrap();
         let x: Vec<i16> = b
             .samples()
             .unwrap()

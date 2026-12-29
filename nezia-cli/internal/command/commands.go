@@ -49,17 +49,42 @@ func cmdPing(env *Env) int {
 	return client.ExitOK
 }
 
+// bufferStorages は --storage の値。空はエンジンの既定。
+var bufferStorages = map[string]neziav1.BufferStorage{
+	"":      neziav1.BufferStorage_BUFFER_STORAGE_UNSPECIFIED,
+	"adpcm": neziav1.BufferStorage_BUFFER_STORAGE_ADPCM,
+	"pcm16": neziav1.BufferStorage_BUFFER_STORAGE_PCM16,
+}
+
+// adpcmLayers は --max-layer の値。空は全層。
+var adpcmLayers = map[string]neziav1.AdpcmLayer{
+	"":     neziav1.AdpcmLayer_ADPCM_LAYER_UNSPECIFIED,
+	"base": neziav1.AdpcmLayer_ADPCM_LAYER_BASE,
+	"mid":  neziav1.AdpcmLayer_ADPCM_LAYER_MID,
+	"high": neziav1.AdpcmLayer_ADPCM_LAYER_HIGH,
+}
+
 func cmdLoad(env *Env, args []string) int {
 	fs := flag.NewFlagSet("load", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	streaming := fs.Bool("streaming", false, "load as streaming buffer (no full decode; for long BGM)")
 	bufferSeconds := fs.Float64("buffer-seconds", 0, "streaming ring capacity in seconds (0 = daemon default)")
+	storage := fs.String("storage", "", "in-memory format: adpcm | pcm16 (empty = engine default)")
+	maxLayer := fs.String("max-layer", "", "highest ADPCM layer to keep: base | mid | high (empty = high)")
 	pos, err := parseAnywhere(fs, args)
 	if err != nil {
 		return client.ExitAppErr
 	}
 	if len(pos) != 1 {
-		return env.fail(&client.CodedError{Code: "INVALID_ARGUMENT", Msg: "usage: load <path> [--streaming] [--buffer-seconds f]", Exit: client.ExitAppErr})
+		return env.fail(&client.CodedError{Code: "INVALID_ARGUMENT", Msg: "usage: load <path> [--streaming] [--buffer-seconds f] [--storage adpcm|pcm16] [--max-layer base|mid|high]", Exit: client.ExitAppErr})
+	}
+	storageValue, ok := bufferStorages[*storage]
+	if !ok {
+		return env.fail(&client.CodedError{Code: "INVALID_ARGUMENT", Msg: "--storage must be adpcm or pcm16", Exit: client.ExitAppErr})
+	}
+	layerValue, ok := adpcmLayers[*maxLayer]
+	if !ok {
+		return env.fail(&client.CodedError{Code: "INVALID_ARGUMENT", Msg: "--max-layer must be base, mid or high", Exit: client.ExitAppErr})
 	}
 	// daemon はカレントディレクトリが異なるため絶対パスで送る。
 	path, err := filepath.Abs(pos[0])
@@ -76,6 +101,8 @@ func cmdLoad(env *Env, args []string) int {
 		Path:          path,
 		Streaming:     *streaming,
 		BufferSeconds: float32(*bufferSeconds),
+		Storage:       storageValue,
+		MaxLayer:      layerValue,
 	})
 	if err != nil {
 		return env.fail(client.MapRPCError(err))

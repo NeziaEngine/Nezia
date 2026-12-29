@@ -8,7 +8,7 @@ use crate::engine::NeziaEngine;
 use crate::panic::{guard_result, guard_value};
 use crate::types::{
     NeziaAttenuationModel, NeziaBufferId, NeziaEmitterId, NeziaEntityId, NeziaPlayingId,
-    NeziaResult,
+    NeziaResult, adpcm_layer,
 };
 use nezia_core::{
     ClipCone, ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
@@ -153,7 +153,8 @@ pub struct NeziaClipParams {
     pub send_count: u8,
     /// 0 = サウンドコーンなし (以下の `cone_*` は無視) / 1 = あり。3D のときだけ有効。
     pub has_cone: u8,
-    pub _pad: u8,
+    /// 層つき ADPCM のバッファで、音が小さくても使う層 (`NEZIA_ADPCM_LAYER_*`、既定 0 = Base)。
+    pub min_layer: u8,
     /// コーンの内角 (度、0..=360。軸をまたいだ全体の角度)。この内側は満額で鳴る。
     pub cone_inner_angle: f32,
     /// コーンの外角 (度、0..=360)。この外側は `cone_outer_gain` / `cone_outer_lpf` がそのまま効く。
@@ -196,7 +197,7 @@ impl NeziaClipParams {
             pitch: self.pitch,
             looping: self.looping != 0,
             priority: self.priority,
-            min_layer: nezia_core::AdpcmLayer::Base,
+            min_layer: adpcm_layer(u32::from(self.min_layer))?,
             output_bus: (self.has_output_bus != 0).then(|| self.output_bus.to_core()),
             spatial: (self.spatial != 0).then(|| ClipSpatial {
                 model: self.model.to_core(),
@@ -516,7 +517,7 @@ mod tests {
             effect_count: 0,
             send_count: 0,
             has_cone: 0,
-            _pad: 0,
+            min_layer: 0,
             cone_inner_angle: 360.0,
             cone_outer_angle: 360.0,
             cone_outer_gain: 1.0,

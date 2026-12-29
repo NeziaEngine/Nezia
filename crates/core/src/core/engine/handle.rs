@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use cpal::Stream;
 
+use crate::audio::{self, AudioBuffer, LoadOptions};
 use crate::bus::{SendId, SendPosition};
 use crate::config::{EngineConfig, UpdateMode};
 use crate::dictionary::{LogicalId, NamedObject, RegisterNamesError};
@@ -35,6 +36,7 @@ use crate::notification::{Notification, NotificationKind};
 use crate::snapshot::SnapshotId;
 use crate::sound_object::{ClipParams, SequenceParams, SoundId};
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
+use crate::streaming::spawn_streaming_worker;
 use crate::switch::SwitchGroupId;
 use crate::{BufferId, CaptureReader, NeziaMemoryStats, StreamingOpts};
 
@@ -222,23 +224,46 @@ impl Drop for SoundEngine {
 // ── 公開 API の転送 (EngineCore のメソッド) ─────────────────────────────
 
 impl SoundEngine {
-    /// オーディオファイルをロードし、ハンドルを返す。
+    /// オーディオファイルを既定の設定 (`LoadOptions::default()`) でロードし、ハンドルを返す。
     pub fn load<P: AsRef<Path>>(
         &mut self,
         path: P,
     ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        self.core().load(path)
+        self.load_with(path, LoadOptions::default())
+    }
+
+    /// オーディオファイルをロードし、ハンドルを返す。
+    pub fn load_with<P: AsRef<Path>>(
+        &mut self,
+        path: P,
+        options: LoadOptions,
+    ) -> Result<BufferId, Box<dyn std::error::Error>> {
+        Ok(self.add_buffer(audio::load_with(path, options)?))
+    }
+
+    /// メモリ上のエンコード済みバイト列を既定の設定でロードし、ハンドルを返す。
+    pub fn load_from_memory(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<BufferId, Box<dyn std::error::Error>> {
+        self.load_from_memory_with(bytes, LoadOptions::default())
     }
 
     /// メモリ上のエンコード済みバイト列からロードし、ハンドルを返す。
     ///
     /// 統合層からの主要ロード経路。`NeziaAudioClip` の保持バイト列、Addressables、
     /// `UnityWebRequest` などホスト側で取得したバイト列をそのままデコードする。
-    pub fn load_from_memory(
+    pub fn load_from_memory_with(
         &mut self,
         bytes: &[u8],
+        options: LoadOptions,
     ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        self.core().load_from_memory(bytes)
+        Ok(self.add_buffer(audio::load_from_memory_with(bytes, options)?))
+    }
+
+    /// 既にデコード済みの PCM サンプル列を既定の設定でロードし、ハンドルを返す。
+    pub fn load_from_pcm(&mut self, samples: &[f32], channels: u16, sample_rate: u32) -> BufferId {
+        self.load_from_pcm_with(samples, channels, sample_rate, LoadOptions::default())
     }
 
     /// 既にデコード済みの PCM サンプル列からロードし、ハンドルを返す。
@@ -246,9 +271,26 @@ impl SoundEngine {
     /// Unity 標準 `AudioClip.GetData()` 結果のような、ホスト側で既に展開済みの
     /// PCM を Nezia バッファに取り込む経路（移行期間用ブリッジ）。
     /// `samples` はインターリーブ形式（ステレオなら `[L0, R0, L1, R1, ...]`）。
-    /// 内部では i16 に量子化して保持する (16bit 格子上なら誤差なし、それ以外は TPDF ディザ)。
-    pub fn load_from_pcm(&mut self, samples: &[f32], channels: u16, sample_rate: u32) -> BufferId {
-        self.core().load_from_pcm(samples, channels, sample_rate)
+    /// i16 に量子化してから持つ (16bit 格子上なら誤差なし、それ以外は TPDF ディザ)。
+    pub fn load_from_pcm_with(
+        &mut self,
+        samples: &[f32],
+        channels: u16,
+        sample_rate: u32,
+        options: LoadOptions,
+    ) -> BufferId {
+        self.add_buffer(audio::load_from_pcm_with(
+            samples,
+            channels,
+            sample_rate,
+            options,
+        ))
+    }
+
+    /// 先に作っておいたバッファ (`nezia::load_with` など) を登録し、ハンドルを返す。
+    /// 別のスレッドでデコードしてから渡すと、エンジンを持つスレッドを待たせない。
+    pub fn add_buffer(&mut self, buffer: AudioBuffer) -> BufferId {
+        self.core().add_buffer(buffer)
     }
 
     /// バッファをアンロードする。
@@ -266,7 +308,8 @@ impl SoundEngine {
         path: P,
         opts: StreamingOpts,
     ) -> Result<BufferId, Box<dyn std::error::Error>> {
-        self.core().load_streaming(path, opts)
+        let handle = spawn_streaming_worker(path, opts)?;
+        Ok(self.core().add_streaming(handle))
     }
 
     /// ストリーミングバッファをシークする (worker に転送)。
@@ -1161,5 +1204,53 @@ impl SoundEngine {
     /// 参照中のソースは `AttenuationModel::Custom` 指定のまま gain 0 (silent) フォールバックする。
     pub fn destroy_attenuation_curve(&mut self, id: crate::spatial::AttenuationCurveId) -> bool {
         self.core().destroy_attenuation_curve(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::audio::BufferStorage;
+
+    /// 長いロードの間も、制御スレッドはエンジンのロックを取れる。
+    #[test]
+    fn loading_does_not_hold_the_engine_lock() {
+        let mut engine = SoundEngine::with_config(EngineConfig {
+            update_mode: UpdateMode::Async,
+            ..EngineConfig::default()
+        })
+        .unwrap();
+        let core = Arc::clone(&engine.core);
+        let done = Arc::new(AtomicBool::new(false));
+        let probe = std::thread::spawn({
+            let done = Arc::clone(&done);
+            move || {
+                let mut longest = Duration::ZERO;
+                while !done.load(Ordering::Acquire) {
+                    let start = Instant::now();
+                    drop(lock(&core));
+                    longest = longest.max(start.elapsed());
+                    std::thread::yield_now();
+                }
+                longest
+            }
+        });
+        let samples: Vec<f32> = (0..48_000 * 4).map(|i| (i as f32 * 0.03).sin()).collect();
+        let start = Instant::now();
+        let options = LoadOptions {
+            storage: BufferStorage::Adpcm,
+            ..LoadOptions::default()
+        };
+        let id = engine.load_from_pcm_with(&samples, 2, 48_000, options);
+        let took = start.elapsed();
+        done.store(true, Ordering::Release);
+        let longest = probe.join().unwrap();
+        assert!(engine.open_buffer_reader(id).is_some());
+        assert!(
+            longest < took / 2,
+            "ロックを {longest:?} 待った (ロードは {took:?})"
+        );
     }
 }
