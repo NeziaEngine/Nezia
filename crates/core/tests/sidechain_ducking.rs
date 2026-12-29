@@ -35,10 +35,7 @@ fn source_compressor_is_rejected() {
         Ok(e) => e,
         Err(_) => return,
     };
-    // Source ターゲットで dummy EntityId を作っても add_effect は走るが
-    // audio thread 側で拒否されて effect は出来ない。ただし return 値は
-    // EffectId が allocate されるので Some を返す (silently drop パターン)。
-    // ここは Bus 専用方針の API 動作確認のみ実施。
+    // 拒否の確認は `effect_limit_tests` で行う。
     let _ = engine;
 }
 
@@ -75,7 +72,7 @@ fn add_send_to_compressor_unknown_effect_rejected() {
         Err(_) => return,
     };
     let voice = engine.create_bus(1.0).expect("create voice");
-    // 未登録 EffectId は拒否される (compressor_owners に存在しない)。
+    // 未登録 EffectId は拒否される (Compressor として登録されていない)。
     let bogus = nezia::EffectId {
         index: 999,
         generation: 0,

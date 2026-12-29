@@ -60,23 +60,28 @@ impl BusWorld {
     ///
     /// マスターバスの EntityId は常に `(index: 0, generation: 0)`。
     pub fn new() -> Self {
+        Self::with_capacity(MAX_BUSES)
+    }
+
+    /// バスの上限 (マスターを含む) を指定して生成する。ここで全量を確保する。
+    pub fn with_capacity(max_buses: usize) -> Self {
         let master_entity = EntityId {
             index: 0,
             generation: 0,
         };
 
         let mut world = Self {
-            entities: SparseSet::new(MAX_BUSES),
-            gain: Vec::with_capacity(MAX_BUSES),
-            muted: Vec::with_capacity(MAX_BUSES),
-            output_bus_dense: Vec::with_capacity(MAX_BUSES),
-            pre_chain: Vec::with_capacity(MAX_BUSES),
-            pre_count: Vec::with_capacity(MAX_BUSES),
-            post_chain: Vec::with_capacity(MAX_BUSES),
-            post_count: Vec::with_capacity(MAX_BUSES),
-            sends: SendTable::new(MAX_BUSES, MAX_SENDS),
-            mix_buffer: vec![0.0; MAX_BUSES * MAX_MIX_BUFFER_SIZE],
-            process_order: Vec::with_capacity(MAX_BUSES),
+            entities: SparseSet::new(max_buses),
+            gain: Vec::with_capacity(max_buses),
+            muted: Vec::with_capacity(max_buses),
+            output_bus_dense: Vec::with_capacity(max_buses),
+            pre_chain: Vec::with_capacity(max_buses),
+            pre_count: Vec::with_capacity(max_buses),
+            post_chain: Vec::with_capacity(max_buses),
+            post_count: Vec::with_capacity(max_buses),
+            sends: SendTable::new(max_buses, MAX_SENDS),
+            mix_buffer: vec![0.0; max_buses * MAX_MIX_BUFFER_SIZE],
+            process_order: Vec::with_capacity(max_buses),
             master_entity,
         };
 

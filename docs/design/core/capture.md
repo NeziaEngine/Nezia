@@ -54,15 +54,16 @@ dsp_time_frames.fetch_add(sample_count / device_channels, Relaxed);
 
 ## ライフサイクル
 
-1. `SoundEngine::new()` で **常にリングを 1 個確保** する (容量: device\_sample\_rate
-   × device\_channels × `CAPTURE_RING_SECONDS = 1.0`)。`CaptureReader` ハンドルは
-   `Option<CaptureReader>` として engine 内に格納し、初回 `enable_master_capture()`
-   で `take()` する。
+1. 起動時には確保しない。リング (容量: device\_sample\_rate × device\_channels ×
+   `CAPTURE_RING_SECONDS = 1.0`) は、初回の `enable_master_capture()` でメインが確保し、
+   producer を容量 1 のリングでサウンドスレッドへ渡す (プロファイラと同じ仕組み)。確保後は
+   エンジンの終了まで持ち続ける。使う場合のメモリは `EngineConfig::memory_budget()` の
+   `capture_bytes` で事前に分かる。
 2. `enable_master_capture()` は `AtomicBool::store(true)` でフラグを立て、
-   `CaptureReader` を返す。**戻り値は初回だけ Some**。再 enable しても新しい
-   ハンドルは発行されず、既存ハンドルが流量を受け続ける。
+   `CaptureReader` を返す。**戻り値は初回だけ Some**。停止後に再 enable すると、新しい
+   ハンドルは発行されず、既存ハンドルへの流入が再開する。
 3. `disable_master_capture()` は `AtomicBool::store(false)` するのみ。リーダーは
-   そのまま残量 drain に使ってよい。再 enable も可能。
+   そのまま残量 drain に使ってよい。
 4. `CaptureReader` 自体には `disable_*` 操作はない。drop すると consumer 端が
    消えるだけ (audio thread の producer 側は engine が drop されるまで生存)。
 

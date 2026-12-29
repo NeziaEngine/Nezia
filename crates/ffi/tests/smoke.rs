@@ -4,6 +4,8 @@
 //! オーディオデバイスがない CI 等では `nezia_engine_new` が NULL を返す可能性があるため、
 //! その場合は早期 return する。
 
+use nezia::NeziaEngineConfig;
+use nezia::NeziaMemoryBudget;
 use nezia::nezia_audio_encode_adpcm;
 use nezia::nezia_audio_peek_metadata;
 use nezia::nezia_buffer_load_from_memory;
@@ -21,6 +23,8 @@ use nezia::nezia_bus_create;
 use nezia::nezia_bus_destroy;
 use nezia::nezia_bus_set_gain;
 use nezia::nezia_bytes_free;
+use nezia::nezia_engine_config_default;
+use nezia::nezia_engine_config_memory_budget;
 use nezia::nezia_engine_free;
 use nezia::nezia_engine_master_bus;
 use nezia::nezia_engine_new;
@@ -201,5 +205,34 @@ fn lifecycle_smoke() {
         nezia_engine_free(engine);
         // double-free 防止: NULL 渡しは無視されるべき
         nezia_engine_free(std::ptr::null_mut());
+    }
+}
+
+/// デバイス無しで、設定からメモリ予算を求められる。
+#[test]
+fn memory_budget_from_config() {
+    // SAFETY: どのポインタもこの関数のローカル変数を指す。
+    unsafe {
+        let mut cfg = std::mem::MaybeUninit::<NeziaEngineConfig>::uninit();
+        assert_eq!(
+            nezia_engine_config_default(cfg.as_mut_ptr()),
+            NeziaResult::Ok
+        );
+        let mut cfg = cfg.assume_init();
+        let mut out = NeziaMemoryBudget {
+            fixed_bytes: 0,
+            capture_bytes: 0,
+            profiler_bytes: 0,
+        };
+        let r = nezia_engine_config_memory_budget(&cfg, 48_000, 2, &mut out);
+        assert_eq!(r, NeziaResult::Ok);
+        let default_bytes = out.fixed_bytes;
+        cfg.max_buses = 8;
+        let r = nezia_engine_config_memory_budget(&cfg, 48_000, 2, &mut out);
+        assert_eq!(r, NeziaResult::Ok);
+        assert!(out.fixed_bytes < default_bytes);
+        cfg.max_buses = 65;
+        let r = nezia_engine_config_memory_budget(&cfg, 48_000, 2, &mut out);
+        assert_eq!(r, NeziaResult::InvalidArgument);
     }
 }

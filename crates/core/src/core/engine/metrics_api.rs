@@ -188,7 +188,7 @@ impl EngineCore {
             + crate::memory::vec_cap_bytes(&self.pending_notifications) as u64
             + command_ring_bytes
             + notification_bytes
-            + self.capture_ring_bytes
+            + self.capture_host.allocated_bytes()
             + self.audio_thread_static_bytes
             + self
                 .profiler_host

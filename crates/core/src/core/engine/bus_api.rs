@@ -24,7 +24,7 @@ impl EngineCore {
 
     /// 指定した親バスに接続されたバスを生成する。
     pub fn create_bus_routed(&mut self, gain: f32, parent: EntityId) -> Option<EntityId> {
-        if self.bus_routing.len() >= MAX_BUSES {
+        if self.bus_routing.len() >= self.max_buses {
             return None;
         }
         let parent_dense = self.bus_routing.resolve_dense(parent)?;

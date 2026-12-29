@@ -10,8 +10,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use ringbuf::HeapCons;
-use ringbuf::traits::Consumer;
+use ringbuf::traits::{Consumer, Producer, Split};
+use ringbuf::{HeapCons, HeapProd, HeapRb};
 
 /// audio thread と main thread が共有する制御フラグ群。
 ///
@@ -31,6 +31,68 @@ impl CaptureShared {
             enabled: AtomicBool::new(false),
             dropped_samples: AtomicU64::new(0),
         }
+    }
+}
+
+/// 録音用リングの遅延確保 (メイン側)。使わない限り確保しない。
+pub(crate) struct CaptureHost {
+    /// 確保した producer をサウンドスレッドへ渡す容量 1 のリング。
+    install_tx: HeapProd<HeapProd<f32>>,
+    samples: usize,
+    allocated: bool,
+}
+
+/// 録音用リングの producer の受け取り口 (サウンドスレッド側)。
+pub(crate) struct CaptureSink {
+    install_rx: HeapCons<HeapProd<f32>>,
+    producer: Option<HeapProd<f32>>,
+}
+
+impl CaptureHost {
+    /// `samples` はリングの容量 (インターリーブサンプル数)。
+    pub(crate) fn new(samples: usize) -> (Self, CaptureSink) {
+        let (install_tx, install_rx) = HeapRb::new(1).split();
+        (
+            Self {
+                install_tx,
+                samples,
+                allocated: false,
+            },
+            CaptureSink {
+                install_rx,
+                producer: None,
+            },
+        )
+    }
+
+    /// 未確保なら確保して producer をサウンドスレッドへ送り、consumer を返す。2 回目以降は `None`。
+    pub(crate) fn allocate(&mut self) -> Option<HeapCons<f32>> {
+        if self.allocated {
+            return None;
+        }
+        let (producer, consumer) = HeapRb::new(self.samples).split();
+        // 送るのは 1 度きりなので失敗しない。
+        self.install_tx.try_push(producer).ok()?;
+        self.allocated = true;
+        Some(consumer)
+    }
+
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        if self.allocated {
+            (self.samples * std::mem::size_of::<f32>()) as u64
+        } else {
+            0
+        }
+    }
+}
+
+impl CaptureSink {
+    /// 書き込み先。未受領ならリングから取り出す (move のみで確保も解放もしない)。
+    pub(crate) fn producer_mut(&mut self) -> Option<&mut HeapProd<f32>> {
+        if self.producer.is_none() {
+            self.producer = self.install_rx.try_pop();
+        }
+        self.producer.as_mut()
     }
 }
 

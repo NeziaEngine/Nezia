@@ -452,7 +452,7 @@ pub struct NeziaBytes {
 
 /// エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
 ///
-/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` と `max_filtered_voices` は `>= 0`) で
+/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` / `max_filtered_voices` / `max_reverbs` / `max_compressors` は `>= 0`) で
 /// `max_physical_voices <= max_sources` を満たす必要がある。違反時は
 /// `nezia_engine_new_with_config` が NULL を返す。
 ///
@@ -489,6 +489,25 @@ pub struct NeziaEngineConfig {
     pub audio_lod: u32,
     /// 層を省いて増えるノイズの上限 (dBFS、-200..=0)。既定 -72。低いほど省かなくなる。
     pub audio_lod_noise_db: f32,
+    /// バスの上限 (マスターを含む、`1..=64`)。既定 32。1 本あたり約 33 KB。
+    pub max_buses: u32,
+    /// 同時に使える Reverb の上限 (`0..=256`)。既定 4。1 個あたり約 102 KB。
+    pub max_reverbs: u32,
+    /// 同時に使える Compressor の上限 (`0..=256`)。既定 4。1 個あたり約 33 KB。
+    pub max_compressors: u32,
+}
+
+/// `nezia_engine_config_memory_budget` の結果 (バイト)。音声データ・Clip・Event など、
+/// 登録した量に比例するものは含まない。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct NeziaMemoryBudget {
+    /// 起動時に確保し、終了まで変わらない分。
+    pub fixed_bytes: u64,
+    /// 初めてマスター出力キャプチャを有効にしたときに加わる分。
+    pub capture_bytes: u64,
+    /// 初めてプロファイラを有効にしたときに加わる分。
+    pub profiler_bytes: u64,
 }
 
 /// `NeziaEngineConfig::update_mode`: ゲームスレッドが制御側の処理を回す。
@@ -513,6 +532,9 @@ impl NeziaEngineConfig {
             },
             audio_lod: self.audio_lod != 0,
             audio_lod_noise_db: self.audio_lod_noise_db,
+            max_buses: self.max_buses as usize,
+            max_reverbs: self.max_reverbs as usize,
+            max_compressors: self.max_compressors as usize,
         }
     }
 
@@ -531,6 +553,9 @@ impl NeziaEngineConfig {
             },
             audio_lod: u32::from(c.audio_lod),
             audio_lod_noise_db: c.audio_lod_noise_db,
+            max_buses: c.max_buses as u32,
+            max_reverbs: c.max_reverbs as u32,
+            max_compressors: c.max_compressors as u32,
         }
     }
 }

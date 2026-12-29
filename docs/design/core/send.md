@@ -252,7 +252,7 @@ struct CompressorWorld {
 }
 ```
 
-`MAX_COMPRESSORS = 16` (Reverb と同等。1.6 MB の Reverb プールに比べて Compressor は数十 byte/instance + sidechain buffer 32 KB/instance なので合計 ~512 KB)。
+上限は `EngineConfig::max_compressors` (既定 4)。数十 byte/instance + sidechain buffer 32 KB/instance なので合計 ~128 KB。
 
 #### Compressor パラメータ ID
 
@@ -575,7 +575,7 @@ Compressor パラメータは既存の `set_effect_param` 経路で扱える (`e
 
 - **Send は owner 側 (BusWorld) SoA**: `send_dest_dense[bus][slot]` は固定長配列で `pre_chain` と同じレイアウト。callback 内で送信処理は `for s in 0..send_count[d]` の単純ループ。
 - **Send 0 本のバスはコストゼロ**: `send_count[d] == 0` で全スキップ。Send 未使用バスは Phase 1 と完全に等価な性能。
-- **Compressor の sidechain buffer はフラット配列**: `MAX_COMPRESSORS × MAX_MIX_BUFFER_SIZE` を事前確保。Send writer / Compressor reader が同 callback 内で完結し、ロックフリー。
+- **Compressor の sidechain buffer はフラット配列**: `max_compressors × MAX_MIX_BUFFER_SIZE` を事前確保。Send writer / Compressor reader が同 callback 内で完結し、ロックフリー。
 - **DAG ソートは cold path**: Send 操作のたびに走るが、サウンドスレッドでは事前ソート済み `process_order` を順に走査するだけ。
 - **サイクル検出はメインスレッド**: サウンドスレッドは検出しない (前提が DAG)。
 - **Compressor 係数キャッシュ**: `attack_coeff` / `release_coeff` は `dirty` フラグで 1 度だけ再計算。LPF/HPF と同パターン。
@@ -588,10 +588,10 @@ Compressor パラメータは既存の `set_effect_param` 経路で扱える (`e
 |---|---|---|
 | `MAX_SENDS_PER_BUS` | 4 | Wwise/FMOD 実用例は 1〜3 |
 | `MAX_SENDS` | 128 | 全バス合計の send 上限。理論最大 `MAX_BUSES × MAX_SENDS_PER_BUS = 256` の半数。実運用では全バス満杯にはならない |
-| `MAX_COMPRESSORS` | 16 | Bus 限定 (Source 対象は API 段階で拒否) |
+| `EngineConfig::max_compressors` | 既定 4 | Bus 限定 (Source 対象は API 段階で拒否) |
 | BusWorld の Send SoA 追加 | ~1.5 KB | 64 バス × (`[u32;4] + [f32;4] + [u8;4] + [SendId;4]` + u8) |
 | CompressorWorld 状態 | ~64 byte/instance | パラメータ + envelope L/R + 係数キャッシュ |
-| Compressor sidechain buffer | 32 KB/instance × 16 = 512 KB | フラット f32 配列で事前確保 |
+| Compressor sidechain buffer | 32 KB/instance × 4 (既定) = 128 KB | フラット f32 配列で事前確保 |
 | `AddSend` コマンドサイズ | 22 byte | `UpdateProcessOrder` (257 B) より小 |
 | サイクル検出の最悪計算量 | O(MAX_BUSES + MAX_BUSES × MAX_SENDS_PER_BUS) ≈ 320 ops | cold path |
 
@@ -627,6 +627,8 @@ Wwise / FMOD では Source レベルにも Aux Send 設定がある (3D 距離�
 `SendDestKind::CompressorSidechain` の Send が指す Compressor が remove された場合、Send は宛先不在となる。
 
 **対処**: `EffectWorld::despawn` 時に「当該 EffectId を sidechain 宛とするすべての Send を削除」する逆引きを通す。EffectWorld 側に `comp_to_send: HashMap<EffectId, Vec<SendId>>` を持たせる案もあるが、Send 数が少ないので **線形走査で十分** (cold path)。
+
+**実装**: Compressor の despawn 時に、バス起点・ボイス起点の Send 表を走査し、その Compressor 宛てを外す。swap_remove で番号が変わった別の Compressor 宛ては付け替える (`SendTable::compressor_despawned`)。バスを削除すると、そのバスのエフェクトも削除される。
 
 ### マルチコンプ並列駆動
 

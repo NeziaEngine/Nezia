@@ -1,7 +1,7 @@
 use crate::command::Command;
 use crate::effect::{
-    EffectHost, EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget, MAX_COMPRESSORS,
-    MAX_EFFECTS_PER_BUS, MAX_LIMITERS, MAX_REVERBS,
+    EffectHost, EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget,
+    MAX_EFFECTS_PER_BUS, MAX_LIMITERS,
 };
 use crate::entity::EntityId;
 
@@ -31,8 +31,8 @@ impl EngineCore {
         let count =
             |f: &dyn Fn(&BusEffect) -> bool| self.bus_effects.values().filter(|e| f(e)).count();
         let limit = match new.kind {
-            EffectKind::Reverb => MAX_REVERBS,
-            EffectKind::Compressor => MAX_COMPRESSORS,
+            EffectKind::Reverb => self.max_reverbs,
+            EffectKind::Compressor => self.max_compressors,
             EffectKind::Limiter => MAX_LIMITERS,
             EffectKind::Lpf | EffectKind::Hpf | EffectKind::PeakingEq => usize::MAX,
         };
@@ -59,7 +59,7 @@ impl EngineCore {
     /// - バスが無い / `EffectTarget::Playing` の Playing が終わっている
     /// - `EffectId` プール (`MAX_EFFECTS`) 枯渇
     /// - バスのチェーンが満杯 (`MAX_EFFECTS_PER_BUS`)
-    /// - Reverb / Compressor / Limiter の数が上限
+    /// - Reverb / Compressor (`EngineConfig::max_reverbs` / `max_compressors`) か Limiter の数が上限
     /// - Playing 対象の Reverb / Compressor / Limiter、`EffectPosition::Post`
     ///
     /// Playing 対象は ID をその場で返し、最初のボイスへの取り付けは `update()` で行う

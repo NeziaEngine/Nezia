@@ -31,11 +31,19 @@ impl Default for EffectWorlds {
 
 impl EffectWorlds {
     pub fn new() -> Self {
+        Self::with_capacity(
+            crate::config::DEFAULT_MAX_REVERBS,
+            crate::config::DEFAULT_MAX_COMPRESSORS,
+        )
+    }
+
+    /// Reverb / Compressor の上限を指定して生成する (他の種別は固定の上限)。
+    pub fn with_capacity(max_reverbs: usize, max_compressors: usize) -> Self {
         Self {
             lpf: LpfWorld::new(),
             hpf: HpfWorld::new(),
-            reverb: ReverbWorld::new(),
-            compressor: CompressorWorld::new(),
+            reverb: ReverbWorld::with_capacity(max_reverbs),
+            compressor: CompressorWorld::with_capacity(max_compressors),
             peq: PeakingEqWorld::new(),
             limiter: LimiterWorld::new(),
         }

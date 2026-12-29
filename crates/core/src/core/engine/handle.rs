@@ -406,7 +406,8 @@ impl SoundEngine {
     ///
     /// 戻り値は **初回呼び出し時のみ Some**。リーダーは 1 個しか発行されないため、
     /// 2 回目以降は `None` を返す (既に取得済みのハンドルが流量を受け続けている)。
-    /// `disable_master_capture()` 後に再度 enable しても新しいリーダーは発行されない。
+    /// `disable_master_capture()` 後に再度 enable すると、新しいリーダーは発行されず、既存の
+    /// ハンドルへの流入が再開する。1 秒分のリングは初回の呼び出しで確保し、終了まで持ち続ける。
     ///
     /// 取得後は任意スレッドから `CaptureReader::read_interleaved()` を呼んでよい。
     /// Unity Recorder からは Unity 側のオーディオスレッドや専用録音スレッドで drain 可能。
@@ -504,7 +505,7 @@ impl SoundEngine {
     /// - バスが無い / `EffectTarget::Playing` の Playing が終わっている
     /// - `EffectId` プール (`MAX_EFFECTS`) 枯渇
     /// - バスのチェーンが満杯 (`MAX_EFFECTS_PER_BUS`)
-    /// - Reverb / Compressor / Limiter の数が上限
+    /// - Reverb / Compressor (`EngineConfig::max_reverbs` / `max_compressors`) か Limiter の数が上限
     /// - Playing 対象の Reverb / Compressor / Limiter、`EffectPosition::Post`
     ///
     /// Playing 対象は ID をその場で返し、最初のボイスへの取り付けは `update()` で行う

@@ -3,7 +3,7 @@
 use nezia_core::{EngineConfig, SoundEngine};
 
 use crate::panic::{guard_entity, guard_result, guard_value};
-use crate::types::{NeziaEngineConfig, NeziaEntityId, NeziaResult};
+use crate::types::{NeziaEngineConfig, NeziaEntityId, NeziaMemoryBudget, NeziaResult};
 
 /// 不透明エンジンハンドル。
 ///
@@ -56,6 +56,42 @@ pub unsafe extern "C" fn nezia_engine_new_with_config(
             })),
             Err(_) => std::ptr::null_mut(),
         }
+    })
+}
+
+/// 設定から、エンジンが使うメモリ量をデバイスを開かずに求める (メモリ予算の確認用)。
+///
+/// 実際と同じ確保を行ってから数えて捨てるので、起動時やツールで呼ぶ (毎フレーム呼ばない)。
+/// 設定が不正なら `InvalidArgument`。
+///
+/// # 安全性
+/// `config` は有効な `NeziaEngineConfig`、`out_budget` は書き込み可能な `NeziaMemoryBudget` を
+/// 指していること (NULL なら `NullPointer`)。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nezia_engine_config_memory_budget(
+    config: *const NeziaEngineConfig,
+    sample_rate: u32,
+    channels: u16,
+    out_budget: *mut NeziaMemoryBudget,
+) -> NeziaResult {
+    guard_result(|| {
+        if config.is_null() || out_budget.is_null() {
+            return NeziaResult::NullPointer;
+        }
+        // SAFETY: 呼出側契約により `config` は有効。
+        let config = unsafe { (*config).to_core() };
+        let Ok(b) = config.memory_budget(sample_rate, channels) else {
+            return NeziaResult::InvalidArgument;
+        };
+        // SAFETY: 呼出側契約により `out_budget` は書き込み可能。
+        unsafe {
+            *out_budget = NeziaMemoryBudget {
+                fixed_bytes: b.fixed_bytes,
+                capture_bytes: b.capture_bytes,
+                profiler_bytes: b.profiler_bytes,
+            };
+        }
+        NeziaResult::Ok
     })
 }
 
