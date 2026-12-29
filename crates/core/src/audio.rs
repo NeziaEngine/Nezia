@@ -18,11 +18,10 @@ use crate::streaming::StreamingState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BufferStorage {
     /// 層つき ADPCM。i16 の半分以下 (全層で 1/2.13、Base だけなら 1/4)。
+    /// 9 チャンネル以上は、これを選んでも i16 で持つ。
+    #[default]
     Adpcm,
     /// i16 のまま持つ。
-    // 既定は Adpcm にする予定。ブラインド試聴で聞き分けられないことを確かめてから、
-    // `#[default]` を上へ移す (docs/design/core/adpcm.md)。
-    #[default]
     Pcm16,
 }
 
