@@ -57,7 +57,8 @@ OS のオーディオドライバから一定間隔（例: 5ms ごとに 256 サ
 
 非同期モードの制御スレッドは:
 
-- `submit()` (ゲームスレッドがフレームのコマンドを渡したとき) で unpark される
+- `submit()` (ゲームスレッドがフレームのコマンドを渡したとき) で unpark される。渡すものが無い
+  フレームでは起こさない
 - それとは別に一定間隔 (例: 5ms) でも起き、通知の差分取得・Playing の更新を行う
 - リアルタイムスレッドではないので park / condvar を使ってよい
 - スタックサイズは小さめ (例: 256 KB) に指定し予約メモリを抑える
@@ -257,7 +258,10 @@ triple buffer は初期値を 3 回 clone して 3 面を作るが、`Vec::clone
 - **同期モード** (既定、daemon): `poll_notifications()` がその場で `pump()` する。`update()` は要求の
   解決だけ。ロックは常に空いている (uncontended なロック 1 回のコスト)。
 - **非同期モード** (Unity): 制御スレッド `nezia-control` (スタック 256 KB) が 5 ms ごとと
-  `update()` / `poll_notifications()` で unpark されたときに `pump()` する。ゲームスレッドの
+  `update()` / `poll_notifications()` で unpark されたときに `pump()` する。`poll_notifications()` が
+  起こすのは未送信の要求 (リングが満杯で持ち越した分を含む) があるときだけ。仕事が無くても毎フレーム
+  起こすと、高いフレームレートでは起こすコストが制御スレッドの負荷のほとんどになるため (約 1,200 fps の
+  Unity ベンチ、128 音で 5〜6 → 0.7〜0.9 ms/秒)。要求が無いときの通知は 5 ms ごとの処理が拾う。ゲームスレッドの
   API は要求を積むだけになり、Event の展開・Container の解決・ボイスのスロット回収・Playing の終了
   判定・状態のスナップショット取り込みはゲームスレッドから外れる。
 - **要求と終了判定の競合は起きない**: 要求の列は `EngineCore` の中にあり、`pump()` は同じロックの中で
@@ -276,5 +280,5 @@ triple buffer は初期値を 3 回 clone して 3 面を作るが、`Vec::clone
   `snapshot_builder()` はエンジンをロックしたビルダーを返す (`commit()` まで)。
 - **FFI**: `NeziaEngineConfig::update_mode` (`NEZIA_UPDATE_MODE_SYNC` = 0 / `ASYNC` = 1)。
 - **Unity**: `NeziaEngine.Initialize` は常に `nezia_engine_new_with_config` で、`update_mode = 1` にする。
-  `LateUpdate` の最後の `PollNotifications` が処理済みの通知を受け取り、制御スレッドを起こす。
+  `LateUpdate` の最後の `PollNotifications` が処理済みの通知を受け取り、未送信の要求があれば制御スレッドを起こす。
 
