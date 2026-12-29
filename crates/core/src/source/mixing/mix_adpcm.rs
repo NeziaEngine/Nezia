@@ -12,6 +12,7 @@ use crate::adpcm::{AdpcmData, BLOCK_FRAMES, Block, BlockRef, LayerRamps, decode_
 use crate::audio::I16_TO_F32;
 use crate::source::world::SourceWorld;
 
+use super::cursor::Cursor;
 use super::lod::{AudioLod, VoiceLayers, VoiceLod};
 use super::output::VoiceOutput;
 use super::{MixCtx, advance_of, loudness};
@@ -34,21 +35,22 @@ struct Window {
 }
 
 impl Window {
-    /// `offset` から `frames` フレーム鳴らすのに要る範囲。多すぎるときは、最低 1 フレーム鳴らせる
+    /// `cursor` から `frames` フレーム鳴らすのに要る範囲。多すぎるときは、最低 1 フレーム鳴らせる
     /// ところまでに区切る。
-    fn new(data: &AdpcmData, offset: f32, advance: f32, frames: usize) -> Self {
+    fn new(data: &AdpcmData, cursor: &Cursor, frames: usize) -> Self {
+        let (offset, advance) = (cursor.offset(), cursor.advance());
         let max_blocks = VOICE_BLOCKS / data.channels() as usize - 1;
-        let first = offset as usize / BLOCK_FRAMES;
+        let first = cursor.frame() / BLOCK_FRAMES;
         let start = first * BLOCK_FRAMES;
         // 補間の相手 1 フレームと、位置の丸めの余裕 1 フレーム。
         let end_at = |frames: usize| {
-            let last = offset + advance * frames.saturating_sub(1) as f32;
+            let last = offset + advance * frames.saturating_sub(1) as f64;
             (last as usize).saturating_add(3).max(start + 1)
         };
         let mut end = end_at(frames);
         if end > start + max_blocks * BLOCK_FRAMES {
             // 使わないブロックまで展開しないよう、収まるフレーム数で決め直す。
-            let room = ((max_blocks - 1) * BLOCK_FRAMES - 3) as f32;
+            let room = ((max_blocks - 1) * BLOCK_FRAMES - 3) as f64;
             end = end_at(((room / advance) as usize).clamp(1, frames));
         }
         let end = end.min(data.frame_count());
@@ -88,8 +90,13 @@ impl Window {
 
     /// `offset` から鳴らすときの、範囲の先頭からの層の割合。
     fn ramps(&self, layers: &VoiceLayers, cursor: &Cursor, frames: usize) -> LayerRamps {
-        let offset = cursor.offset - (self.first * BLOCK_FRAMES) as f32;
-        layers.ramps(offset, cursor.advance, cursor.produced, frames)
+        let offset = cursor.offset() - (self.first * BLOCK_FRAMES) as f64;
+        layers.ramps(
+            offset as f32,
+            cursor.advance() as f32,
+            cursor.produced,
+            frames,
+        )
     }
 
     /// 使うブロックの目盛りの最大値。
@@ -235,18 +242,14 @@ pub(super) fn prepare(
             && let Some(data) = buffer.adpcm()
         {
             let advance = advance_of(world, ctx.spatial, row, buffer, ctx.device_sample_rate);
-            let offset = wrap(
+            let cursor = Cursor::new(
                 world.sample_offset[row],
+                advance,
                 world.looping[row],
                 data.frame_count(),
             );
-            if (offset as usize) < data.frame_count() {
-                let cursor = Cursor {
-                    offset,
-                    advance: forward(advance),
-                    produced: 0,
-                };
-                let window = Window::new(data, offset, cursor.advance, span.len());
+            if cursor.frame() < data.frame_count() {
+                let window = Window::new(data, &cursor, span.len());
                 let len = window.len(data);
                 if used + len > BATCH_BLOCKS || work.prepared_len == work.prepared.len() {
                     break;
@@ -300,62 +303,6 @@ impl AudioLod {
     }
 }
 
-/// 進む量。0 以下や非有限なら進めない (その場のフレームを読み続ける)。
-fn forward(advance: f32) -> f32 {
-    if advance > 0.0 && advance.is_finite() {
-        advance
-    } else {
-        0.0
-    }
-}
-
-/// ループするボイスの位置を、バッファの中に戻す。
-pub(super) fn wrap(offset: f32, looping: bool, frame_count: usize) -> f32 {
-    let end = frame_count as f32;
-    if !looping || offset < end {
-        offset
-    } else if end > 0.0 {
-        offset.rem_euclid(end)
-    } else {
-        0.0
-    }
-}
-
-/// 読む位置。
-pub(super) struct Cursor {
-    pub offset: f32,
-    pub advance: f32,
-    /// 鳴らしたフレーム数。
-    pub produced: usize,
-}
-
-impl Cursor {
-    /// `limit` フレームに着くか、位置が `end` に着くまで、`f(出力先, 位置, 補間の割合)` を呼ぶ。
-    /// 位置は `base` からの相対。
-    #[inline(always)]
-    pub fn walk<T>(
-        &mut self,
-        out: impl Iterator<Item = T>,
-        base: usize,
-        end: usize,
-        mut f: impl FnMut(T, usize, f32),
-    ) {
-        let mut offset = self.offset;
-        let mut n = 0;
-        for out in out {
-            let at = offset as usize;
-            if at >= end {
-                break;
-            }
-            f(out, at - base, offset - offset.floor());
-            offset += self.advance;
-            n += 1;
-        }
-        self.offset = offset;
-        self.produced += n;
-    }
-}
-
 /// `at` と次のフレームの間を補間する。
 #[inline(always)]
 fn lerp(samples: &[i16], at: usize, frac: f32) -> f32 {
@@ -371,31 +318,27 @@ pub(super) fn mix_adpcm(
     row: usize,
     voice_lod: &mut VoiceLod,
     loudness: f32,
-    initial_offset: f32,
+    initial_offset: f64,
     advance: f32,
     looping: bool,
     work: &mut AdpcmWork,
     out: &mut VoiceOutput<'_>,
-) -> (f32, usize) {
+) -> (f64, usize) {
     let mono = out.needs_mono();
     let frame_count = data.frame_count();
-    let mut cursor = Cursor {
-        offset: initial_offset,
-        advance: forward(advance),
-        produced: 0,
-    };
+    let mut cursor = Cursor::new(initial_offset, advance, looping, frame_count);
     let mut ready = work.take(row);
     let mut layers = ready.map(|p| p.layers);
     while cursor.produced < out.frames {
-        cursor.offset = wrap(cursor.offset, looping, frame_count);
-        if cursor.offset as usize >= frame_count {
+        cursor.wrap();
+        if cursor.frame() >= frame_count {
             break;
         }
         let (window, blocks) = match ready.take() {
             Some(p) => (p.window, &mut work.batch[p.at..][..p.window.len(data)]),
             None => {
                 let left = out.frames - cursor.produced;
-                let window = Window::new(data, cursor.offset, cursor.advance, left);
+                let window = Window::new(data, &cursor, left);
                 let len = window.len(data);
                 // 割合を決めるのは、コールバックにつき 1 回だけ。
                 let layers = layers.get_or_insert_with(|| {
@@ -410,7 +353,7 @@ pub(super) fn mix_adpcm(
         window.close(data, looping, blocks);
         // 1 フレームも進まない範囲は作らないはずだが、万一のときに回り続けない。
         let before = cursor.produced;
-        mix_window(data, window, blocks, looping, &mut cursor, mono, out);
+        mix_window(data, window, blocks, &mut cursor, mono, out);
         if cursor.produced == before {
             debug_assert!(false, "ADPCM の範囲が 1 フレームも進まない: {window:?}");
             break;
@@ -420,7 +363,7 @@ pub(super) fn mix_adpcm(
         out.mono[cursor.produced..out.frames].fill(0.0);
         out.finish_mono();
     }
-    (cursor.offset, cursor.produced)
+    (cursor.offset(), cursor.produced)
 }
 
 /// 展開済みの範囲を鳴らす。ループは入出力のチャンネル数で分け、中に分岐を置かない。
@@ -428,17 +371,12 @@ fn mix_window(
     data: &AdpcmData,
     window: Window,
     blocks: &[Block],
-    looping: bool,
     cursor: &mut Cursor,
     mono: bool,
     out: &mut VoiceOutput<'_>,
 ) {
     let base = window.first * BLOCK_FRAMES;
-    let mut end = window.end(data);
-    if looping {
-        // 折り返しは f32 で比べるので、丸めで小さくなったときに合わせる。
-        end = end.min(data.frame_count() as f32 as usize);
-    }
+    let end = window.end(data);
     let samples = blocks.as_flattened();
     let per_channel = window.blocks * BLOCK_FRAMES;
     let done = cursor.produced;
@@ -529,8 +467,8 @@ mod tests {
     fn render(
         device_channels: usize,
         send: bool,
-        mut mix: impl FnMut(f32, &mut VoiceOutput<'_>) -> (f32, usize),
-    ) -> (Vec<f32>, Vec<f32>, Vec<(u32, usize)>) {
+        mut mix: impl FnMut(f64, &mut VoiceOutput<'_>) -> (f64, usize),
+    ) -> (Vec<f32>, Vec<f32>, Vec<(u64, usize)>) {
         let world = EffectWorld::new();
         let mut worlds = EffectWorlds::new();
         let (mut bus, mut sent, mut at) = (vec![], vec![], vec![]);
@@ -634,7 +572,7 @@ mod tests {
                     out,
                 )
             });
-            assert!(at.iter().all(|&(o, _)| o == 3.25_f32.to_bits()));
+            assert!(at.iter().all(|&(o, _)| o == 3.25_f64.to_bits()));
         }
     }
 

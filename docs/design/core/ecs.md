@@ -29,7 +29,7 @@ Component は純粋なデータの集合であり、ロジックを持たない�
 SourceComponent（Source 1体あたりのデータ）
 ├── vol: f32              音量
 ├── pitch: f32            ピッチ倍率
-├── sample_offset: f32    再生位置
+├── sample_offset: f64    再生位置
 ├── audio_buffer_index: u32  再生する AudioBuffer のインデックス
 └── output_bus: u32       出力先バスの密配列インデックス
 

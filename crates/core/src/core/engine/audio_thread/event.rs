@@ -91,7 +91,8 @@ pub(super) fn run_action(
                 if let Some(b) = ctx.buffers.get(buf).and_then(|b| b.as_ref())
                     && !b.is_streaming()
                 {
-                    let pos = (seconds * b.sample_rate as f32).min(b.frame_count() as f32);
+                    let pos =
+                        (f64::from(seconds) * f64::from(b.sample_rate)).min(b.frame_count() as f64);
                     ctx.source_world.write_sample_offset(d, pos);
                 }
             }

@@ -380,6 +380,43 @@ fn lod_report() {
     }
 }
 
+/// 長いバッファの後ろのほうでも、同じ速さで進んで終わる (位置を `f32` で持つと 2^24 フレームで止まる)。
+#[test]
+fn long_buffers_keep_the_rate_to_the_end() {
+    const FAR: usize = 1 << 24;
+    const REST: usize = 9_187; // 0.91875 倍速で 10,000 フレーム弱
+    for storage in [crate::BufferStorage::Pcm16, crate::BufferStorage::Adpcm] {
+        for voices in [1, 0] {
+            // 0 なら、ずっと仮想化されたまま進む。
+            let mut r = Rig::new(false, voices);
+            let buffer = if storage == crate::BufferStorage::Adpcm {
+                let silence = AdpcmData::encode(&[0; 64], 1, 48_000, AdpcmLayer::Base).unwrap();
+                let mut bytes = silence.to_bytes();
+                bytes[16..24].copy_from_slice(&((FAR + REST) as u64).to_le_bytes());
+                bytes.resize(32 + (FAR + REST).div_ceil(64) * 32, 0);
+                r.core.load_from_memory(&bytes).unwrap()
+            } else {
+                r.core.load_from_pcm(&vec![0.0; FAR + REST], 1, 48_000)
+            };
+            let sound = r.core.register_clip(&ClipParams::new(buffer)).unwrap();
+            let g = r.core.global_emitter();
+            let p = r.core.play_sound(sound, g, 1.0, 0.918_75).unwrap();
+            r.render(1);
+            assert!(r.core.seek_playing(p, FAR as f32));
+            let mut blocks = 0;
+            while r.core.is_playing_alive(p) && blocks < 40 {
+                r.render(512);
+                blocks += 1;
+            }
+            // 10,000 フレーム = 20 ブロック弱。終わりの通知まで、もう 1〜2 ブロックかかる。
+            assert!(
+                (19..=22).contains(&blocks),
+                "{storage:?} {voices} 体: {blocks}"
+            );
+        }
+    }
+}
+
 /// `cargo test --release -p nezia --lib adpcm_tests::speed -- --ignored --nocapture`
 #[test]
 #[ignore = "計測用"]
