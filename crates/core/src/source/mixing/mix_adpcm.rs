@@ -310,7 +310,7 @@ fn forward(advance: f32) -> f32 {
 }
 
 /// ループするボイスの位置を、バッファの中に戻す。
-fn wrap(offset: f32, looping: bool, frame_count: usize) -> f32 {
+pub(super) fn wrap(offset: f32, looping: bool, frame_count: usize) -> f32 {
     let end = frame_count as f32;
     if !looping || offset < end {
         offset
@@ -322,18 +322,18 @@ fn wrap(offset: f32, looping: bool, frame_count: usize) -> f32 {
 }
 
 /// 読む位置。
-struct Cursor {
-    offset: f32,
-    advance: f32,
+pub(super) struct Cursor {
+    pub offset: f32,
+    pub advance: f32,
     /// 鳴らしたフレーム数。
-    produced: usize,
+    pub produced: usize,
 }
 
 impl Cursor {
     /// `limit` フレームに着くか、位置が `end` に着くまで、`f(出力先, 位置, 補間の割合)` を呼ぶ。
     /// 位置は `base` からの相対。
     #[inline(always)]
-    fn walk<T>(
+    pub fn walk<T>(
         &mut self,
         out: impl Iterator<Item = T>,
         base: usize,
