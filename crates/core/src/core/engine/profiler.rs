@@ -348,7 +348,7 @@ pub(crate) fn publish_profiler_frame(
             buffer_index: buffer_indices[dense],
             volume: vols[dense],
             pitch: pitches[dense],
-            sample_offset: offsets[dense],
+            sample_offset: offsets[dense] as f32,
             state: match states[dense] {
                 SourceState::Stopped | SourceState::Finished => 0,
                 SourceState::Playing => 1,

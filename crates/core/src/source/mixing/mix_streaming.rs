@@ -85,7 +85,7 @@ impl Reader {
         Advanced {
             consumed,
             end: (self.last && self.produced < frames).then(|| {
-                let over = overshoot(end, self.limit as f32, self.advance);
+                let over = overshoot(end.into(), self.limit as f64, self.advance.into());
                 (self.produced, over)
             }),
         }

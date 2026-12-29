@@ -433,7 +433,7 @@ impl AudioThread {
     fn remaining(&self, row: usize, buffers: &[Option<Arc<AudioBuffer>>]) -> Option<f32> {
         let b = buffer_of(buffers, self.source_world.audio_buffer_index_at(row))?;
         (!b.is_streaming())
-            .then(|| b.frame_count() as f32 - self.source_world.sample_offsets()[row])
+            .then(|| (b.frame_count() as f64 - self.source_world.sample_offsets()[row]) as f32)
     }
 
     /// 行が 1 出力フレームで進むバッファのフレーム数 (正のときだけ)。
@@ -592,7 +592,8 @@ impl AudioThread {
             && self.remaining(to, block.buffers).is_some()
             && let Some(adv) = self.advance(to, block.buffers)
         {
-            self.source_world.write_sample_offset(to, lead * adv);
+            self.source_world
+                .write_sample_offset(to, (lead * adv).into());
         }
         // 仮想化は次のコールバックで決め直す。それまでは今の子と同じ扱いにする。
         let is_virtual = self.source_world.is_virtuals()[from];

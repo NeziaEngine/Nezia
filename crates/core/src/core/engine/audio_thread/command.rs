@@ -194,7 +194,7 @@ pub(super) fn process_command(
         // SetSourceVolume / SetSourcePitch / SetSourceSpatialEnabled は live_params 経由で
         // 反映するため、コマンド経路は廃止された。
         Command::SeekSource { id, frame_offset } => {
-            source_world.set_sample_offset(id, frame_offset);
+            source_world.set_sample_offset(id, frame_offset.into());
         }
         Command::SetSourceLoop { id, looping } => {
             source_world.set_looping(id, looping);

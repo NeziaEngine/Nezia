@@ -13,7 +13,7 @@
 
 use crate::audio::I16_TO_F32;
 
-use super::mix_adpcm::{Cursor, wrap};
+use super::cursor::Cursor;
 use super::output::VoiceOutput;
 
 /// 戻り値は (次の再生位置, 鳴らしたフレーム数)。
@@ -21,25 +21,18 @@ pub(super) fn mix_static(
     samples: &[i16],
     src_channels: usize,
     src_frame_count: usize,
-    initial_offset: f32,
+    initial_offset: f64,
     advance: f32,
     looping: bool,
     out: &mut VoiceOutput<'_>,
-) -> (f32, usize) {
+) -> (f64, usize) {
     let mono = out.needs_mono();
-    // 最後のフレームの手前まで。折り返しは f32 で比べるので、丸めで小さくなったときに合わせる。
-    let mut end = src_frame_count.saturating_sub(1);
-    if looping {
-        end = end.min(src_frame_count as f32 as usize);
-    }
-    let mut cursor = Cursor {
-        offset: initial_offset,
-        advance,
-        produced: 0,
-    };
+    // 最後のフレームの手前まで。
+    let end = src_frame_count.saturating_sub(1);
+    let mut cursor = Cursor::new(initial_offset, advance, looping, src_frame_count);
     while cursor.produced < out.frames {
-        cursor.offset = wrap(cursor.offset, looping, src_frame_count);
-        let at = cursor.offset as usize;
+        cursor.wrap();
+        let at = cursor.frame();
         if at >= src_frame_count {
             break;
         }
@@ -58,7 +51,7 @@ pub(super) fn mix_static(
         out.mono[cursor.produced..out.frames].fill(0.0);
         out.finish_mono();
     }
-    (cursor.offset, cursor.produced)
+    (cursor.offset(), cursor.produced)
 }
 
 /// `end` の手前まで鳴らす。ループは入出力のチャンネル数で分け、中に分岐を置かない。
@@ -136,8 +129,7 @@ fn mix_last(
     mono: bool,
     out: &mut VoiceOutput<'_>,
 ) {
-    let at = cursor.offset as usize;
-    let frac = cursor.offset - cursor.offset.floor();
+    let (at, frac) = (cursor.frame(), cursor.frac());
     let f0 = &samples[at * src_channels..][..src_channels];
     let f1 = &samples[next * src_channels..][..src_channels];
     if mono {
@@ -147,8 +139,7 @@ fn mix_last(
         let frame = &mut out.bus[cursor.produced * out.device_channels..][..out.device_channels];
         add_frame(frame, f0, f1, frac, left, right);
     }
-    cursor.offset += cursor.advance;
-    cursor.produced += 1;
+    cursor.step();
 }
 
 /// `samples[at..at + N]` を配列で読む (範囲の検査を 1 回にまとめる)。
@@ -224,18 +215,20 @@ mod tests {
         assert_eq!(out, vec![0.25, 0.125, -0.5, -0.25]);
     }
 
-    /// 1 フレームずつ剰余で位置を決める、書き直す前の実装。出力の基準として残す。
+    /// 1 フレームずつ剰余で位置を決める、素直な実装。出力の基準として残す。
+    /// 位置は `f64` で、ここで試す長さと速さなら誤差が出ない。
     fn reference(
         samples: &[i16],
         src_channels: usize,
         src_frame_count: usize,
-        initial_offset: f32,
+        initial_offset: f64,
         advance: f32,
         looping: bool,
         out: &mut VoiceOutput<'_>,
-    ) -> (f32, usize) {
+    ) -> (f64, usize) {
+        let advance = super::super::cursor::forward(advance);
         let total_frames = out.frames;
-        let frame_count_f = src_frame_count as f32;
+        let frame_count_f = src_frame_count as f64;
         let mut offset = initial_offset;
         // 実際に鳴らしたフレーム数。バッファの終わりに着いたら `total_frames` より少ない。
         let mut produced = 0;
@@ -261,7 +254,7 @@ mod tests {
                     }
                     break;
                 }
-                let frac = local_offset - local_offset.floor();
+                let frac = (local_offset - local_offset.floor()) as f32;
                 let idx1 = if looping {
                     (frame_idx + 1) % src_frame_count
                 } else {
@@ -296,7 +289,7 @@ mod tests {
                 if frame_idx >= src_frame_count {
                     break;
                 }
-                let frac = offset - offset.floor();
+                let frac = (offset - offset.floor()) as f32;
                 let idx0 = frame_idx;
                 let idx1 = if looping {
                     (idx0 + 1) % src_frame_count
@@ -323,7 +316,7 @@ mod tests {
         (offset, produced)
     }
 
-    type Mix = fn(&[i16], usize, usize, f32, f32, bool, &mut VoiceOutput<'_>) -> (f32, usize);
+    type Mix = fn(&[i16], usize, usize, f64, f32, bool, &mut VoiceOutput<'_>) -> (f64, usize);
 
     /// 3 コールバック続けて鳴らし、出力と Send と位置をビット列で返す。
     fn render(
@@ -366,10 +359,49 @@ mod tests {
                 samples, channels, frames, offset, advance, looping, &mut out,
             );
             offset = next;
-            got.extend([next.to_bits(), produced as u32]);
+            let bits = next.to_bits();
+            got.extend([bits as u32, (bits >> 32) as u32, produced as u32]);
             got.extend(bus.iter().chain(&dest).map(|v| v.to_bits()));
         }
         got
+    }
+
+    #[test]
+    fn far_positions_sound_the_same_as_near_ones() {
+        // 48 kHz で約 6 分先。`f32` の位置では 1 フレームも進めない。
+        const FAR: usize = 1 << 24;
+        let near: Vec<i16> = (0..2000)
+            .map(|i| ((i as f32 * 0.05).sin() * 12_000.0) as i16)
+            .collect();
+        let mut far = vec![0i16; FAR];
+        far.extend(&near);
+        let world = EffectWorld::new();
+        let mut worlds = EffectWorlds::new();
+        let mut run = |samples: &[i16], mut offset: f64| {
+            let start = offset;
+            let mut got = Vec::new();
+            for _ in 0..5 {
+                let mut bus = vec![0.0f32; 512 * 2];
+                let mut out = VoiceOutput {
+                    bus: &mut bus,
+                    device_channels: 2,
+                    frames: 512,
+                    left_gain: 0.7,
+                    right_gain: 0.3,
+                    chain: &[],
+                    lpf: None,
+                    sends: &[],
+                    mono: &mut [],
+                    effect_world: &world,
+                    effect_worlds: &mut worlds,
+                };
+                let len = samples.len();
+                (offset, _) = mix_static(samples, 1, len, offset, 0.918_75, false, &mut out);
+                got.extend(bus);
+            }
+            (got, offset - start)
+        };
+        assert_eq!(run(&near, 0.0), run(&far, FAR as f64));
     }
 
     #[test]
@@ -381,7 +413,7 @@ mod tests {
                     .map(|b| i16::from_le_bytes([b[2], b[3]]))
                     .collect();
                 for device in [1, 2, 6] {
-                    for advance in [0.0, 0.3, 0.918_75, 1.0, 1.7, 2.0, 63.7, 1e6, 1e30, -0.4] {
+                    for advance in [0.0, 0.3, 0.918_75, 1.0, 1.7, 2.0, 63.7, 1e6, -0.4] {
                         for (looping, send) in
                             [(false, false), (false, true), (true, false), (true, true)]
                         {

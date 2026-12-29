@@ -23,6 +23,7 @@
 //! ワーカ責務 (`docs/design/core/streaming.md`) なので mixing 側 inner loop には現れない。
 //! 静的・streaming で per-source 1 度の cold dispatch + dense 配列 inner loop 構造は同形。
 
+mod cursor;
 mod lod;
 mod mix_adpcm;
 mod mix_static;
@@ -43,6 +44,7 @@ use super::MAX_SENDS_PER_SOURCE;
 use super::virtualizer::VoiceVirtualizer;
 use super::world::{SourceState, SourceWorld};
 
+use cursor::forward;
 pub(crate) use lod::{AudioLod, VoiceLod};
 pub(crate) use mix_adpcm::AdpcmWork;
 use mix_adpcm::{mix_adpcm, prepare};
@@ -160,7 +162,7 @@ pub(crate) fn report(mix_report: &mut [u32], i: usize, wraps: u32) {
 
 /// ループするボイスが `offset` まで進んだとき、先頭に戻る回数。
 #[inline]
-fn wraps(looping: bool, offset: f32, frame_count: f32) -> u32 {
+fn wraps(looping: bool, offset: f64, frame_count: f64) -> u32 {
     if looping && frame_count > 0.0 && offset >= frame_count {
         (offset / frame_count) as u32
     } else {
@@ -393,10 +395,11 @@ pub(crate) fn mix_voice(
         ctx.device_sample_rate,
     );
     let looping = world.looping[source_i];
-    let frame_count_f = audio_buf.frame_count() as f32;
+    let frame_count_f = audio_buf.frame_count() as f64;
     let start_offset = world.sample_offset[source_i];
     // ループで先頭に戻る回数 (静的バッファのみ。ストリーミングはワーカーが管理する)。
-    let end_offset = start_offset + advance * total_frames as f32;
+    let step = forward(advance);
+    let end_offset = start_offset + step * total_frames as f64;
     let mut out = MixOutcome {
         mixed: true,
         wraps: wraps(looping, end_offset, frame_count_f),
@@ -412,7 +415,7 @@ pub(crate) fn mix_voice(
             // 仮想のままでは終わりに着かない。
             let phase = &mut world.stream_phase[source_i];
             let r = skip_streaming(stream, phase, advance, total_frames);
-            world.sample_offset[source_i] += r.consumed as f32;
+            world.sample_offset[source_i] += r.consumed as f64;
             out.end = stream_end(&r, looping, from);
             return out;
         }
@@ -422,10 +425,10 @@ pub(crate) fn mix_voice(
             end_offset
         };
         if !looping && end_offset >= frame_count_f {
-            let n = virtual_end(start_offset, advance, frame_count_f).min(total_frames);
+            let n = virtual_end(start_offset, step, frame_count_f).min(total_frames);
             out.end = Some(VoiceEnd {
                 frame: from + n,
-                overshoot: overshoot(start_offset + advance * n as f32, frame_count_f, advance),
+                overshoot: overshoot(start_offset + step * n as f64, frame_count_f, step),
             });
         }
         return out;
@@ -518,7 +521,7 @@ pub(crate) fn mix_voice(
         let phase = &mut world.stream_phase[source_i];
         let r = mix_streaming(stream, src_channels, phase, advance, &mut output);
         // streaming の sample_offset は累積消費フレーム数 (file-frame ではない)。
-        world.sample_offset[source_i] += r.consumed as f32;
+        world.sample_offset[source_i] += r.consumed as f64;
         out.end = stream_end(&r, looping, from);
         return out;
     }
@@ -549,7 +552,7 @@ pub(crate) fn mix_voice(
     if !looping && new_offset >= frame_count_f {
         out.end = Some(VoiceEnd {
             frame: from + produced,
-            overshoot: overshoot(new_offset, frame_count_f, advance),
+            overshoot: overshoot(new_offset, frame_count_f, step),
         });
     }
     out
@@ -566,7 +569,7 @@ fn stream_end(r: &Advanced, looping: bool, from: usize) -> Option<VoiceEnd> {
 
 /// 仮想ボイスが終わりに着くまでの出力フレーム数。
 #[inline]
-fn virtual_end(offset: f32, advance: f32, frame_count: f32) -> usize {
+fn virtual_end(offset: f64, advance: f64, frame_count: f64) -> usize {
     if advance <= 0.0 {
         return 0;
     }
@@ -575,9 +578,9 @@ fn virtual_end(offset: f32, advance: f32, frame_count: f32) -> usize {
 
 /// バッファの終わりを過ぎた量を出力フレームに直す。
 #[inline]
-fn overshoot(offset: f32, frame_count: f32, advance: f32) -> f32 {
+fn overshoot(offset: f64, frame_count: f64, advance: f64) -> f32 {
     if advance > 0.0 {
-        ((offset - frame_count) / advance).clamp(0.0, 1.0)
+        ((offset - frame_count) / advance).clamp(0.0, 1.0) as f32
     } else {
         0.0
     }
