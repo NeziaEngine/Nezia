@@ -112,6 +112,22 @@ fn notifications_arrive_in_order_through_poll() {
     assert!(!f.engine.is_playing_alive(p));
 }
 
+/// 要求が無い poll は制御スレッドを起こさないが、ボイスの終わりは定期の処理が拾って届く。
+#[test]
+fn notifications_arrive_when_idle_polls_do_not_wake() {
+    let Some(mut f) = fixture() else { return };
+    let g = f.engine.global_emitter();
+    let p = f.engine.play_sound(f.short, g, 1.0, 1.0).unwrap();
+    // 送り終わるまで待つ。以後の poll には送るものが無い。
+    let engine = &f.engine;
+    assert!(wait(Duration::from_secs(1), || engine.pending_requests() == 0));
+    let got = collect(&mut f.engine, Duration::from_secs(2), |g| {
+        ended_at(g, p).is_some()
+    });
+    assert!(voice_ended_at(&got, p).is_some());
+    assert!(ended_at(&got, p).is_some());
+}
+
 #[test]
 fn playing_ops_and_fences_behave_like_sync_mode() {
     let Some(mut f) = fixture() else { return };

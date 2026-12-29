@@ -178,6 +178,12 @@ impl EngineCore {
         self.control.frame.len()
     }
 
+    /// サウンドスレッドへまだ送っていないものがあるか (未解決の要求、リングが満杯で持ち越した
+    /// コマンド)。非同期モードの `poll_notifications()` が制御スレッドを起こすかの判断に使う。
+    pub(super) fn has_unsent(&self) -> bool {
+        !self.control.frame.is_empty() || !self.control.backlog.is_empty()
+    }
+
     // ── 制御側 ──────────────────────────────────────────────────
 
     /// 制御側の処理: 積まれた要求を順に解決し、サウンドスレッドへ送る。

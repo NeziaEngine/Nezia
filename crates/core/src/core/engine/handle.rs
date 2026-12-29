@@ -6,7 +6,8 @@
 //! - **同期モード** ([`UpdateMode::Sync`]): 制御側の処理は `poll_notifications()` (と `update()`) の中で
 //!   ゲームスレッドが回す。ロックは常に空いている。
 //! - **非同期モード** ([`UpdateMode::Async`]): NEZIA の制御スレッドが一定間隔 (5 ms) と
-//!   `update()` / `poll_notifications()` で起こされたときに回す。ゲームスレッドの API は要求を
+//!   `update()` / `poll_notifications()` で起こされたときに回す (`poll_notifications()` は
+//!   未送信の要求があるときだけ起こす)。ゲームスレッドの API は要求を
 //!   積むだけになり、Event の展開・Container の解決・通知の処理はゲームスレッドから外れる。
 //!
 //! 停止・一時停止・エミッターの姿勢は直接経路 (共有 atomic) でサウンドスレッドに届くので、
@@ -68,6 +69,9 @@ pub struct SoundEngine {
 struct ControlThread {
     handle: JoinHandle<()>,
     stop: Arc<AtomicBool>,
+    /// 起こした回数 (テスト用)。
+    #[cfg(test)]
+    wakes: std::sync::atomic::AtomicU32,
 }
 
 impl ControlThread {
@@ -83,10 +87,17 @@ impl ControlThread {
                     std::thread::park_timeout(CONTROL_INTERVAL);
                 }
             })?;
-        Ok(Self { handle, stop })
+        Ok(Self {
+            handle,
+            stop,
+            #[cfg(test)]
+            wakes: std::sync::atomic::AtomicU32::new(0),
+        })
     }
 
     fn wake(&self) {
+        #[cfg(test)]
+        self.wakes.fetch_add(1, Ordering::Relaxed);
         self.handle.thread().unpark();
     }
 }
@@ -165,20 +176,26 @@ impl SoundEngine {
     ///
     /// 同期モードでは先に制御側の処理 (要求の解決、ボイスのスロット回収、ボイス起点 Send の
     /// 解放、Playing の終了判定) を行う。非同期モードではそれらは制御スレッドが済ませているので、
-    /// 処理済みの通知を受け取り、制御スレッドを起こす (このフレームに積んだ要求を送らせる)。
+    /// 処理済みの通知を受け取り、未送信の要求があれば制御スレッドを起こして送らせる。
+    /// 要求が無ければ起こさない (通知は制御スレッドが一定間隔で処理する)。高いフレームレートで
+    /// 毎フレーム起こすと、仕事が無くても起こすコストだけがかさむため。
     ///
     /// `f` はエンジンのロックを持たずに呼ぶ。再生の終わりを知るには `EventEnded { playing }` を使う
     /// (Playing ID → 処理の振り分けは呼び出し側が持つ)。
     pub fn poll_notifications(&mut self, mut f: impl FnMut(Notification)) {
         let mut inbox = std::mem::take(&mut self.inbox);
+        let unsent;
         {
             let mut core = lock(&self.core);
             if self.control.is_none() {
                 core.pump();
             }
             core.take_notifications(&mut inbox);
+            unsent = core.has_unsent();
         }
-        if let Some(control) = &self.control {
+        if let Some(control) = &self.control
+            && unsent
+        {
             control.wake();
         }
         for n in inbox.drain(..) {
@@ -1214,14 +1231,51 @@ mod tests {
     use super::*;
     use crate::audio::BufferStorage;
 
-    /// 長いロードの間も、制御スレッドはエンジンのロックを取れる。
-    #[test]
-    fn loading_does_not_hold_the_engine_lock() {
-        let mut engine = SoundEngine::with_config(EngineConfig {
+    fn async_engine() -> SoundEngine {
+        SoundEngine::with_config(EngineConfig {
             update_mode: UpdateMode::Async,
             ..EngineConfig::default()
         })
-        .unwrap();
+        .unwrap()
+    }
+
+    fn wakes(engine: &SoundEngine) -> u32 {
+        let control = engine.control.as_ref().unwrap();
+        control.wakes.load(Ordering::Relaxed)
+    }
+
+    /// 要求が無ければ、何度 poll しても制御スレッドを起こさない。
+    #[test]
+    fn idle_polls_do_not_wake_the_control_thread() {
+        let mut engine = async_engine();
+        for _ in 0..100 {
+            engine.poll_notifications(|_| {});
+        }
+        assert_eq!(wakes(&engine), 0);
+        engine.update();
+        assert_eq!(wakes(&engine), 1, "update() は常に起こす");
+    }
+
+    /// 未送信の要求があれば、poll が制御スレッドを起こす。
+    #[test]
+    fn polls_with_unsent_requests_wake_the_control_thread() {
+        let mut engine = async_engine();
+        let buffer = engine.load_from_pcm(&[0.0; 4800], 1, 48_000);
+        let clip = engine.register_clip(&ClipParams::new(buffer)).unwrap();
+        let emitter = engine.global_emitter();
+        // 積んでから poll するまでに、制御スレッドの定期の処理が先に送ってしまうことがあるので繰り返す。
+        let woke = (0..100).any(|_| {
+            let _ = engine.play_sound(clip, emitter, 1.0, 1.0);
+            engine.poll_notifications(|_| {});
+            wakes(&engine) > 0
+        });
+        assert!(woke);
+    }
+
+    /// 長いロードの間も、制御スレッドはエンジンのロックを取れる。
+    #[test]
+    fn loading_does_not_hold_the_engine_lock() {
+        let mut engine = async_engine();
         let core = Arc::clone(&engine.core);
         let done = Arc::new(AtomicBool::new(false));
         let probe = std::thread::spawn({
