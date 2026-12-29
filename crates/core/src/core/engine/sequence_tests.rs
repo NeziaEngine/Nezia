@@ -503,6 +503,47 @@ fn virtual_voices_keep_time() {
 }
 
 #[test]
+fn streaming_keeps_the_exact_rate_across_callbacks() {
+    // 1 コールバックで進む量が整数にならなくても、波形が跳ばず、遅れもたまらない。
+    let samples: Vec<i16> = (0..20_000)
+        .map(|i| ((i as f32 * 0.05).sin() * 12_000.0) as i16)
+        .collect();
+    let path = std::env::temp_dir().join(format!("nezia_phase_{}.wav", std::process::id()));
+    std::fs::write(&path, wav(&samples)).unwrap();
+    for (pitch, block) in [
+        (0.918_75_f32, 512),
+        (1.088_435_4, 128),
+        (0.3, 64),
+        (1.7, 256),
+    ] {
+        let mut r = Rig::new(block);
+        let opts = crate::streaming::StreamingOpts::default();
+        let worker = crate::streaming::spawn_streaming_worker(&path, opts).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200)); // 読み込みを待つ
+        let buf = r.core.add_streaming(worker);
+        let sound = r.core.register_clip(&ClipParams::new(buf)).unwrap();
+        let p = r.play(sound, pitch);
+        let out = r.render((20_000.0 / pitch) as usize + block * 2);
+        for (i, v) in out.iter().enumerate() {
+            let at = i as f64 * f64::from(pitch);
+            let get = |k: usize| f64::from(samples[k.min(samples.len() - 1)]) / 32768.0;
+            let k = at as usize;
+            let expected = if k < samples.len() {
+                get(k) + (get(k + 1) - get(k)) * at.fract()
+            } else {
+                0.0
+            };
+            assert!(
+                (f64::from(*v) - expected).abs() < 2e-4,
+                "x{pitch} {i}: {v} != {expected}"
+            );
+        }
+        r.assert_ended_once(p, EndReason::Finished);
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn virtual_streaming_voices_keep_time_and_end() {
     // 物理ボイス 1 本を大きい音が使う間も、ストリーミングのボイスは同じ速さで進む。
     let samples: Vec<i16> = (0..2400).map(|i| 8000 + i).collect();

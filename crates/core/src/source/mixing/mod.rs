@@ -47,7 +47,7 @@ pub(crate) use lod::{AudioLod, VoiceLod};
 pub(crate) use mix_adpcm::AdpcmWork;
 use mix_adpcm::{mix_adpcm, prepare};
 use mix_static::mix_static;
-use mix_streaming::{mix_streaming, skip_streaming};
+use mix_streaming::{Advanced, mix_streaming, skip_streaming};
 use output::VoiceOutput;
 use scheduled::activate_scheduled;
 use send_route::SendOutput;
@@ -410,12 +410,10 @@ pub(crate) fn mix_voice(
         if let Some(stream) = audio_buf.streaming_state() {
             // リングも読み進める。止めておくと、実ボイスに戻ったときに古い位置から鳴り、
             // 仮想のままでは終わりに着かない。
-            let (consumed, end) = skip_streaming(stream, advance, total_frames);
-            world.sample_offset[source_i] += consumed as f32;
-            out.end = end.filter(|_| !looping).map(|n| VoiceEnd {
-                frame: from + n,
-                overshoot: 0.0,
-            });
+            let phase = &mut world.stream_phase[source_i];
+            let r = skip_streaming(stream, phase, advance, total_frames);
+            world.sample_offset[source_i] += r.consumed as f32;
+            out.end = stream_end(&r, looping, from);
             return out;
         }
         world.sample_offset[source_i] = if looping && frame_count_f > 0.0 {
@@ -517,13 +515,11 @@ pub(crate) fn mix_voice(
 
     // ── per-source 1 度の cold dispatch: 保持形式ごとに分ける ──
     if let Some(stream) = audio_buf.streaming_state() {
-        let (consumed, end) = mix_streaming(stream, src_channels, advance, &mut output);
+        let phase = &mut world.stream_phase[source_i];
+        let r = mix_streaming(stream, src_channels, phase, advance, &mut output);
         // streaming の sample_offset は累積消費フレーム数 (file-frame ではない)。
-        world.sample_offset[source_i] += consumed as f32;
-        out.end = end.filter(|_| !looping).map(|n| VoiceEnd {
-            frame: from + n,
-            overshoot: 0.0,
-        });
+        world.sample_offset[source_i] += r.consumed as f32;
+        out.end = stream_end(&r, looping, from);
         return out;
     }
     let (new_offset, produced) = if let Some(data) = audio_buf.adpcm() {
@@ -557,6 +553,15 @@ pub(crate) fn mix_voice(
         });
     }
     out
+}
+
+/// ストリーミングのボイスが鳴り終わった位置。ループするボイスは終わらない。
+fn stream_end(r: &Advanced, looping: bool, from: usize) -> Option<VoiceEnd> {
+    let (n, overshoot) = r.end.filter(|_| !looping)?;
+    Some(VoiceEnd {
+        frame: from + n,
+        overshoot,
+    })
 }
 
 /// 仮想ボイスが終わりに着くまでの出力フレーム数。
