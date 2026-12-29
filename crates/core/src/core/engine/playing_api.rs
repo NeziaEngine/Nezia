@@ -205,7 +205,7 @@ impl EngineCore {
         if !self.playings.is_live(playing) {
             return None;
         }
-        self.compressor_owners.get(&compressor)?;
+        self.compressor_bus(compressor)?;
         let id = self.send_slots.alloc()?;
         self.reserve_source_send(id);
         self.queue_playing(

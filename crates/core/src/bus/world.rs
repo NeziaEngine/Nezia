@@ -190,7 +190,7 @@ impl BusWorld {
 
         // 1. 当該バスを宛先としていた他バスの Send を一括除去 (本人 row は次の swap_remove_row で処理)。
         self.sends
-            .remove_destinations_matching(dense_u32, dense_index);
+            .remove_destinations_matching(SendDestKind::Bus, dense_u32, dense_index);
 
         // 2. mix_buffer の swap (last_dense → dense_index)。
         if dense_index != last_dense {
@@ -221,9 +221,14 @@ impl BusWorld {
             }
         }
         self.sends
-            .remap_destinations_after_swap(dense_u32, last_u32, 0);
+            .remap_destinations_after_swap(SendDestKind::Bus, dense_u32, last_u32, 0);
 
         true
+    }
+
+    /// Compressor の despawn に合わせて sidechain Send の宛先を更新する。
+    pub(crate) fn compressor_despawned(&mut self, removed: u32, last_was: u32) {
+        self.sends.compressor_despawned(removed, last_was);
     }
 
     /// EntityId が有効か確認する。

@@ -12,7 +12,7 @@
 //! 「owner」は呼出側の意味論で `bus_dense` か `source_dense` のいずれかを指す。テーブル
 //! 自身は中立的に `owner_dense` と呼ぶ。
 
-use super::send::SendId;
+use super::send::{SendDestKind, SendId};
 
 /// `SendId.index → (owner_dense, slot)` の逆引きエントリ。
 ///
@@ -336,17 +336,25 @@ impl<const CAP: usize> SendTable<CAP> {
         self.count[owner_dense] -= 1;
     }
 
-    /// バス despawn 時の cross-owner cleanup。
-    /// `target_dense` を宛先とする slot を全 row から一括除去する。
+    /// 宛先 (バス / Compressor) の despawn 時の cross-owner cleanup。
+    /// `kind` の `target_dense` を宛先とする slot を全 row から一括除去する。
+    /// 番号は種別ごとに別の配列を指すので、必ず `kind` も比べる。
     /// `exclude_owner` は除外 (本人 row は別途 `swap_remove_row` で処理されるため)。
-    pub(crate) fn remove_destinations_matching(&mut self, target_dense: u32, exclude_owner: usize) {
+    pub(crate) fn remove_destinations_matching(
+        &mut self,
+        kind: SendDestKind,
+        target_dense: u32,
+        exclude_owner: usize,
+    ) {
         for src_dense in 0..self.count.len() {
             if src_dense == exclude_owner {
                 continue;
             }
             let mut s = 0;
             while s < self.count[src_dense] as usize {
-                if self.dest_dense[src_dense][s] == target_dense {
+                if self.dest_dense[src_dense][s] == target_dense
+                    && self.dest_kind[src_dense][s] == kind as u8
+                {
                     self.swap_remove_slot(src_dense, s);
                     // s はそのまま (末尾要素が入った)。
                 } else {
@@ -356,12 +364,13 @@ impl<const CAP: usize> SendTable<CAP> {
         }
     }
 
-    /// バス despawn (swap_remove_row 後) の dest_dense 再マップ。
+    /// 宛先の despawn (swap_remove 後) の、`kind` の dest_dense 再マップ。
     /// `removed_dense` を指していた slot は `fallback` に、
     /// `last_dense_was` を指していた slot は `removed_dense` に書き換える
     /// (swap_remove で末尾 → removed_dense に移動した分の追従)。
     pub(crate) fn remap_destinations_after_swap(
         &mut self,
+        kind: SendDestKind,
         removed_dense: u32,
         last_dense_was: u32,
         fallback: u32,
@@ -370,6 +379,9 @@ impl<const CAP: usize> SendTable<CAP> {
         for d in 0..self.count.len() {
             let n = self.count[d] as usize;
             for s in 0..n {
+                if self.dest_kind[d][s] != kind as u8 {
+                    continue;
+                }
                 let dest = self.dest_dense[d][s];
                 if dest == removed_dense {
                     self.dest_dense[d][s] = fallback;
@@ -378,5 +390,13 @@ impl<const CAP: usize> SendTable<CAP> {
                 }
             }
         }
+    }
+
+    /// Compressor の despawn (swap_remove) に合わせ、それを宛先とする slot を外し、
+    /// 末尾から `removed` へ移った Compressor を宛先とする slot を付け替える。
+    pub(crate) fn compressor_despawned(&mut self, removed: u32, last_was: u32) {
+        let kind = SendDestKind::CompressorSidechain;
+        self.remove_destinations_matching(kind, removed, usize::MAX);
+        self.remap_destinations_after_swap(kind, removed, last_was, removed);
     }
 }

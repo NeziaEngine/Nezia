@@ -97,7 +97,7 @@ impl EngineCore {
         if src == self.bus_routing.master_bus_id {
             return None;
         }
-        let owner_bus = self.compressor_owners.get(&compressor).copied()?;
+        let owner_bus = self.compressor_bus(compressor)?;
         if src == owner_bus {
             return None;
         }
@@ -149,7 +149,7 @@ impl EngineCore {
     /// したい場合や、Send は維持したまま一時的に内部検波へ切替たい場合に呼ぶ。
     #[must_use]
     pub fn bind_compressor_sidechain(&mut self, compressor: EffectId, enabled: bool) -> bool {
-        if !self.compressor_owners.contains_key(&compressor) {
+        if self.compressor_bus(compressor).is_none() {
             return false;
         }
         self.queue_command(Command::SetCompressorSidechainEnabled {

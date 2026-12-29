@@ -54,6 +54,7 @@ impl EngineCore {
     }
 
     /// バスを削除する。マスターバスは削除できない（`false` を返す）。
+    /// バスに付いたエフェクトも削除する (ID は無効になる)。
     pub fn destroy_bus(&mut self, id: EntityId) -> bool {
         if id == self.bus_routing.master_bus_id {
             return false;
@@ -63,10 +64,14 @@ impl EngineCore {
         }
 
         // バス削除に伴って関連する Send が一括除去される。SendIdAllocator も解放する。
+        // サウンドスレッドにも外させる (sidechain Send は、バスの削除だけでは外れない)。
         let freed_sends = self.bus_routing.remove(id.index);
         for sid in freed_sends {
+            self.queue_command(Command::RemoveSend { id: sid });
             self.send_slots.free(sid);
         }
+        // エフェクトの枠も返す (バスの番号が変わる前に外す)。
+        self.remove_bus_effects(id);
 
         let order = self.bus_routing.compute_process_order();
 

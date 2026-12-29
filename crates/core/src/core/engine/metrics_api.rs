@@ -151,14 +151,14 @@ impl EngineCore {
         // ── effects_bytes: メイン側エフェクト管理 + audio thread 側エフェクト World ──
         // audio_thread_static_bytes は SourceWorld / SpatialWorld / BusWorld /
         // EffectWorld / EffectWorlds の合算なので、ここでは「メインスレッド側の
-        // エフェクトハンドルアロケータ + compressor_owners」だけを effects に集計し、
+        // エフェクトハンドルアロケータ + bus_effects」だけを effects に集計し、
         // audio thread 側 World 全体は graph に置く。
-        let compressor_owners_bytes = (self.compressor_owners.capacity()
+        let bus_effects_bytes = (self.bus_effects.capacity()
             * (std::mem::size_of::<crate::effect::EffectId>()
-                + std::mem::size_of::<crate::entity::EntityId>()
+                + std::mem::size_of::<super::effect_api::BusEffect>()
                 + 16))  // HashMap entry overhead 概算
             as u64;
-        let effects_bytes = self.effect_slots.memory_bytes() as u64 + compressor_owners_bytes;
+        let effects_bytes = self.effect_slots.memory_bytes() as u64 + bus_effects_bytes;
 
         // ── graph_bytes: バス routing / send / snapshot / curve / サウンドオブジェクト /
         //                 SPSC リング (command/notification/capture) + audio thread 側 World 全体 +

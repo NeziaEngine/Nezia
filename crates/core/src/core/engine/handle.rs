@@ -379,6 +379,7 @@ impl SoundEngine {
     }
 
     /// バスを削除する。マスターバスは削除できない（`false` を返す）。
+    /// バスに付いたエフェクトも削除する (ID は無効になる)。
     pub fn destroy_bus(&mut self, id: EntityId) -> bool {
         self.core().destroy_bus(id)
     }
@@ -500,13 +501,16 @@ impl SoundEngine {
     /// 対象の指定チェーン末尾にエフェクトを追加する。
     ///
     /// 拒否されるケース (戻り値 `None`):
-    /// - `EffectTarget::Playing` の Playing が終わっている
+    /// - バスが無い / `EffectTarget::Playing` の Playing が終わっている
     /// - `EffectId` プール (`MAX_EFFECTS`) 枯渇
+    /// - バスのチェーンが満杯 (`MAX_EFFECTS_PER_BUS`)
+    /// - Reverb / Compressor / Limiter の数が上限
+    /// - Playing 対象の Reverb / Compressor / Limiter、`EffectPosition::Post`
     ///
     /// Playing 対象は ID をその場で返し、最初のボイスへの取り付けは `update()` で行う
     /// (そのときボイスが無ければ付けずに ID を返却する)。
-    /// - サウンドスレッド側で対象が解決できない / チェーン満杯 / 種別 World 上限
-    ///   (sound thread で発生した時点で silently drop され、main 視点では成功として返る)
+    /// ボイスのチェーン満杯と LPF / HPF / PeakingEq の数の上限はサウンドスレッドで分かるため、
+    /// そのときは ID を返したうえで、付けずに捨てる。
     ///
     /// Playing 対象 (ボイスに付く) + `EffectKind::Reverb` は Phase 2-3 時点での暫定制約として拒否される。
     /// Wwise / FMOD / Unity いずれも per-voice Reverb は技術的には可能だが、業界標準の運用は

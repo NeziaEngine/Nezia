@@ -149,7 +149,7 @@ pub struct NeziaMemoryStats {
     pub voices_bytes: u64,
     /// AudioBufferPool (slot 管理 + 静的 PCM 実バイト + streaming リング)。
     pub buffers_bytes: u64,
-    /// EffectWorld / EffectWorlds / effect スロット / compressor_owners。
+    /// EffectWorld / EffectWorlds / effect スロット / bus_effects。
     pub effects_bytes: u64,
     /// BusWorld / routing mirror / send プール / snapshot / curve / container /
     /// command/event/capture リング。

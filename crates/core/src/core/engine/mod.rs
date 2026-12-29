@@ -12,6 +12,8 @@ mod dictionary_api;
 mod direct_api;
 mod effect_alloc;
 mod effect_api;
+#[cfg(test)]
+mod effect_limit_tests;
 mod emitter_api;
 mod event_api;
 mod handle;
@@ -53,7 +55,6 @@ use crate::effect::{EffectWorld, EffectWorlds};
 use crate::emitter::{
     EmitterAllocator, EmitterReleaseState, EmitterResults, EmitterShared, EmitterWorld,
 };
-use crate::entity::EntityId;
 use crate::metrics::EngineMetrics;
 use crate::notification::{NOTIFICATION_RING_CAPACITY, Notification, VoiceEndState};
 use crate::snapshot::{Snapshot, SnapshotRegistry};
@@ -164,10 +165,9 @@ pub(crate) struct EngineCore {
     pub(super) pending_notifications: Vec<Notification>,
     /// Playing の実行済み数の読み取り用の作業領域。
     pub(super) playing_done_scratch: Vec<u16>,
-    /// Phase 3-3 PR2: Compressor EffectId → 所属バス EntityId のマッピング。
-    /// `add_send_to_compressor` で sidechain Send を貼る際、メインスレッドが
-    /// 所属バスを resolve して DAG topological sort のエッジに反映するために使う。
-    pub(super) compressor_owners: HashMap<crate::effect::EffectId, EntityId>,
+    /// バスに付けたエフェクト → 種別・バス・位置。上限の判定、バス削除時の後始末と、
+    /// sidechain Send の DAG エッジ (Compressor の所属バス) に使う。
+    pub(super) bus_effects: HashMap<crate::effect::EffectId, effect_api::BusEffect>,
     /// メイン⇄サウンド両スレッドで共有する SoA ライブパラメータ。
     /// `set_source_volume` 等は SPSC コマンドではなくこちらに直接 atomic store する。
     pub(super) live_params: Arc<SourceLiveParams>,
@@ -468,7 +468,7 @@ impl EngineCore {
             direct,
             fence: 0,
             pending_notifications: Vec::new(),
-            compressor_owners: HashMap::new(),
+            bus_effects: HashMap::new(),
             live_params,
             source_snapshots_output,
             profiler_host: Arc::new(std::sync::Mutex::new(profiler_host)),

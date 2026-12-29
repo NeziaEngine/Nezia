@@ -40,9 +40,7 @@ impl EngineCore {
                     && p.output_bus.is_none_or(bus_ok)
                     && p.sends.iter().flatten().all(|s| match s.target {
                         ClipSendTarget::Bus(b) => bus_ok(b),
-                        ClipSendTarget::CompressorSidechain(c) => {
-                            self.compressor_owners.contains_key(&c)
-                        }
+                        ClipSendTarget::CompressorSidechain(c) => self.compressor_bus(c).is_some(),
                     })
             })
             .collect();
