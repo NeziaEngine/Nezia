@@ -10,6 +10,9 @@ mod nzad;
 #[cfg(test)]
 mod scalar;
 mod simd;
+
+pub(crate) use nzad::{MAGIC as NZAD_MAGIC, NzadHeader};
+use simd::LANES;
 #[cfg(test)]
 mod tests;
 
@@ -145,6 +148,26 @@ impl AdpcmData {
         out
     }
 
+    /// `first` フレーム目から `out` のぶんだけ、全層を使って f32 で読む。範囲は呼び出し側が確かめる。
+    pub(crate) fn read(&self, first: usize, out: &mut [f32]) {
+        let channels = self.channels as usize;
+        let frames = out.len() / channels;
+        let mut blocks = [[0; BLOCK_FRAMES]; LANES];
+        for ch in 0..channels {
+            let mut done = 0;
+            while done < frames {
+                let (block, skip) = ((first + done) / BLOCK_FRAMES, (first + done) % BLOCK_FRAMES);
+                let n = (skip + frames - done).div_ceil(BLOCK_FRAMES).min(LANES);
+                self.decode_blocks(ch, block, AdpcmLayer::High, &mut blocks[..n]);
+                let samples = &blocks[..n].as_flattened()[skip..];
+                for (frame, &v) in out.chunks_exact_mut(channels).skip(done).zip(samples) {
+                    frame[ch] = v as f32 * crate::audio::I16_TO_F32;
+                }
+                done += samples.len();
+            }
+        }
+    }
+
     /// 1 チャンネルあたりのブロック数。
     pub(crate) fn blocks(&self) -> usize {
         self.frame_count.div_ceil(BLOCK_FRAMES)
@@ -159,30 +182,44 @@ impl AdpcmData {
         out: &mut [Block],
     ) {
         let at = channel * self.blocks() + first;
-        for (n, out) in out.chunks_mut(simd::LANES).enumerate() {
-            let at = at + n * simd::LANES;
-            // 8 個に満たなければ、空きレーンに最後のブロックを入れて捨てる。
-            let last = out.len() - 1;
-            let base: [&[u8; BASE_BYTES]; simd::LANES] =
-                std::array::from_fn(|i| nth(&self.base, at + i.min(last)));
-            if let Ok(out) = <&mut [Block; simd::LANES]>::try_from(&mut *out) {
-                simd::decode_base8(&base, out);
-            } else {
-                let mut all = [[0; BLOCK_FRAMES]; simd::LANES];
-                simd::decode_base8(&base, &mut all);
-                out.copy_from_slice(&all[..=last]);
+        decode_refs(out.len(), layer, out, |i| Some((self, at + i)));
+    }
+}
+
+/// `n` 個のブロックを `out` の先頭から詰めて復元する。`block(i)` は i 番目の (データ, 層の中での番号)。
+///
+/// 別々のデータのブロックを混ぜてよい。`None` のブロックは中身を決めない (呼び出し側は使わない)。
+pub(crate) fn decode_refs<'a>(
+    n: usize,
+    layer: AdpcmLayer,
+    out: &mut [Block],
+    block: impl Fn(usize) -> Option<(&'a AdpcmData, usize)>,
+) {
+    static EMPTY: [u8; BASE_BYTES] = [0; BASE_BYTES];
+    for first in (0..n).step_by(LANES) {
+        let used = (n - first).min(LANES);
+        // 8 個に満たなければ、空きレーンに最後のブロックを入れて捨てる。
+        let refs: [_; LANES] = std::array::from_fn(|i| block(first + i.min(used - 1)));
+        let base = refs.map(|r| r.map_or(&EMPTY, |(d, i)| nth(&d.base, i)));
+        let out = &mut out[first..];
+        if let Some(out) = out.first_chunk_mut::<LANES>() {
+            simd::decode_base8(&base, out);
+        } else {
+            let mut all = [[0; BLOCK_FRAMES]; LANES];
+            simd::decode_base8(&base, &mut all);
+            out[..used].copy_from_slice(&all[..used]);
+        }
+        for ((out, base), r) in out[..used].iter_mut().zip(base).zip(refs) {
+            let Some((data, i)) = r else { continue };
+            if let Some(mid) = &data.mid
+                && layer >= AdpcmLayer::Mid
+            {
+                simd::add_mid(base, nth(mid, i), out);
             }
-            for (i, out) in out.iter_mut().enumerate() {
-                if let Some(mid) = &self.mid
-                    && layer >= AdpcmLayer::Mid
-                {
-                    simd::add_mid(base[i], nth(mid, at + i), out);
-                }
-                if let Some(high) = &self.high
-                    && layer >= AdpcmLayer::High
-                {
-                    simd::add_high(nth(high, at + i), out);
-                }
+            if let Some(high) = &data.high
+                && layer >= AdpcmLayer::High
+            {
+                simd::add_high(nth(high, i), out);
             }
         }
     }

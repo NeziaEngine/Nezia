@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
+use crate::adpcm::{AdpcmData, AdpcmLayer, NZAD_MAGIC, NzadHeader};
 use crate::streaming::StreamingState;
 
 /// オーディオバッファ。静的にデコード済みの PCM、または進行中のストリーミング供給を表す。
@@ -39,6 +40,8 @@ pub struct AudioBuffer {
 enum AudioBufferInner {
     /// インターリーブされた PCM サンプル (f32) を全保持。
     Static(Vec<i16>),
+    /// 層つき ADPCM のまま保持し、ミックスの直前に展開する。
+    Adpcm(AdpcmData),
     /// ストリーミング: ワーカが供給するミラーバッファへのハンドル。
     Streaming(Arc<StreamingState>),
 }
@@ -56,6 +59,7 @@ impl AudioBuffer {
                     s.len() / self.channels as usize
                 }
             }
+            AudioBufferInner::Adpcm(d) => d.frame_count(),
             AudioBufferInner::Streaming(_) => 0,
         }
     }
@@ -73,12 +77,13 @@ impl AudioBuffer {
     pub(crate) fn payload_bytes(&self) -> usize {
         match &self.inner {
             AudioBufferInner::Static(s) => s.capacity() * std::mem::size_of::<i16>(),
+            AudioBufferInner::Adpcm(d) => d.byte_size(),
             AudioBufferInner::Streaming(state) => state.ring.byte_size(),
         }
     }
 
     /// デコード済み PCM (interleaved **i16**) への読み取り専用アクセス。
-    /// streaming バッファの場合は None (PCM を全量保持しないため)。
+    /// ADPCM と streaming のバッファでは None (PCM を持たないため)。
     /// f32 の値が必要なら各サンプルに [`I16_TO_F32`] を掛ける。
     ///
     /// エンジン外のツール層 (daemon の波形ピーク計算等) が、デコード結果を
@@ -88,7 +93,7 @@ impl AudioBuffer {
         self.static_samples()
     }
 
-    /// 静的バッファのサンプル列への参照。streaming の場合は None。
+    /// i16 で保持するバッファのサンプル列への参照。それ以外は None。
     ///
     /// ミキシングシステムが random access (looping wrap) を行うために使う。
     /// streaming は `streaming_state()` 経由でリングから読む。
@@ -96,7 +101,7 @@ impl AudioBuffer {
     pub(crate) fn static_samples(&self) -> Option<&[i16]> {
         match &self.inner {
             AudioBufferInner::Static(s) => Some(s),
-            AudioBufferInner::Streaming(_) => None,
+            AudioBufferInner::Adpcm(_) | AudioBufferInner::Streaming(_) => None,
         }
     }
 
@@ -105,7 +110,26 @@ impl AudioBuffer {
     pub(crate) fn streaming_state(&self) -> Option<&Arc<StreamingState>> {
         match &self.inner {
             AudioBufferInner::Streaming(s) => Some(s),
-            AudioBufferInner::Static(_) => None,
+            AudioBufferInner::Static(_) | AudioBufferInner::Adpcm(_) => None,
+        }
+    }
+
+    /// 層つき ADPCM のデータ。それ以外の保持形式では None。
+    #[must_use]
+    pub(crate) fn adpcm(&self) -> Option<&AdpcmData> {
+        match &self.inner {
+            AudioBufferInner::Adpcm(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// 層つき ADPCM のまま保持する `AudioBuffer` を構築する。
+    #[must_use]
+    pub fn from_adpcm(data: AdpcmData) -> Self {
+        Self {
+            channels: data.channels(),
+            sample_rate: data.sample_rate(),
+            inner: AudioBufferInner::Adpcm(data),
         }
     }
 
@@ -155,7 +179,15 @@ impl AudioBuffer {
 /// Symphonia が対応するフォーマット (MP3, WAV, FLAC, OGG Vorbis 等) を
 /// 自動判別してデコードする。
 pub fn load<P: AsRef<Path>>(path: P) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
-    let file = File::open(path.as_ref())?;
+    let mut file = File::open(path.as_ref())?;
+    let mut magic = Vec::with_capacity(NZAD_MAGIC.len());
+    (&mut file)
+        .take(NZAD_MAGIC.len() as u64)
+        .read_to_end(&mut magic)?;
+    if magic == NZAD_MAGIC {
+        return load_from_memory(&std::fs::read(path.as_ref())?);
+    }
+    file.rewind()?;
     let extension_hint = path
         .as_ref()
         .extension()
@@ -169,7 +201,13 @@ pub fn load<P: AsRef<Path>>(path: P) -> Result<AudioBuffer, Box<dyn std::error::
 /// `Resources` / `Addressables` / `UnityWebRequest` 等で取得したエンコード済みバイト列や、
 /// `NeziaAudioClip` が保持する元ファイルバイト列をそのままデコードする経路。
 /// バイト列はコピーされるため、呼出後に `bytes` を解放してよい。
+///
+/// 圧縮済みの `NZAD` ([`AdpcmData::to_bytes`]) なら、ADPCM のまま保持する。
 pub fn load_from_memory(bytes: &[u8]) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
+    if NzadHeader::peek(bytes).is_some() {
+        let data = AdpcmData::from_bytes(bytes, AdpcmLayer::High)?;
+        return Ok(AudioBuffer::from_adpcm(data));
+    }
     // symphonia の MediaSource は 'static を要求する。`Cursor<Vec<u8>>` を所有させる。
     let cursor = Cursor::new(bytes.to_vec());
     decode(Box::new(cursor), None)
@@ -191,6 +229,14 @@ pub struct AudioMetadata {
 /// total frames を埋めるために使う。`AudioBuffer::create_audio_clip_proxy()` 相当の
 /// API も同じメタデータでサイズが決まる。
 pub fn peek_metadata(bytes: &[u8]) -> Result<AudioMetadata, Box<dyn std::error::Error>> {
+    if let Some(header) = NzadHeader::peek(bytes) {
+        let h = header?;
+        return Ok(AudioMetadata {
+            sample_rate: h.sample_rate,
+            channels: h.channels,
+            total_frames: h.frame_count,
+        });
+    }
     let cursor = Cursor::new(bytes.to_vec());
     let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
 

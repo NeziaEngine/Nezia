@@ -5,7 +5,9 @@ mod world;
 
 pub use lifecycle::SourceLifecycleSystem;
 pub use mixing::SourceMixingSystem;
-pub(crate) use mixing::{MIX_PLAYED, MixCtx, MixOutcome, VoiceEnd, advance_of, mix_voice, report};
+pub(crate) use mixing::{
+    AdpcmWork, MIX_PLAYED, MixCtx, MixOutcome, VoiceEnd, advance_of, mix_voice, report,
+};
 pub use virtualizer::VoiceVirtualizer;
 pub(crate) use world::{START_PARKED, SequenceTag};
 pub use world::{SourceComponent, SourceState, SourceWorld};

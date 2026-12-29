@@ -6,6 +6,7 @@
 //! このモジュールは frame 内のパイプラインステージで分割されている:
 //! - [`scheduled`] — Phase 0.5: 予約再生 (PlayScheduled) の発音判定
 //! - [`send_route`] — Source 起点 Send (User-Defined Aux Send) の宛先解決と書き出し
+//! - [`mix_adpcm`] — 層つき ADPCM のバッファの展開とミキシング
 //! - [`mix_static`] — 静的バッファのミキシング (looping wrap あり)
 //! - [`mix_streaming`] — ストリーミングバッファのミキシング (worker が wrap 吸収済み)
 //!
@@ -22,8 +23,10 @@
 //! ワーカ責務 (`docs/design/core/streaming.md`) なので mixing 側 inner loop には現れない。
 //! 静的・streaming で per-source 1 度の cold dispatch + dense 配列 inner loop 構造は同形。
 
+mod mix_adpcm;
 mod mix_static;
 mod mix_streaming;
+mod output;
 mod scheduled;
 mod send_route;
 
@@ -39,8 +42,11 @@ use super::MAX_SENDS_PER_SOURCE;
 use super::virtualizer::VoiceVirtualizer;
 use super::world::{SourceState, SourceWorld};
 
+pub(crate) use mix_adpcm::AdpcmWork;
+use mix_adpcm::{mix_adpcm, prepare};
 use mix_static::mix_static;
 use mix_streaming::mix_streaming;
+use output::VoiceOutput;
 use scheduled::activate_scheduled;
 use send_route::SendOutput;
 
@@ -173,6 +179,7 @@ impl SourceMixingSystem {
         effect_world: &EffectWorld,
         effect_worlds: &mut EffectWorlds,
         mono_scratch: &mut [f32],
+        adpcm: &mut AdpcmWork,
         start_offset_scratch: &mut [u32],
         bus_mix_buffer: &mut [f32],
         bus_stride: usize,
@@ -219,6 +226,7 @@ impl SourceMixingSystem {
             effect_world,
             effect_worlds,
             mono_scratch,
+            adpcm,
             bus_mix_buffer,
             bus_stride,
             device_channels,
@@ -241,6 +249,17 @@ impl SourceMixingSystem {
             }
             // Phase 3-4: 予約再生はコールバックの途中から鳴らし始めることがある。
             let from = start_offset_scratch.get(source_i).copied().unwrap_or(0) as usize;
+            // ADPCM は、この先のボイスのぶんもまとめて展開しておく。
+            if ctx.adpcm.needs_prepare(source_i) {
+                prepare(world, &mut ctx, source_i, |i| {
+                    if world.state[i] != SourceState::Playing || !world.sequence[i].is_none() {
+                        return None;
+                    }
+                    let stop = Self::stop_at(world, i, clock_at_callback_start, frames_in_callback);
+                    let from = start_offset_scratch.get(i).copied().unwrap_or(0) as usize;
+                    (!stop.done_before).then(|| from..frames.min(stop.frame_limit))
+                });
+            }
             let out = mix_voice(
                 world,
                 &mut ctx,
@@ -256,6 +275,7 @@ impl SourceMixingSystem {
                 world.state[source_i] = SourceState::Stopped;
             }
         }
+        ctx.adpcm.reset();
     }
 
     /// dense のボイスの、このコールバックでの停止の扱い。
@@ -271,6 +291,7 @@ pub(crate) struct MixCtx<'a> {
     pub effect_world: &'a EffectWorld,
     pub effect_worlds: &'a mut EffectWorlds,
     pub mono_scratch: &'a mut [f32],
+    pub adpcm: &'a mut AdpcmWork,
     pub bus_mix_buffer: &'a mut [f32],
     pub bus_stride: usize,
     pub device_channels: usize,
@@ -379,7 +400,7 @@ pub(crate) fn mix_voice(
     let src_channels = audio_buf.channels as usize;
     let left_gain = ctx.spatial.left_gains[source_i] * gain;
     let right_gain = ctx.spatial.right_gains[source_i] * gain;
-    let mut lpf = ctx.spatial.voice_lpf(source_i, src_channels);
+    let lpf = ctx.spatial.voice_lpf(source_i, src_channels);
 
     // Source 起点 Send 用の Compressor sidechain_buffer の raw ptr。
     // mix_static / mix_streaming へ &mut EffectWorlds を渡すために raw ptr を別経路で
@@ -441,60 +462,58 @@ pub(crate) fn mix_voice(
         };
         active_sends += 1;
     }
-    let send_outputs_slice: &[SendOutput] = &send_outputs[..active_sends];
 
-    // ── per-source 1 度の cold dispatch: 静的か streaming か ──
-    if let Some(samples) = audio_buf.static_samples() {
-        let (new_offset, produced) = mix_static(
-            samples,
-            src_channels,
-            audio_buf.frame_count(),
-            start_offset,
-            advance,
-            looping,
-            left_gain,
-            right_gain,
-            bus_buf,
-            ctx.device_channels,
-            total_frames,
-            pre_count,
-            &chain_copy,
-            lpf.as_mut(),
-            ctx.mono_scratch,
-            ctx.effect_world,
-            ctx.effect_worlds,
-            send_outputs_slice,
-        );
-        world.sample_offset[source_i] = new_offset;
-        if !looping && new_offset >= frame_count_f {
-            out.end = Some(VoiceEnd {
-                frame: from + produced,
-                overshoot: overshoot(new_offset, frame_count_f, advance),
-            });
-        }
-    } else if let Some(stream) = audio_buf.streaming_state() {
-        let (consumed, end) = mix_streaming(
-            stream,
-            src_channels,
-            advance,
-            left_gain,
-            right_gain,
-            bus_buf,
-            ctx.device_channels,
-            total_frames,
-            pre_count,
-            &chain_copy,
-            lpf.as_mut(),
-            ctx.mono_scratch,
-            ctx.effect_world,
-            ctx.effect_worlds,
-            send_outputs_slice,
-        );
+    let mut output = VoiceOutput {
+        bus: bus_buf,
+        device_channels,
+        frames: total_frames,
+        left_gain,
+        right_gain,
+        chain: &chain_copy[..pre_count],
+        lpf,
+        sends: &send_outputs[..active_sends],
+        mono: ctx.mono_scratch,
+        effect_world: ctx.effect_world,
+        effect_worlds: ctx.effect_worlds,
+    };
+
+    // ── per-source 1 度の cold dispatch: 保持形式ごとに分ける ──
+    if let Some(stream) = audio_buf.streaming_state() {
+        let (consumed, end) = mix_streaming(stream, src_channels, advance, &mut output);
         // streaming の sample_offset は累積消費フレーム数 (file-frame ではない)。
         world.sample_offset[source_i] += consumed as f32;
         out.end = end.filter(|_| !looping).map(|n| VoiceEnd {
             frame: from + n,
             overshoot: 0.0,
+        });
+        return out;
+    }
+    let (new_offset, produced) = if let Some(data) = audio_buf.adpcm() {
+        mix_adpcm(
+            data,
+            source_i,
+            start_offset,
+            advance,
+            looping,
+            ctx.adpcm,
+            &mut output,
+        )
+    } else {
+        mix_static(
+            audio_buf.static_samples().unwrap_or_default(),
+            src_channels,
+            audio_buf.frame_count(),
+            start_offset,
+            advance,
+            looping,
+            &mut output,
+        )
+    };
+    world.sample_offset[source_i] = new_offset;
+    if !looping && new_offset >= frame_count_f {
+        out.end = Some(VoiceEnd {
+            frame: from + produced,
+            overshoot: overshoot(new_offset, frame_count_f, advance),
         });
     }
     out

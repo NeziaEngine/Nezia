@@ -5,7 +5,7 @@
 
 use super::*;
 
-const MAGIC: &[u8; 4] = b"NZAD";
+pub(crate) const MAGIC: &[u8; 4] = b"NZAD";
 const VERSION: u16 = 1;
 const HEADER: usize = 32;
 

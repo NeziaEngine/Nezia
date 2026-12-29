@@ -33,7 +33,7 @@ use crate::entity::EntityId;
 use crate::limiter::apply_soft_clip;
 use crate::metrics::{EngineMetrics, update_peak};
 use crate::notification::{Notification, NotificationKind, VoiceEndState};
-use crate::source::{MIX_PLAYED, SourceState};
+use crate::source::{AdpcmWork, MIX_PLAYED, SourceState};
 use crate::source::{SourceLifecycleSystem, SourceMixingSystem, SourceWorld, VoiceVirtualizer};
 use crate::spatial::{AttenuationCurve, ListenerState, SpatialWorld};
 
@@ -88,6 +88,8 @@ pub(in crate::core::engine) struct AudioThread {
     /// Source Pre-Spatial chain 適用用の事前確保 mono スクラッチ。
     /// 容量は `MAX_MIX_BUFFER_SIZE / 1ch` でフレーム単位。サウンドスレッド alloc 0。
     mono_scratch: Vec<f32>,
+    /// ADPCM のバッファを展開する作業領域。
+    adpcm: AdpcmWork,
     /// Phase 3-4: 予約再生のサブコールバック開始 frame オフセット (per-source)。
     /// `activate_scheduled` が dense index ごとに「この callback の何 frame 目から鳴らすか」
     /// を書き、mix system が `bus_buf[off * channels..]` で消費する。
@@ -180,6 +182,7 @@ impl AudioThread {
         sequences: crate::sequence::SequenceWorld,
         playing_shared: Arc<crate::event::PlayingShared>,
         direct: Arc<crate::direct::DirectPath>,
+        adpcm: AdpcmWork,
     ) -> Self {
         Self {
             command_consumer,
@@ -208,6 +211,7 @@ impl AudioThread {
             effect_worlds,
             voice_effects,
             mono_scratch: vec![0.0; crate::bus::MAX_MIX_BUFFER_SIZE],
+            adpcm,
             start_offset_scratch: vec![0; max_sources],
             shared_buffers,
             shared_curves,
@@ -500,6 +504,7 @@ impl AudioThread {
                 &self.effect_world,
                 &mut self.effect_worlds,
                 &mut self.mono_scratch,
+                &mut self.adpcm,
                 &mut self.start_offset_scratch,
                 mix_buf,
                 crate::bus::MAX_MIX_BUFFER_SIZE,

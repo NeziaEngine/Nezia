@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod adpcm_tests;
 mod audio_thread;
 mod buffer_api;
 mod buffer_reader;
@@ -374,8 +376,10 @@ impl EngineCore {
         // ボイスの状態の公開に使う作業領域 (ミキシングの結果 + 鳴り始め・仮想化の語 × 3)。
         let voice_state_scratch_bytes = config.max_sources * std::mem::size_of::<u32>()
             + 3 * voice_state.words() * std::mem::size_of::<u64>();
+        let adpcm = crate::source::AdpcmWork::new();
         let audio_thread_static_bytes = (direct_scratch_bytes
             + voice_state_scratch_bytes
+            + adpcm.memory_bytes()
             + bus_world.memory_bytes()
             + timed_actions.memory_bytes()
             + sequences.memory_bytes()
@@ -428,6 +432,7 @@ impl EngineCore {
             sequences,
             playings.shared(),
             Arc::clone(&direct),
+            adpcm,
         );
 
         let core = Self {
