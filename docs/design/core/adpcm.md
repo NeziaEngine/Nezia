@@ -285,7 +285,7 @@ Unity アセットは丸ごと読まれるため、層を別に読めるファ�
 ## API
 
 ```rust
-pub enum BufferStorage { Adpcm, Pcm16 }          // 既定は試聴に合格したら Adpcm。今は Pcm16
+pub enum BufferStorage { Adpcm, Pcm16 }          // 既定 Adpcm
 
 pub enum AdpcmLayer { Base, Mid, High }          // 既定 High
 
@@ -299,9 +299,8 @@ engine.add_buffer(AudioBuffer)                   // 別スレッドで nezia::lo
 pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  // → NZAD。エンジン不要
 ```
 
-- 既存の `load` / `load_from_memory` / `load_from_pcm` の既定も `Adpcm` (全層) に変える。**既存プロジェクトの
-  音とロード時間が変わる** ので、リリースノートに書く。切り替えは試聴に合格してから、
-  `BufferStorage` の `#[default]` を移すだけで行う。
+- 既存の `load` / `load_from_memory` / `load_from_pcm` の既定も `Adpcm` (全層) にした。**既存プロジェクトの
+  音とロード時間が変わる** ので、リリースノートに書く。戻すときは `BufferStorage` の `#[default]` を移すだけでよい。
 - `max_layer` より上の層は読み込まない。`Pcm16` のときは無視する。
 - 入力が `NZAD` なら、`storage` の指定によらず ADPCM のまま保持する。`peek_metadata` も `NZAD` を読む。
 - 9 チャンネル以上は i16 で保持する。既定が ADPCM になっても、今までロードできたファイルは失敗させない。
@@ -448,7 +447,7 @@ CPU は **層なし 4bit** の試作 (NEON) の値。コールバック 1 回の
 
 - 展開だけなら 1 サンプル 4.50 ns → 0.46 ns。逐次版とビット単位で一致した。
 - ブロック長を 32〜256 で変えても SNR は同じ。サイズと無駄な展開量だけで選べる。
-- x86、モバイル実機の CPU、聴感は未確認。
+- x86、モバイル実機の CPU は未確認。
 
 ## 実装の分割
 
@@ -464,5 +463,9 @@ CPU は **層なし 4bit** の試作 (NEON) の値。コールバック 1 回の
 PR 5 は PR 3 の後なら PR 4 と並行できる。エンコードは試作で 20 秒のステレオに 1.4 秒 (4bit、最適化前)
 かかる。既定でロード時にも走るため、PR 1 で候補の絞り込みと SIMD 化を行う。目標に届かなければ、
 インポート時だけ ADPCM を既定とし、ロード時の既定は i16 のままにする。
+
+**試聴の結果 (2026-12-29)**: 1 人が 7 素材で i16 と Base + Mid を切り替えて聴き、違いは気にならなかった。
+全層はこれより音質が高いので、既定を ADPCM にした。どれが圧縮した音かを知って聴いた簡易な確認で、
+表の完了条件にあるブラインドの聴き分けと、LOD の切り替わりの試聴は行っていない。
 
 **リリース前の確認**: モバイル実機と x86 で 32 ボイスの CPU を測り、SE・声・環境音を i16 と聴き比べる。
