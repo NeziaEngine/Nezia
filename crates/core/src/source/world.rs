@@ -75,8 +75,9 @@ pub struct SourceWorld {
     pub(super) vol: Vec<f32>,
     /// ピッチ倍率（1.0 = 原音、2.0 = 1オクターブ上）。
     pub(super) pitch: Vec<f32>,
-    /// サンプルオフセット（再生位置）。
-    pub(super) sample_offset: Vec<f32>,
+    /// 再生位置 (ソースのフレーム単位、小数部つき)。`f32` では長い音の後ろのほうで
+    /// 1 フレーム未満の前進が丸められるため、`f64` で持つ。
+    pub(super) sample_offset: Vec<f64>,
     /// 再生する AudioBuffer のインデックス。
     pub(super) audio_buffer_index: Vec<u32>,
     /// 再生状態。
@@ -151,7 +152,7 @@ impl SourceWorld {
     fn push_components(&mut self, params: &SourceComponent) {
         self.vol.push(params.vol);
         self.pitch.push(params.pitch);
-        self.sample_offset.push(params.sample_offset);
+        self.sample_offset.push(f64::from(params.sample_offset));
         self.audio_buffer_index.push(params.audio_buffer_index);
         // Phase 3-4: start_dsp_frame == 0 は即時再生のセンチネル。それ以外は
         // Scheduled としてミキシングを待機させ、audio thread の `activate_scheduled`
@@ -280,7 +281,7 @@ impl SourceWorld {
     /// dense 配列の再生位置スライス (プロファイラ publish で使用)。
     #[inline]
     #[must_use]
-    pub fn sample_offsets(&self) -> &[f32] {
+    pub fn sample_offsets(&self) -> &[f64] {
         &self.sample_offset
     }
 
@@ -292,7 +293,7 @@ impl SourceWorld {
     }
 
     pub fn sample_offset(&self, id: EntityId) -> Option<f32> {
-        self.resolve(id).map(|i| self.sample_offset[i])
+        self.resolve(id).map(|i| self.sample_offset[i] as f32)
     }
 
     pub fn set_vol(&mut self, id: EntityId, value: f32) -> bool {
@@ -315,7 +316,7 @@ impl SourceWorld {
 
     pub fn set_sample_offset(&mut self, id: EntityId, value: f32) -> bool {
         if let Some(i) = self.resolve(id) {
-            self.sample_offset[i] = value;
+            self.sample_offset[i] = f64::from(value);
             true
         } else {
             false
@@ -363,7 +364,7 @@ impl SourceWorld {
         let len = self.sample_offset.len();
         (0..len).filter_map(move |dense| {
             let id = self.entities.entity_at_dense(dense)?;
-            Some((id, self.sample_offset[dense]))
+            Some((id, self.sample_offset[dense] as f32))
         })
     }
 
