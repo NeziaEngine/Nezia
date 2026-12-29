@@ -310,6 +310,8 @@ audio_buf.consume(window.frames_filled);
 - Static: 既存通りファイル先頭からのフレームオフセット（looping/seek もそのまま動く）
 - Streaming: `sample_offset` は **ストリーム開始（または最後の Seek）以降の累積再生フレーム数**。worker がリングに供給するので、ファイル内位置はワーカ側で管理する。loop は `SourceComponent.looping` と独立にワーカ内 EOF 巻き戻しで実現。
 
+**再生位置の端数**: リングはフレーム単位でしか読み進められない。ピッチやサンプルレートの変換で 1 コールバックの進みが整数にならないときは、端数をボイスごとの `stream_phase` に残し、次のコールバックの先頭に足す。捨てると、44.1 kHz の曲を 48 kHz・512 フレームで鳴らしたときに 1 コールバックあたり 0.4 フレーム遅れ (5 分で約 0.26 秒)、波形もそのたびに跳ぶ。
+
 **終わりの検出**: ワーカがファイルの終わりまで読み終え (`EOF`)、リングに残った分を鳴らし切ったフレームでボイスを終える。最後の 1 フレームは補間の相手が無いので、自分自身と補間して鳴らす。
 
 ループ判定の二重化を避けるため、**streaming バッファに対しては `SourceComponent.looping` の効果を「ワーカに loop region を伝達する」だけにする**（ソース側 mixing 内で `rem_euclid` で巻き戻すロジックは streaming パスでは無効化）。Phase 2-4 では `looping=true` ⇔ `LoopRegion { start: 0, end: total_frames }` で固定的に翻訳されるが、将来 `SourceComponent` に `loop_start/loop_end` が追加されればそのまま `LoopRegion` に橋渡しされる。

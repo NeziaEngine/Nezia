@@ -142,6 +142,8 @@ pub struct SourceWorld {
     pub(super) pitch: Vec<f32>,
     /// サンプルオフセット（再生位置）。
     pub(super) sample_offset: Vec<f32>,
+    /// ストリーミングの再生位置の端数。リングはフレーム単位でしか進められないので、ここに残す。
+    pub(super) stream_phase: Vec<f32>,
     /// 再生する AudioBuffer のインデックス。
     pub(super) audio_buffer_index: Vec<u32>,
     /// 再生状態。
@@ -213,6 +215,7 @@ impl SourceWorld {
             vol: Vec::with_capacity(max_sources),
             pitch: Vec::with_capacity(max_sources),
             sample_offset: Vec::with_capacity(max_sources),
+            stream_phase: Vec::with_capacity(max_sources),
             audio_buffer_index: Vec::with_capacity(max_sources),
             state: Vec::with_capacity(max_sources),
             output_bus: Vec::with_capacity(max_sources),
@@ -238,6 +241,7 @@ impl SourceWorld {
         self.vol.push(params.vol);
         self.pitch.push(params.pitch);
         self.sample_offset.push(params.sample_offset);
+        self.stream_phase.push(0.0);
         self.audio_buffer_index.push(params.audio_buffer_index);
         // Phase 3-4: start_dsp_frame == 0 は即時再生のセンチネル。それ以外は
         // Scheduled としてミキシングを待機させ、audio thread の `activate_scheduled`
@@ -311,6 +315,7 @@ impl SourceWorld {
         self.vol.swap_remove(dense_index);
         self.pitch.swap_remove(dense_index);
         self.sample_offset.swap_remove(dense_index);
+        self.stream_phase.swap_remove(dense_index);
         self.audio_buffer_index.swap_remove(dense_index);
         self.state.swap_remove(dense_index);
         self.output_bus.swap_remove(dense_index);
@@ -352,6 +357,7 @@ impl SourceWorld {
             + vec_cap_bytes(&self.vol)
             + vec_cap_bytes(&self.pitch)
             + vec_cap_bytes(&self.sample_offset)
+            + vec_cap_bytes(&self.stream_phase)
             + vec_cap_bytes(&self.audio_buffer_index)
             + vec_cap_bytes(&self.state)
             + vec_cap_bytes(&self.output_bus)
@@ -420,6 +426,7 @@ impl SourceWorld {
     pub fn set_sample_offset(&mut self, id: EntityId, value: f32) -> bool {
         if let Some(i) = self.resolve(id) {
             self.sample_offset[i] = value;
+            self.stream_phase[i] = 0.0;
             self.lod[i].restart();
             true
         } else {
@@ -557,6 +564,7 @@ impl SourceWorld {
     pub(crate) fn write_sample_offset(&mut self, dense: usize, value: f32) {
         if let Some(s) = self.sample_offset.get_mut(dense) {
             *s = value;
+            self.stream_phase[dense] = 0.0;
             self.lod[dense].restart();
         }
     }
@@ -624,6 +632,7 @@ impl SourceWorld {
         self.vol[dense] = vol;
         self.pitch[dense] = pitch;
         self.sample_offset[dense] = 0.0;
+        self.stream_phase[dense] = 0.0;
         self.audio_buffer_index[dense] = audio_buffer_index;
         self.output_bus[dense] = output_bus;
         self.looping[dense] = looping;
