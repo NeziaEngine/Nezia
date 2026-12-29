@@ -47,7 +47,7 @@ pub(crate) use lod::{AudioLod, VoiceLod};
 pub(crate) use mix_adpcm::AdpcmWork;
 use mix_adpcm::{mix_adpcm, prepare};
 use mix_static::mix_static;
-use mix_streaming::mix_streaming;
+use mix_streaming::{mix_streaming, skip_streaming};
 use output::VoiceOutput;
 use scheduled::activate_scheduled;
 use send_route::SendOutput;
@@ -403,17 +403,27 @@ pub(crate) fn mix_voice(
         end: None,
     };
 
-    // Voice Virtualization: 仮想ボイスは sample_offset だけ前進してミキシングをスキップ。
-    // streaming は frame_count=0 (worker 管理) のため looping wrap は適用されない。
+    // Voice Virtualization: 仮想ボイスは再生位置だけ前進してミキシングをスキップ。
     if world.is_virtual[source_i] {
         ctx.spatial.reset_voice_lpf(source_i);
         world.lod[source_i].restart();
+        if let Some(stream) = audio_buf.streaming_state() {
+            // リングも読み進める。止めておくと、実ボイスに戻ったときに古い位置から鳴り、
+            // 仮想のままでは終わりに着かない。
+            let (consumed, end) = skip_streaming(stream, advance, total_frames);
+            world.sample_offset[source_i] += consumed as f32;
+            out.end = end.filter(|_| !looping).map(|n| VoiceEnd {
+                frame: from + n,
+                overshoot: 0.0,
+            });
+            return out;
+        }
         world.sample_offset[source_i] = if looping && frame_count_f > 0.0 {
             end_offset.rem_euclid(frame_count_f)
         } else {
             end_offset
         };
-        if !looping && !audio_buf.is_streaming() && end_offset >= frame_count_f {
+        if !looping && end_offset >= frame_count_f {
             let n = virtual_end(start_offset, advance, frame_count_f).min(total_frames);
             out.end = Some(VoiceEnd {
                 frame: from + n,
