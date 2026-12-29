@@ -21,6 +21,9 @@ pub const DEFAULT_MAX_SEQUENCES: usize = 64;
 /// 既定の、コーン / 内蔵 LPF を同時に使えるボイスの上限。
 pub const DEFAULT_MAX_FILTERED_VOICES: usize = 512;
 
+/// 既定の、Audio LOD で増えてよいノイズ (dBFS)。
+pub const DEFAULT_AUDIO_LOD_NOISE_DB: f32 = -72.0;
+
 /// 制御側の処理 (`update()` と通知の処理) をどのスレッドで回すか
 /// (`docs/design/core/threading.md` の「制御スレッドと実行モード」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,6 +59,10 @@ pub struct EngineConfig {
     /// コーン (`ClipSpatial::cone`) を同時に使えるボイスの上限。既定 512 (約 9 KB)。超えた
     /// ボイスはコーンなしで鳴り、`Notification::FilteredVoiceOverflow` が届く。`0` なら使わない。
     pub max_filtered_voices: usize,
+    /// 音が小さいボイスで、層つき ADPCM の上の層を省く (Audio LOD)。既定は有効。
+    pub audio_lod: bool,
+    /// 層を省いて増えるノイズの上限 (dBFS、実効値)。既定 -72。低いほど省かなくなる。
+    pub audio_lod_noise_db: f32,
     /// 制御側の処理を回すスレッド。既定は [`UpdateMode::Sync`]。
     pub update_mode: UpdateMode,
 }
@@ -84,6 +91,9 @@ impl EngineConfig {
         if self.max_filtered_voices >= u16::MAX as usize {
             return Err("max_filtered_voices must be < 65535");
         }
+        if !(-200.0..=0.0).contains(&self.audio_lod_noise_db) {
+            return Err("audio_lod_noise_db must be in -200..=0");
+        }
         Ok(())
     }
 }
@@ -97,6 +107,8 @@ impl Default for EngineConfig {
             max_playing: DEFAULT_MAX_PLAYING,
             max_sequences: DEFAULT_MAX_SEQUENCES,
             max_filtered_voices: DEFAULT_MAX_FILTERED_VOICES,
+            audio_lod: true,
+            audio_lod_noise_db: DEFAULT_AUDIO_LOD_NOISE_DB,
             update_mode: UpdateMode::Sync,
         }
     }

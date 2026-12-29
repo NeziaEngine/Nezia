@@ -6,6 +6,7 @@
 
 use std::sync::atomic::Ordering;
 
+use crate::adpcm::AdpcmLayer;
 use crate::bus::{BusComponent, BusWorld, SendDestKind};
 use crate::command::{Command, SendDestination, SpawnSpatialInit};
 use crate::effect::VoiceEffectPool;
@@ -156,6 +157,7 @@ pub(super) fn process_command(
                     def.looping(),
                     start_dsp_frame,
                     def.priority,
+                    def.min_layer(),
                     playing,
                     sound_slot,
                     fence,
@@ -371,6 +373,7 @@ fn build_source_component(
     looping: bool,
     start_dsp_frame: u64,
     priority: u8,
+    min_layer: AdpcmLayer,
     playing: u32,
     sound: u32,
     fence: u32,
@@ -387,6 +390,7 @@ fn build_source_component(
         output_bus,
         looping,
         priority,
+        min_layer,
         start_dsp_frame,
     }
 }

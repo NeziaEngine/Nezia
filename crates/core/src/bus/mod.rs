@@ -758,4 +758,40 @@ mod tests {
             assert!((s - 0.5).abs() < 1e-6);
         }
     }
+
+    #[test]
+    fn path_gains_follow_faders_and_the_louder_send() {
+        let mut w = BusWorld::new();
+        let mut bus = |gain, output_bus_dense| {
+            w.spawn(BusComponent {
+                gain,
+                output_bus_dense,
+            })
+            .unwrap()
+        };
+        let (group, reverb, child) = (bus(0.5, 0), bus(2.0, 0), bus(0.25, 1));
+        assert!(w.set_gain(w.master_entity(), 0.8));
+        w.set_process_order(&[3, 1, 2, 0]);
+        let gains = |w: &BusWorld| {
+            let mut out = [9.0; 4];
+            w.write_path_gains(&mut out);
+            out
+        };
+        assert_eq!(gains(&w), [0.8, 0.4, 1.6, 0.1]);
+
+        // フェーダーの後の Send は、フェーダーごと数える。
+        let post = SendId {
+            index: 0,
+            generation: 0,
+        };
+        assert!(w.add_send(3, post, 2, SendDestKind::Bus, 0.5, SendPosition::Post));
+        assert_eq!(gains(&w)[3], 0.25 * 0.5 * 1.6);
+        // フェーダーの前の Send は、ミュートしていても流れる。
+        assert!(w.set_muted(child, true));
+        assert_eq!(gains(&w)[3], 0.0);
+        assert!(w.set_send_position(post, SendPosition::Pre));
+        assert_eq!(gains(&w)[3], 0.8);
+        assert!(w.set_muted(reverb, true) && w.set_muted(group, true));
+        assert_eq!(gains(&w), [0.8, 0.0, 0.0, 0.0]);
+    }
 }

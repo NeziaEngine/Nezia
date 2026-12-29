@@ -15,6 +15,7 @@ mod world;
 pub(crate) use table::{ChainTable, ChunkTableReader, ClipTable};
 pub(crate) use world::{Resolved, ResolvedClip, SoundObjectWorld};
 
+use crate::adpcm::AdpcmLayer;
 use crate::buffer_pool::BufferId;
 use crate::bus::SendPosition;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
@@ -176,6 +177,9 @@ pub struct ClipParams {
     pub looping: bool,
     /// Voice Virtualization 用優先度 (0..=255、高いほど優先、既定 128)。
     pub priority: u8,
+    /// 層つき ADPCM のバッファを鳴らすとき、音が小さくても使う層 (既定 `Base`)。
+    /// コンプレッサーなどで後から大きく持ち上げる素材は、上げておく。
+    pub min_layer: AdpcmLayer,
     /// 出力先バス。`None` ならマスター。
     pub output_bus: Option<EntityId>,
     /// 3D 設定。`None` なら 2D。
@@ -196,6 +200,7 @@ impl ClipParams {
             pitch: 1.0,
             looping: false,
             priority: 128,
+            min_layer: AdpcmLayer::Base,
             output_bus: None,
             spatial: None,
             effects: [None; MAX_CLIP_EFFECTS],
@@ -298,6 +303,8 @@ pub(crate) const CLIP_KIND_CLIP: u8 = 1;
 pub(crate) const CLIP_FLAG_LOOP: u8 = 1 << 0;
 pub(crate) const CLIP_FLAG_SPATIAL: u8 = 1 << 1;
 pub(crate) const CLIP_FLAG_CONE: u8 = 1 << 2;
+/// `ClipParams::min_layer` を入れる 2 ビットの位置。
+const CLIP_MIN_LAYER_SHIFT: u32 = 3;
 
 impl ClipDef {
     pub(crate) const EMPTY: Self = Self {
@@ -325,13 +332,21 @@ impl ClipDef {
         cone: ConeDef::NONE,
     };
 
+    pub(crate) fn min_layer(&self) -> AdpcmLayer {
+        match self.flags >> CLIP_MIN_LAYER_SHIFT & 3 {
+            0 => AdpcmLayer::Base,
+            1 => AdpcmLayer::Mid,
+            _ => AdpcmLayer::High,
+        }
+    }
+
     pub(crate) fn from_params(
         p: &ClipParams,
         generation: u32,
         master: EntityId,
         chain: u32,
     ) -> Self {
-        let mut flags = 0;
+        let mut flags = (p.min_layer as u8) << CLIP_MIN_LAYER_SHIFT;
         if p.looping {
             flags |= CLIP_FLAG_LOOP;
         }
