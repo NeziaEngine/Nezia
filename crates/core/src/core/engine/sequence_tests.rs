@@ -503,6 +503,50 @@ fn virtual_voices_keep_time() {
 }
 
 #[test]
+fn virtual_streaming_voices_keep_time_and_end() {
+    // 物理ボイス 1 本を大きい音が使う間も、ストリーミングのボイスは同じ速さで進む。
+    let samples: Vec<i16> = (0..2400).map(|i| 8000 + i).collect();
+    let path = std::env::temp_dir().join(format!("nezia_virtual_{}.wav", std::process::id()));
+    std::fs::write(&path, wav(&samples)).unwrap();
+    // (大きい音の長さ, 倍速)。2 つ目は、仮想のまま終わりに着く。
+    for (loud_frames, pitch) in [(1024, 1.0), (4096, 1.0), (640, 2.0)] {
+        let mut r = Rig::with_config(
+            64,
+            &EngineConfig {
+                max_physical_voices: 1,
+                ..EngineConfig::default()
+            },
+        );
+        let worker = crate::streaming::spawn_streaming_worker(
+            &path,
+            crate::streaming::StreamingOpts::default(),
+        );
+        let buf = r.core.add_streaming(worker.unwrap());
+        let mut params = ClipParams::new(buf);
+        params.volume = 0.01;
+        let stream = r.core.register_clip(&params).unwrap();
+        let loud = r.clip(&dc(loud_frames, 0.75), 48_000);
+        std::thread::sleep(std::time::Duration::from_millis(200)); // 読み込みを待つ
+        r.play(loud, 1.0);
+        let p = r.play(stream, pitch);
+        assert_eq!(r.render(loud_frames), dc(loud_frames, 0.75));
+        let rest = r.render(2560);
+        for (i, v) in rest.iter().enumerate() {
+            let at = (loud_frames + i) * pitch as usize;
+            let expected = samples
+                .get(at)
+                .map_or(0.0, |&s| f32::from(s) / 32768.0 * 0.01);
+            assert!(
+                (v - expected).abs() < 1e-6,
+                "{loud_frames} x{pitch} {i}: {v} != {expected}"
+            );
+        }
+        r.assert_ended_once(p, EndReason::Finished);
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn streaming_children_join_without_a_gap_and_replay() {
     // 終わりまで読み込める短いファイルを使い、ワーカを待ってから描画する。
     let samples: Vec<i16> = (0..2400).map(|i| 8000 + i).collect();

@@ -5,9 +5,10 @@
 
 use std::pin::Pin;
 
-use nezia_core::{AdpcmLayer, BufferStorage, LoadOptions};
-use tokio::sync::broadcast;
+use nezia_core::{AdpcmLayer, BufferStorage, LoadOptions, Notification};
+use tokio::sync::{broadcast, watch};
 use tokio_stream::Stream;
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
 use crate::engine::{EngineError, EngineHandle, PlayReply};
@@ -27,13 +28,20 @@ use crate::proto::v1::{
 pub struct PreviewService {
     engine: EngineHandle,
     version: String,
+    /// 終了を始めたら `true`。開いたままの配信を閉じる。
+    closing: watch::Receiver<bool>,
 }
 
 impl PreviewService {
-    pub fn new(engine: EngineHandle, version: impl Into<String>) -> Self {
+    pub fn new(
+        engine: EngineHandle,
+        version: impl Into<String>,
+        closing: watch::Receiver<bool>,
+    ) -> Self {
         Self {
             engine,
             version: version.into(),
+            closing,
         }
     }
 }
@@ -430,34 +438,52 @@ impl PreviewDaemon for PreviewService {
     ) -> Result<Response<Self::SubscribeNotificationsStream>, Status> {
         let mask = subscription_mask(&request.into_inner().kinds)
             .map_err(|v| Status::invalid_argument(format!("unknown notification kind {v}")))?;
-        let mut rx = self.engine.subscribe_notifications();
-        // broadcast → gRPC ストリームへの中継タスク。クライアント切断で
-        // mpsc の send が失敗し、タスクは自然に終了する。
-        let (tx, out) = tokio::sync::mpsc::channel::<Result<pb::Notification, Status>>(64);
-        tokio::spawn(async move {
-            loop {
-                let kind = match rx.recv().await {
-                    Ok(n) if mask & (1 << n.kind() as u8) != 0 => to_proto_notification(n),
-                    Ok(_) => continue,
-                    // 購読者が配信に追いつけなかった: 取りこぼし数を通知して継続。
-                    Err(broadcast::error::RecvError::Lagged(n)) => {
-                        Kind::SubscriberLagged(pb::SubscriberLagged {
-                            notifications_dropped: n,
-                        })
-                    }
-                    // エンジンスレッド終了 → ストリームを閉じる。
-                    Err(broadcast::error::RecvError::Closed) => break,
-                };
-                let item = pb::Notification { kind: Some(kind) };
-                if tx.send(Ok(item)).await.is_err() {
-                    break; // クライアント切断。
-                }
-            }
-        });
-        Ok(Response::new(Box::pin(
-            tokio_stream::wrappers::ReceiverStream::new(out),
-        )))
+        let rx = self.engine.subscribe_notifications();
+        Ok(Response::new(Box::pin(relay_notifications(
+            rx,
+            mask,
+            self.closing.clone(),
+        ))))
     }
+}
+
+/// broadcast → gRPC ストリームへの中継。クライアントの切断か、daemon の終了
+/// (`closing` が `true`) で終わる。
+///
+/// 終了時に閉じないと、購読が開いている限り graceful shutdown が終わらない。
+fn relay_notifications(
+    mut rx: broadcast::Receiver<Notification>,
+    mask: u32,
+    mut closing: watch::Receiver<bool>,
+) -> ReceiverStream<Result<pb::Notification, Status>> {
+    let (tx, out) = tokio::sync::mpsc::channel(64);
+    let relay = async move {
+        loop {
+            let kind = match rx.recv().await {
+                Ok(n) if mask & (1 << n.kind() as u8) != 0 => to_proto_notification(n),
+                Ok(_) => continue,
+                // 購読者が配信に追いつけなかった: 取りこぼし数を通知して継続。
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    Kind::SubscriberLagged(pb::SubscriberLagged {
+                        notifications_dropped: n,
+                    })
+                }
+                // エンジンスレッド終了 → ストリームを閉じる。
+                Err(broadcast::error::RecvError::Closed) => break,
+            };
+            let item = pb::Notification { kind: Some(kind) };
+            if tx.send(Ok(item)).await.is_err() {
+                break; // クライアント切断。
+            }
+        }
+    };
+    tokio::spawn(async move {
+        tokio::select! {
+            () = relay => {}
+            _ = closing.wait_for(|c| *c) => {}
+        }
+    });
+    ReceiverStream::new(out)
 }
 
 /// interleaved PCM を `bins` 個の等幅ビンへ分割し、各ビンの max |sample|
@@ -496,6 +522,28 @@ mod tests {
         index: 3,
         generation: 7,
     };
+
+    #[tokio::test]
+    async fn closing_ends_an_open_subscription() {
+        use tokio_stream::StreamExt;
+
+        let (events, rx) = broadcast::channel(256);
+        let (closing_tx, closing) = watch::channel(false);
+        let mut out = relay_notifications(rx, u32::MAX, closing);
+        events.send(N::EventEnded { playing: P }).unwrap();
+        assert!(out.next().await.unwrap().is_ok());
+
+        // 受け取り手が読まず、中継が送信待ちで止まっていても閉じる。
+        for _ in 0..200 {
+            events.send(N::EventEnded { playing: P }).unwrap();
+        }
+        tokio::task::yield_now().await;
+        closing_tx.send(true).unwrap();
+        let rest = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while out.next().await.is_some() {}
+        });
+        assert!(rest.await.is_ok(), "ストリームが閉じない");
+    }
 
     #[test]
     fn proto_kinds_are_core_kinds_plus_one() {

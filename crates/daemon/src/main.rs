@@ -21,11 +21,17 @@ mod proto;
 mod service;
 
 use std::error::Error;
+use std::time::Duration;
 
+use tokio::sync::watch;
 use tonic::transport::Server;
 
 use crate::proto::v1::preview_daemon_server::PreviewDaemonServer;
 use crate::service::PreviewService;
+
+/// 終了の合図から、処理中の要求が終わるのを待つ時間の上限。`nezia-cli daemon stop` が待つ
+/// 時間より短くする。
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// コマンドライン引数。
 struct Args {
@@ -68,7 +74,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(serve(engine, args.parent_pid))
+    let result = runtime.block_on(serve(engine, args.parent_pid));
+    // 途中のロードなどを待たずに抜ける。
+    runtime.shutdown_background();
+    result
 }
 
 async fn serve(
@@ -92,18 +101,32 @@ async fn serve(
         tokio::spawn(lifecycle::monitor_parent(ppid, port_file.clone()));
     }
 
-    let service = PreviewService::new(engine, env!("CARGO_PKG_VERSION"));
+    let (closing_tx, closing) = watch::channel(false);
+    let service = PreviewService::new(engine, env!("CARGO_PKG_VERSION"), closing.clone());
     let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
 
     // Ctrl-C (SIGINT) または SIGTERM で graceful shutdown する。
     // SIGTERM を無視すると port discovery file の後始末 (下記) が走らず、
     // 次回起動時に stale なファイルが残って接続解決を誤らせる。
-    let shutdown = shutdown_signal();
-
-    let result = Server::builder()
+    let shutdown = async move {
+        shutdown_signal().await;
+        // 開いたままの購読を閉じる (閉じないと graceful shutdown が終わらない)。
+        let _ = closing_tx.send(true);
+    };
+    let server = Server::builder()
         .add_service(PreviewDaemonServer::new(service))
-        .serve_with_incoming_shutdown(incoming, shutdown)
-        .await;
+        .serve_with_incoming_shutdown(incoming, shutdown);
+
+    // 応答しないクライアントや長いロードがあっても、待つのは SHUTDOWN_GRACE まで。
+    let mut closing = closing;
+    let deadline = async move {
+        let _ = closing.wait_for(|c| *c).await;
+        tokio::time::sleep(SHUTDOWN_GRACE).await;
+    };
+    let result = tokio::select! {
+        r = server => r,
+        () = deadline => Ok(()),
+    };
 
     // discovery file を後始末する (best effort)。
     let _ = std::fs::remove_file(&port_file);

@@ -10,6 +10,42 @@ use crate::streaming::StreamingState;
 
 use super::output::VoiceOutput;
 
+/// 鳴らさずに、[`mix_streaming`] と同じだけリングを読み進める (仮想ボイス)。
+pub(super) fn skip_streaming(
+    stream: &StreamingState,
+    advance: f32,
+    frames: usize,
+) -> (usize, Option<usize>) {
+    // 終わりの判定は残量より先に読む (`mix_streaming` と同じ)。
+    let complete = stream.is_complete();
+    let available = stream.ring.read_available_frames();
+    let limit = if complete {
+        available
+    } else {
+        available.saturating_sub(1)
+    };
+    let (consumed, end) = skip_frames(limit, advance, frames);
+    let consumed = consumed.min(available);
+    stream.ring.advance_read(consumed);
+    // 供給が足りないときは次のコールバックで続ける。聞こえないので、アンダーランとは数えない。
+    (consumed, end.filter(|_| complete))
+}
+
+/// `limit` フレームの手前まで `advance` ずつ進んだときの、消費するフレーム数と、
+/// `frames` の途中で届いた場合の出力フレーム。
+fn skip_frames(limit: usize, advance: f32, frames: usize) -> (usize, Option<usize>) {
+    let reached = if limit == 0 {
+        0
+    } else if advance > 0.0 {
+        (limit as f32 / advance).ceil() as usize
+    } else {
+        usize::MAX
+    };
+    let n = reached.min(frames);
+    let consumed = (n as f32 * advance) as usize;
+    (consumed, (reached < frames).then_some(reached))
+}
+
 pub(super) fn mix_streaming(
     stream: &Arc<StreamingState>,
     src_channels: usize,
@@ -117,4 +153,33 @@ pub(super) fn mix_streaming(
     let consumed = (local_offset.floor() as usize).min(win_frames);
     stream.ring.advance_read(consumed);
     (consumed, underrun_at.filter(|_| last_window))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skip_frames;
+
+    #[test]
+    fn skip_frames_matches_the_mixing_loop() {
+        for limit in [0_usize, 1, 63, 64, 470, 471, 2000] {
+            for advance in [0.0_f32, 0.25, 0.5, 0.918_75, 1.0, 1.5, 4.0] {
+                for frames in [1_usize, 64, 512] {
+                    // `mix_streaming` のループと同じ手順。
+                    let (mut offset, mut end) = (0.0_f32, None);
+                    for n in 0..frames {
+                        if offset as usize >= limit {
+                            end = Some(n);
+                            break;
+                        }
+                        offset = (n + 1) as f32 * advance;
+                    }
+                    assert_eq!(
+                        skip_frames(limit, advance, frames),
+                        (offset as usize, end),
+                        "limit={limit} advance={advance} frames={frames}"
+                    );
+                }
+            }
+        }
+    }
 }
