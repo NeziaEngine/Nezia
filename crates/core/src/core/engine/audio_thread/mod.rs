@@ -439,6 +439,7 @@ impl AudioThread {
                 sample_count as u64,
                 &mut self.bus_world,
                 &mut self.source_world,
+                &self.effect_world,
                 &mut self.effect_worlds,
             )
         {

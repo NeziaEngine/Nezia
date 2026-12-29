@@ -108,23 +108,23 @@ let s = engine.snapshot_builder()
 
 ### `ActiveSnapshot` (ミュータブル、サウンドスレッド所有)
 
-apply 時に `Snapshot` を resolve + キャプチャして展開。SoA レイアウト:
+apply 時に、対象の ID と現在値をキャプチャして展開。SoA レイアウト:
 
 ```rust
 pub struct ActiveSnapshot {
     // バスゲイン
-    pub bus_gain_dense: Vec<u32>,     // resolve 済み dense
+    pub bus_gain_id: Vec<EntityId>,
     pub bus_gain_from: Vec<f32>,      // 適用時の現在値
     pub bus_gain_to: Vec<f32>,        // ターゲット値
 
     // バスミュート (bool は補間ではなく fade 完了時に snap)
-    pub bus_muted_dense: Vec<u32>,
+    pub bus_muted_id: Vec<EntityId>,
     pub bus_muted_to: Vec<bool>,
     pub bus_muted_applied: Vec<bool>, // 二重書き防止
 
     // エフェクトパラメータ
     pub effect_kind: Vec<SnapshotEffectKind>,
-    pub effect_state_dense: Vec<u32>,
+    pub effect_id: Vec<EffectId>,
     pub effect_param: Vec<u8>,
     pub effect_from: Vec<f32>,
     pub effect_to: Vec<f32>,
@@ -135,7 +135,7 @@ pub struct ActiveSnapshot {
 }
 ```
 
-`SnapshotRegistry` から該当 `Snapshot` を 1 度だけ load し、ID を dense へ resolve した状態で持つので、以降の callback では registry を触らない。registry の destroy は ActiveSnapshot に影響しない。
+`SnapshotRegistry` から該当 `Snapshot` を 1 度だけ load して値を写すので、以降の callback では registry を触らない。registry の destroy は ActiveSnapshot に影響しない。
 
 ### `SnapshotRegistry`
 
@@ -201,9 +201,11 @@ LPF cutoff (Hz) / Q / Reverb の各パラメータ (room_size / damping / wet / 
 
 ```rust
 if active.fade_remaining_samples == 0 {
-    for i in 0..bus_muted_dense.len() {
+    for i in 0..bus_muted_id.len() {
         if !bus_muted_applied[i] {
-            bus_world.write_muted_by_dense(bus_muted_dense[i], bus_muted_to[i]);
+            if let Some(dense) = bus_world.resolve(bus_muted_id[i]) {
+                bus_world.write_muted_by_dense(dense, bus_muted_to[i]);
+            }
             bus_muted_applied[i] = true;
         }
     }
@@ -219,34 +221,19 @@ gain の時間変化と muted の bool 変化が **完了 timing で揃う** た
 
 ## DoD 観点
 
-- **`ActiveSnapshot` は SoA**: 各エントリ種別ごとに `Vec<...>` を並列保持し、callback ごとに dense ループで lerp。L1 親和的。
+- **`ActiveSnapshot` は SoA**: 各エントリ種別ごとに `Vec<...>` を並列保持し、callback ごとに順に lerp。L1 親和的。
 - **エントリが空のときコストゼロ**: `is_active()` が false なら `tick_snapshot_interpolation` を呼ばない。snapshot 未使用時の overhead は `is_active()` 1 命令のみ。
-- **apply は cold path**: ID resolve + キャプチャは apply 時に 1 度だけ。callback ごとの hot path は dense ループのみ。
+- **apply は cold path**: 現在値のキャプチャは apply 時に 1 度だけ。callback ごとの hot path は、フェード中のエントリの ID を O(1) で引いて書くだけ (エントリ数は Snapshot に書いた項目の数で、ボイス数には比例しない)。
 - **ロックフリー**: `Arc<ArcSwap<...>>` の load は lock-free atomic (1 命令)。registry destroy は ActiveSnapshot に影響しない。
 
 ---
 
 ## 制限事項 (Phase 3-2 時点)
 
-### Bus / Effect が fade 中に destroy されるケース
+### Bus / Effect / Send が fade 中に destroy されるケース
 
-`ActiveSnapshot` は apply 時に **dense index をキャプチャ** して以降 re-resolve しない。
-fade 中に bus / effect が destroy されると swap_remove で dense が詰まり、当該エントリ
-の書き込み先が **別の bus / effect になる** 可能性がある。
-
-```text
-apply 時:    bus A (dense=5) → ActiveSnapshot.bus_gain_dense=5
-fade 中:     bus A destroy → bus C (last) が dense=5 に移動
-次の tick:   write_gain_by_dense(5, ..) → bus C を誤上書き
-```
-
-**現状の対処**: なし (fade 中の bus / effect destroy は非サポート、未定義動作)。
-業界標準 (Unity / FMOD など) も transition 中の bus 削除を保証しない。実害が見えてから
-EntityId / EffectId キャッシュ + 毎 callback re-resolve を導入する。
-
-回避策:
-- 本番運用では bus / effect の destroy は scene 切替などの非リアルタイム境界で行う
-- fade の終了を `engine.poll_notifications()` 経由で確認してから destroy する
+`ActiveSnapshot` は対象を ID で持ち、callback ごとに密配列の番号を引く。destroy の swap_remove で
+番号が詰まっても、残った対象には正しく効き続ける。destroy された対象のエントリは飛ばす。
 
 ---
 

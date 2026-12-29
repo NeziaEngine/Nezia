@@ -548,14 +548,13 @@ pub struct ActiveSnapshot {
     // ... 既存 ...
 
     // Send gain (dB 線形補間、bus_gain と同パターン)
-    pub send_gain_bus_dense: Vec<u32>,    // resolve 済みの src バス
-    pub send_gain_slot: Vec<u8>,           // 当該バス内の send slot
+    pub send_gain_id: Vec<SendId>,
     pub send_gain_from: Vec<f32>,
     pub send_gain_to: Vec<f32>,
 }
 ```
 
-`apply_snapshot` 時に `SendId → (bus_dense, slot)` を resolve してキャッシュ。fade 中に当該 Send が destroy されると別 Send に書き込んでしまうリスクは snapshot.md の bus destroy と同じ未定義動作扱い (現状 Phase 3-3 では非サポート)。
+`SendId` のまま持ち、callback ごとに `(dense, slot)` を引く。fade 中に destroy された Send は飛ばす (snapshot.md の bus destroy と同じ)。
 
 ### Snapshot Builder API 追加
 

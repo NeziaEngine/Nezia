@@ -378,6 +378,21 @@ impl SourceWorld {
             + self.sends.memory_bytes()
     }
 
+    /// バスの despawn (swap_remove) に合わせ、出力先と Send の宛先を更新する。
+    /// 消えたバスのボイスはマスターへ流し、消えたバスへの Send は外す。
+    /// 末尾から `removed` へ移ったバスを使っていたものは付け替える。
+    pub(crate) fn bus_despawned(&mut self, removed: u32, last_was: u32) {
+        for bus in &mut self.output_bus {
+            if *bus == removed {
+                *bus = 0;
+            } else if *bus == last_was {
+                *bus = removed;
+            }
+        }
+        self.sends
+            .destination_despawned(SendDestKind::Bus, removed, last_was);
+    }
+
     /// Compressor の despawn に合わせて sidechain Send の宛先を更新する。
     pub(crate) fn compressor_despawned(&mut self, removed: u32, last_was: u32) {
         self.sends.compressor_despawned(removed, last_was);

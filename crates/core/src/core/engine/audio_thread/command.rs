@@ -218,7 +218,12 @@ pub(super) fn process_command(
             );
         }
         Command::DespawnBus { id } => {
-            bus_world.despawn(id);
+            if let Some(removed) = bus_world.resolve(id)
+                && bus_world.despawn(id)
+            {
+                // despawn 後の len = 旧末尾の番号。
+                source_world.bus_despawned(removed as u32, bus_world.len() as u32);
+            }
         }
         Command::SetBusGain { id, gain } => {
             bus_world.set_gain(id, gain);
