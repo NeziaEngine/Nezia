@@ -99,7 +99,8 @@ impl BusRoutingMirror {
     /// バスを削除する。
     ///
     /// `BusWorld` の swap_remove と整合させるため、最後尾バスの dense_index を
-    /// 削除位置に詰め直す。同時に当該バスを `src` または `dst` とする Send も削除する。
+    /// 削除位置に詰め直す。同時に当該バスを `src` または `dst` とする Send も削除し、
+    /// 子バスはマスターにつなぎ直す (サウンドスレッド側の `BusWorld::despawn` と同じ)。
     /// 戻り値: 削除されたバスを `src` / `dst` としていた SendId のリスト
     /// (呼出側で `SendIdAllocator::free` する)。
     pub fn remove(&mut self, entity_index: u32) -> Vec<SendId> {
@@ -128,7 +129,15 @@ impl BusRoutingMirror {
         }
         self.dense_to_entity.pop();
 
-        // 3. 削除対象自体のマッピングをクリア。
+        // 3. 子バスの親をマスターに変える。残すと処理順の計算で親が見つからない。
+        let master_idx = self.master_bus_id.index;
+        for parent in self.routing.iter_mut().flatten() {
+            if *parent == entity_index {
+                *parent = master_idx;
+            }
+        }
+
+        // 4. 削除対象自体のマッピングをクリア。
         self.routing[idx] = None;
         self.entity_to_dense[idx] = None;
 

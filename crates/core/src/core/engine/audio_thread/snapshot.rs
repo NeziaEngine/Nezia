@@ -42,15 +42,15 @@ pub(super) fn apply_snapshot(
     for entry in &snapshot.bus_gains {
         if let Some(dense) = bus_world.resolve(entry.bus) {
             let from = bus_world.gains()[dense];
-            active.bus_gain_dense.push(dense as u32);
+            active.bus_gain_id.push(entry.bus);
             active.bus_gain_from.push(from);
             active.bus_gain_to.push(entry.gain);
         }
     }
     // ── バスミュート ──
     for entry in &snapshot.bus_muted {
-        if let Some(dense) = bus_world.resolve(entry.bus) {
-            active.bus_muted_dense.push(dense as u32);
+        if bus_world.contains(entry.bus) {
+            active.bus_muted_id.push(entry.bus);
             active.bus_muted_to.push(entry.muted);
             active.bus_muted_applied.push(false);
         }
@@ -59,18 +59,14 @@ pub(super) fn apply_snapshot(
     for entry in &snapshot.send_gains {
         if let Some((bus_dense, slot)) = bus_world.resolve_send(entry.send) {
             let from = bus_world.send_gain_at(bus_dense, slot).unwrap_or(0.0);
-            active.send_gain_bus_dense.push(bus_dense as u32);
-            active.send_gain_slot.push(slot as u8);
+            active.send_gain_id.push(entry.send);
             active.send_gain_from.push(from);
             active.send_gain_to.push(entry.gain);
-            active.send_gain_is_source.push(false);
         } else if let Some((src_dense, slot)) = source_world.resolve_send(entry.send) {
             let from = source_world.send_gain_at(src_dense, slot).unwrap_or(0.0);
-            active.send_gain_bus_dense.push(src_dense as u32);
-            active.send_gain_slot.push(slot as u8);
+            active.send_gain_id.push(entry.send);
             active.send_gain_from.push(from);
             active.send_gain_to.push(entry.gain);
-            active.send_gain_is_source.push(true);
         }
     }
     // ── エフェクトパラメータ ──
@@ -105,7 +101,7 @@ pub(super) fn apply_snapshot(
             _ => continue,
         };
         active.effect_kind.push(entry.kind);
-        active.effect_state_dense.push(state_index);
+        active.effect_id.push(entry.effect);
         active.effect_param.push(entry.param);
         active.effect_from.push(from);
         active.effect_to.push(entry.value);
@@ -123,6 +119,7 @@ pub(super) fn tick_snapshot_interpolation(
     samples: u64,
     bus_world: &mut BusWorld,
     source_world: &mut SourceWorld,
+    effect_world: &EffectWorld,
     worlds: &mut EffectWorlds,
 ) -> Option<crate::snapshot::SnapshotId> {
     // 進行率 t を計算。fade_total_samples == 0 のときは即時 (t = 1.0)。
@@ -147,8 +144,10 @@ pub(super) fn tick_snapshot_interpolation(
     // 線形ゲイン空間で lerp すると人間の聴覚 (対数) と一致せず、
     // 「序盤ほぼ変化なし → 終盤急減」と感じる。dB 空間で lerp することで
     // 聴感的に一様なフェードになる (Unity AudioMixer と互換)。
-    for i in 0..active.bus_gain_dense.len() {
-        let dense = active.bus_gain_dense[i] as usize;
+    for i in 0..active.bus_gain_id.len() {
+        let Some(dense) = bus_world.resolve(active.bus_gain_id[i]) else {
+            continue;
+        };
         let from = active.bus_gain_from[i];
         let to = active.bus_gain_to[i];
         let v = lerp_db_gain(from, to, t);
@@ -156,16 +155,15 @@ pub(super) fn tick_snapshot_interpolation(
     }
 
     // ── Send gain lerp (Phase 3-3、dB 空間でバスゲインと同じ補間) ──
-    for i in 0..active.send_gain_bus_dense.len() {
-        let owner_dense = active.send_gain_bus_dense[i] as usize;
-        let slot = active.send_gain_slot[i] as usize;
+    for i in 0..active.send_gain_id.len() {
+        let send = active.send_gain_id[i];
         let from = active.send_gain_from[i];
         let to = active.send_gain_to[i];
         let v = lerp_db_gain(from, to, t);
-        if active.send_gain_is_source[i] {
-            source_world.write_send_gain_by_dense(owner_dense, slot, v);
-        } else {
-            bus_world.write_send_gain_by_dense(owner_dense, slot, v);
+        if let Some((dense, slot)) = bus_world.resolve_send(send) {
+            bus_world.write_send_gain_by_dense(dense, slot, v);
+        } else if let Some((dense, slot)) = source_world.resolve_send(send) {
+            source_world.write_send_gain_by_dense(dense, slot, v);
         }
     }
 
@@ -179,7 +177,10 @@ pub(super) fn tick_snapshot_interpolation(
 
     // ── エフェクトパラメータ lerp ──
     for i in 0..active.effect_kind.len() {
-        let state_dense = active.effect_state_dense[i];
+        let Some(meta_dense) = effect_world.resolve(active.effect_id[i]) else {
+            continue;
+        };
+        let state_dense = effect_world.state_indices()[meta_dense];
         let param = active.effect_param[i];
         let from = active.effect_from[i];
         let to = active.effect_to[i];
@@ -248,10 +249,11 @@ pub(super) fn tick_snapshot_interpolation(
 
     // fade 完了で全 muted を確実に適用 + clear。
     if active.fade_remaining_samples == 0 {
-        for i in 0..active.bus_muted_dense.len() {
+        for i in 0..active.bus_muted_id.len() {
             if !active.bus_muted_applied[i] {
-                let dense = active.bus_muted_dense[i] as usize;
-                bus_world.write_muted_by_dense(dense, active.bus_muted_to[i]);
+                if let Some(dense) = bus_world.resolve(active.bus_muted_id[i]) {
+                    bus_world.write_muted_by_dense(dense, active.bus_muted_to[i]);
+                }
                 active.bus_muted_applied[i] = true;
             }
         }

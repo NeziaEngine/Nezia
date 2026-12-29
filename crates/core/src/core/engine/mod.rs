@@ -4,6 +4,8 @@ mod audio_thread;
 mod buffer_api;
 mod buffer_reader;
 mod bus_api;
+#[cfg(test)]
+mod bus_destroy_tests;
 mod capture_api;
 #[cfg(test)]
 mod cone_tests;

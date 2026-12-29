@@ -392,10 +392,19 @@ impl<const CAP: usize> SendTable<CAP> {
         }
     }
 
-    /// Compressor の despawn (swap_remove) に合わせ、それを宛先とする slot を外し、
-    /// 末尾から `removed` へ移った Compressor を宛先とする slot を付け替える。
+    /// Compressor の despawn に合わせて宛先を更新する。
     pub(crate) fn compressor_despawned(&mut self, removed: u32, last_was: u32) {
-        let kind = SendDestKind::CompressorSidechain;
+        self.destination_despawned(SendDestKind::CompressorSidechain, removed, last_was);
+    }
+
+    /// 宛先 (自分の持ち主ではないもの) の despawn (swap_remove) に合わせ、それを宛先とする slot を
+    /// 外し、末尾から `removed` へ移った宛先を指す slot を付け替える。
+    pub(crate) fn destination_despawned(
+        &mut self,
+        kind: SendDestKind,
+        removed: u32,
+        last_was: u32,
+    ) {
         self.remove_destinations_matching(kind, removed, usize::MAX);
         self.remap_destinations_after_swap(kind, removed, last_was, removed);
     }
