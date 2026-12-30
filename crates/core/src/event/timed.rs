@@ -179,19 +179,19 @@ impl TimedActionWorld {
     }
 
     /// 直接経路の停止で取り出したビット (`playings` / `emitters`) に当たるアクションを捨てて
-    /// `f` に渡す。Playing の停止はその Playing のすべて、エミッターの停止はその停止より前に
-    /// 呼ばれたもの (順序柵の番号が停止番号より前) だけ。
+    /// `f` に渡す。どちらの停止も、その停止より前に呼ばれたもの (順序柵の番号が停止番号より前) だけ。
     pub(crate) fn cancel_stopped(
         &mut self,
         playings: &[u64],
         emitters: &[u64],
+        playing_stop_seq: impl Fn(u32) -> u32,
         emitter_stop_seq: impl Fn(u32) -> u32,
         mut f: impl FnMut(TimedAction),
     ) {
         use crate::direct::{bit, seq_before};
         for i in (0..self.frame.len()).rev() {
-            let e = self.emitter[i];
-            if bit(playings, self.playing[i])
+            let (p, e) = (self.playing[i], self.emitter[i]);
+            if (bit(playings, p) && seq_before(self.fence[i], playing_stop_seq(p)))
                 || (bit(emitters, e) && seq_before(self.fence[i], emitter_stop_seq(e)))
             {
                 f(self.remove(i));
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_stopped_respects_fence_for_emitters() {
+    fn cancel_stopped_respects_fence() {
         let mut w = TimedActionWorld::new();
         let mut a = notify(10, 1, 0);
         a.emitter = 2;
@@ -264,19 +264,22 @@ mod tests {
         b.fence = 5; // 停止の後に呼ばれた
         let mut c = notify(10, 3, 7); // Playing 7 のもの
         c.emitter = 9;
-        assert!(w.push(a) && w.push(b) && w.push(c));
+        let mut d = c;
+        d.fence = 6; // 同じスロットを使い回した、停止 (番号 6) より後の Playing
+        assert!(w.push(a) && w.push(b) && w.push(c) && w.push(d));
         let emitters = [1u64 << 2];
         let playings = [1u64 << 7];
         let mut gone = Vec::new();
         w.cancel_stopped(
             &playings,
             &emitters,
+            |_| 6,
             |_| 5,
             |x| gone.push((x.playing, x.fence)),
         );
         gone.sort_unstable();
         assert_eq!(gone, vec![(0, 4), (7, 0)]);
-        assert_eq!(w.len(), 1, "停止の後に呼ばれたアクションは残る");
+        assert_eq!(w.len(), 2, "停止の後に呼ばれたアクションは残る");
     }
 
     #[test]

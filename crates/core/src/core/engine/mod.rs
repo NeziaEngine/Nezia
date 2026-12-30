@@ -12,6 +12,8 @@ mod cone_tests;
 mod control;
 mod dictionary_api;
 mod direct_api;
+#[cfg(test)]
+mod direct_tests;
 mod effect_alloc;
 mod effect_api;
 #[cfg(test)]
