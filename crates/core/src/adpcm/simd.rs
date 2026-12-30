@@ -1,4 +1,4 @@
-//! 8 ブロックまとめて復元する SIMD 版。通常版 (`super::scalar`) とビット単位で一致する。
+//! 8 ブロックか 16 ブロックをまとめて復元する SIMD 版。通常版 (`super::scalar`) とビット単位で一致する。
 //!
 //! Base はサンプル間に依存があるので、ブロックをレーンに並べる。上乗せの層は依存がないので、
 //! ブロックごとに 8 サンプルずつ足す。`wide` が NEON / SSE2 に置き換え、それ以外の CPU では
@@ -13,7 +13,7 @@ use wide::{CmpEq, i16x8, i32x8};
 
 use super::*;
 
-/// まとめて復元するブロック数。
+/// 1 組として同時に復元するブロック数 (レーン数)。
 pub(crate) const LANES: usize = 8;
 
 fn word(bytes: &[u8], at: usize) -> i16 {
@@ -54,12 +54,15 @@ fn step(i: u8) -> i16 {
     STEPS.get(i as usize).map_or(0, |&s| s as i16)
 }
 
-/// Base を 8 ブロック復元する。
-pub(crate) fn decode_base8(blocks: &[&[u8; BASE_BYTES]; LANES], out: &mut [Block; LANES]) {
+/// 8 サンプル × 8 ブロックの符号 (上位 2bit, 下位 1bit)。
+type Codes = [(i16x8, i16x8); BLOCK_FRAMES / LANES];
+
+/// Base の 8 ブロックを並べ替え、直前の 2 サンプル `[h1, h2]` と符号に分ける。
+#[inline(always)]
+fn unpack(blocks: &[&[u8; BASE_BYTES]; LANES]) -> ([i16x8; 2], Codes) {
     // Base の 16 語: h1, h2, 制御 × 2, 上位 2bit × 8, 下位 1bit × 4。
-    let [mut h1, mut h2, _, _, a0, a1, a2, a3] = gather(blocks, 0);
+    let [h1, h2, _, _, a0, a1, a2, a3] = gather(blocks, 0);
     let [a4, a5, a6, a7, b0, b1, b2, b3] = gather(blocks, 16);
-    // 8 サンプルごとの (上位 2bit, 下位 1bit)。
     let codes = [
         (a0, b0),
         (a1, b0 >> 8),
@@ -70,32 +73,88 @@ pub(crate) fn decode_base8(blocks: &[&[u8; BASE_BYTES]; LANES], out: &mut [Block
         (a6, b3),
         (a7, b3 >> 8),
     ];
-    let round = i32x8::splat(32);
-    let (one, three, seven) = (i16x8::splat(1), i16x8::splat(3), i16x8::splat(7));
+    ([h1, h2], codes)
+}
+
+/// 1 グループの `[c1, c2, 目盛り, 目盛り × 7]`。
+#[inline(always)]
+fn params(blocks: &[&[u8; BASE_BYTES]; LANES], g: usize) -> [i16x8; 4] {
+    // 無音のレーンは係数も目盛りも 0 にする。同じ計算で 0 になり、分岐が要らない。
+    let (mut c1, mut c2, mut s) = ([0; LANES], [0; LANES], [0; LANES]);
+    for (lane, b) in blocks.iter().enumerate() {
+        [c1[lane], c2[lane], s[lane]] = PARAMS[b[BASE_CTRL + g] as usize];
+    }
+    let s = i16x8::new(s);
+    [i16x8::new(c1), i16x8::new(c2), s, s * SEVEN]
+}
+
+// ループの中で `splat` を呼ぶと、毎回メモリに作る機械語になることがあるので定数にする。
+const ROUND: i32x8 = i32x8::new([32; LANES]);
+const ONE: i16x8 = i16x8::new([1; LANES]);
+const THREE: i16x8 = i16x8::new([3; LANES]);
+const SEVEN: i16x8 = i16x8::new([7; LANES]);
+
+/// 次の 1 サンプル × 8 ブロック。符号は `hi` と `lo` の下位のビットを使う。
+#[inline(always)]
+fn sample([c1, c2, s, bottom]: [i16x8; 4], [h1, h2]: [i16x8; 2], hi: i16x8, lo: i16x8) -> i16x8 {
+    let sum = c1.mul_widen(h1) + c2.mul_widen(h2) + ROUND;
+    let pred = i16x8::from_i32x8_saturate(sum >> 6);
+    // 2q = 上位 2bit << 2 | 下位 1bit << 1
+    let q2 = ((hi & THREE) << 2) | ((lo & ONE) << 1);
+    pred.saturating_add(q2 * s - bottom)
+}
+
+/// `i` 番目の 8 サンプルを、ブロックごとに並べ直して書く。
+#[inline(always)]
+fn store(rows: [i16x8; LANES], out: &mut [Block; LANES], i: usize) {
+    for (out, lane) in out.iter_mut().zip(i16x8::transpose(rows)) {
+        out.as_chunks_mut::<LANES>().0[i] = lane.to_array();
+    }
+}
+
+/// Base を 8 ブロック復元する。
+pub(crate) fn decode_base8(blocks: &[&[u8; BASE_BYTES]; LANES], out: &mut [Block; LANES]) {
+    let (mut h, codes) = unpack(blocks);
     for g in 0..GROUPS {
-        // 無音のレーンは係数も目盛りも 0 にする。同じ計算で 0 になり、分岐が要らない。
-        let (mut c1, mut c2, mut s) = ([0; LANES], [0; LANES], [0; LANES]);
-        for (lane, b) in blocks.iter().enumerate() {
-            [c1[lane], c2[lane], s[lane]] = PARAMS[b[BASE_CTRL + g] as usize];
-        }
-        let (c1, c2, s) = (i16x8::new(c1), i16x8::new(c2), i16x8::new(s));
-        let bottom = s * seven;
+        let p = params(blocks, g);
         for i in [g * 2, g * 2 + 1] {
             let (mut hi, mut lo) = codes[i];
             let mut rows = [i16x8::ZERO; LANES];
             for row in &mut rows {
-                let sum = c1.mul_widen(h1) + c2.mul_widen(h2) + round;
-                let pred = i16x8::from_i32x8_saturate(sum >> 6);
-                // 2q = 上位 2bit << 2 | 下位 1bit << 1
-                let q2 = ((hi & three) << 2) | ((lo & one) << 1);
-                let x = pred.saturating_add(q2 * s - bottom);
+                *row = sample(p, h, hi, lo);
+                h = [*row, h[0]];
                 (hi, lo) = (hi >> 2, lo >> 1);
-                (h2, h1) = (h1, x);
-                *row = x;
             }
-            for (out, lane) in out.iter_mut().zip(i16x8::transpose(rows)) {
-                out.as_chunks_mut::<LANES>().0[i] = lane.to_array();
+            store(rows, out, i);
+        }
+    }
+}
+
+/// Base を 16 ブロック復元する。1 ブロックあたりは [`decode_base8`] より速い。
+///
+/// 各サンプルの計算は 1 つ前のサンプルの結果を待つので、8 ブロックだけだと CPU の演算器が空く。
+/// 2 組を交互に進め、待ち時間にもう 1 組を計算する。組についてのループにすると、rustc の版に
+/// よっては 1 組ずつの順番に戻されるので、2 組を並べて書く。
+pub(crate) fn decode_base16(
+    [blocks_a, blocks_b]: &[[&[u8; BASE_BYTES]; LANES]; 2],
+    [out_a, out_b]: &mut [[Block; LANES]; 2],
+) {
+    let (mut ha, codes_a) = unpack(blocks_a);
+    let (mut hb, codes_b) = unpack(blocks_b);
+    for g in 0..GROUPS {
+        let (pa, pb) = (params(blocks_a, g), params(blocks_b, g));
+        for i in [g * 2, g * 2 + 1] {
+            let ((mut hi_a, mut lo_a), (mut hi_b, mut lo_b)) = (codes_a[i], codes_b[i]);
+            let (mut rows_a, mut rows_b) = ([i16x8::ZERO; LANES], [i16x8::ZERO; LANES]);
+            for (a, b) in rows_a.iter_mut().zip(&mut rows_b) {
+                *a = sample(pa, ha, hi_a, lo_a);
+                *b = sample(pb, hb, hi_b, lo_b);
+                (ha, hb) = ([*a, ha[0]], [*b, hb[0]]);
+                (hi_a, lo_a) = (hi_a >> 2, lo_a >> 1);
+                (hi_b, lo_b) = (hi_b >> 2, lo_b >> 1);
             }
+            store(rows_a, out_a, i);
+            store(rows_b, out_b, i);
         }
     }
 }
