@@ -326,7 +326,7 @@ pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  
 
 ## Unity
 
-現在の `NeziaAudioClip` は、ロード後も元ファイルを `encodedBytes` に持ち続ける。ネイティブ側だけ
+当初の `NeziaAudioClip` は、ロード後も元ファイルを `byte[]` (`encodedBytes`) に持ち続けていた。ネイティブ側だけ
 圧縮しても、WAV 素材では効果が薄い (手元の 24bit WAV の SE 1 件)。
 
 | | managed | ネイティブ | 合計 |
@@ -336,7 +336,7 @@ pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  
 | **インポート時に ADPCM (全層、既定)** | 24 KB | 24 KB | **48 KB** |
 | インポート時に ADPCM (Base + Mid) | 15 KB | 15 KB | 30 KB |
 
-- `NeziaAudioImporter` は、`encodedBytes` に元ファイルの代わりに `NZAD` を入れる。Clip ごとの
+- `NeziaAudioImporter` は、クリップに元ファイルの代わりに `NZAD` を入れる。Clip ごとの
   保持形式の設定は出さない。9 チャンネル以上は元ファイルのまま入れる。ロード経路は同じ `nezia_buffer_load_from_memory`。
 - **含める層をプラットフォームごとに選べる** ようにする (例: モバイルは Base + Mid、PC は High まで)。
   選ばなかった層はビルドに入らない。
@@ -345,7 +345,19 @@ pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  
 - MP3 / Ogg 素材は、ADPCM にすると元ファイルより大きくなる。減るのは展開後のメモリで、
   **ビルドサイズは増える** (全層で i16 の 1/2.13)。Inspector に圧縮後のサイズを出し、長い素材には
   ストリーミングを案内する。
-- managed とネイティブの 2 重持ち自体は残る。解消は別の課題とする。
+- **2 重持ちはしない。** import したバイト列は、クリップに付属する隠れた `TextAsset` で持ち、ビルドでは
+  ネイティブ側へコピーした時点で `Resources.UnloadAsset` で解放する。Editor ではプレイのたびに
+  エンジンを作り直すので残す。`TextAsset` をバイト列から作れる Unity 6 (6000.0) 以降が必要。
+
+  比べた方式 (ダミーデータ 26 個・計 22.2 MB、IL2CPP / macOS、読み込みによる増分)。
+
+  | 方式 | 読み込み後 | ピーク | |
+  |---|---|---|---|
+  | `byte[]` を持ち続ける | 64.6 MB | 64.8 MB | 大きな配列で C# のヒープが約 20 MB 余分に広がる |
+  | `byte[]` を読み込み後に捨てる | 64.0 MB | 64.1 MB | 広がったヒープは OS に戻らない |
+  | `byte[]` を固定してエンジンが直接読む | 42.4 MB | 42.5 MB | ヒープの膨らみが残る |
+  | **`TextAsset` をコピーして解放 (採用)** | 23〜25 MB | 33〜35 MB | |
+  | `TextAsset` をエンジンが直接読む | 22.6 MB | 22.7 MB | `AssetBundle.Unload(true)` で再生中のデータが破棄され、解放済みのメモリを読む |
 
 ## 実測 (試作)
 
