@@ -1,0 +1,91 @@
+# AGENTS.md — NEZIA ENGINE
+
+## プロジェクト概要
+
+NEZIA ENGINE はデータ指向設計によるサウンドミドルウェアライブラリ（Rust）。
+ゲームエンジンやオーサリングツールから利用されることを想定する。
+
+## ビルド・テスト
+
+```bash
+cargo build          # ビルド
+cargo test           # テスト実行
+cargo clippy         # lint
+cargo fmt --check    # フォーマットチェック
+```
+
+- Rust edition: 2024
+- MSRV: 未定（edition 2024 対応版）
+
+## アーキテクチャ
+
+### データ指向設計 — スパースセット方式
+
+すべてのサウンドオブジェクト（バス、Source、エフェクト等）はスパースセットで管理する。
+データはコンポーネント種別ごとに密配列（dense array）に格納し、キャッシュ効率の高い一括処理を行う。
+
+### 二層ID設計
+
+ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造をとる。
+
+#### 論理ID（Hash ID）
+- オーサリングツール側で定義される文字列（例: `"MasterBus"`, `"sfx/explosion"`）をハッシュ化した `u32` 値。
+- JSON 等のアセットデータに紐づく不変の識別子。同じ文字列からは常に同じ値が得られる。
+- 値域が巨大（最大 ~4G）なので、配列インデックスとしては使用できない。
+- 用途: アセット参照、永続化、デバッグ表示。
+
+#### 物理ID（Entity ID）
+- スパースセットが内部で発行する `(index: u32, generation: u32)` の組。
+- `index` は 0 始まりの連番で、密配列への O(1) アクセスに使用する。
+- `generation` はスロット再利用時にインクリメントされ、古いハンドルの無効化検出に使う。
+- ゲーム再起動やオブジェクト再生成で変わり得る一時的な値。
+- 用途: ランタイムでの高速アクセス、ハンドルの有効性検証。
+
+#### ID 間のマッピング
+
+```
+論理ID (Hash ID)  ──→  ソート済み配列 (二分探索)  ──→  物理ID / アセット
+     0x3F8B2A1C                        (index: 5, generation: 2)
+```
+
+- Sound Dictionary (ハッシュ値でソートした配列 + 二分探索) でルックアップする。アセットの読み込み単位で一括登録する。
+- 通常のフレーム処理では物理IDのみを使い、論理 ID の検索は登録時・`PostEvent` 時に限定する。
+- ハッシュは FNV-1a 32bit (ASCII を小文字化してから計算)。Rust / C# / Go で同じ値になること。
+
+## 設計ドキュメント
+
+詳細な設計は `docs/design/{core,daemon,ffi,integration,cli}/` に分離している。実装時に該当領域のドキュメントを読むこと。
+
+- [ECS アーキテクチャ](docs/design/core/ecs.md) — Entity/Component/System の役割定義、命名規則、update() パターン、データ構造の使い分け (ECS / 登録簿 / 任意コンポーネント) とメモリのガードレール
+- [スレッドモデル](docs/design/core/threading.md) — ゲーム / 制御 / サウンドの 3 層 (0.3.x)、リアルタイム制約、経路の振り分けと順序柵
+- [Source ワールド](docs/design/core/source.md) — コンポーネント定義、ピッチ内部表現の設計判断
+- [バスルーティング](docs/design/core/bus.md) — バスの木構造ルーティング、ミキシングフロー、処理順序
+- [3D サウンド](docs/design/core/spatial.md) — 距離減衰・パンニング・リスナー管理・ドップラー効果、2 段階の空間計算・サウンドコーン・ボイス内蔵 LPF (0.3.x)
+- [エミッター](docs/design/core/emitter.md) — 音を出す主体 (0.3.x)。共有 atomic SoA の位置、鳴っているものだけのスパースセット、ライフサイクル
+- [サウンドオブジェクト](docs/design/core/sound-object.md) — Clip / Container の定義を core に (0.3.x)。64 B の ClipDef、定義をサウンドスレッドと共有し再生コマンドは 1 件
+- [DSP パイプライン](docs/design/core/dsp.md) — バス単位エフェクトチェーンの土台、種別別 World 構造、パラメータ更新経路
+- [プロシージャルサウンド (Synth)](docs/design/core/synth.md) — 構想段階。トポロジ固定・パラメータとモードで自由度を出す汎用シンセをサウンドオブジェクトとして。複数フィルタ種類 (Biquad / SVF / Ladder / Comb)、stage-major の SoA 処理
+- [意図マクロ (Intent Macro)](docs/design/core/intent-macro.md) — アルゴリズム非依存エフェクト選択 (柱2)。amount 1 軸が curve 経由で複数 param を協調、メインスレッドで既存エフェクト層に展開
+- [ストリーミング再生](docs/design/core/streaming.md) — 長尺 BGM のストリーミング再生、ミラーバッファ方式 SPSC リング、DoD 維持戦略
+- [圧縮保持と Audio LOD (層つき ADPCM)](docs/design/core/adpcm.md) — 静的バッファを Base 3bit + Mid 1bit + High 2bit の上乗せ層で保持 (0.3.x)。64 フレーム独立ブロックを全ボイスぶんまとめて SIMD 展開、出力に出るノイズの大きさで使う層を選び、連続的にフェード
+- [Mixer Snapshot](docs/design/core/snapshot.md) — ミキサーパラメータの宣言的 Snapshot とクロスフェード補間 (Phase 3-2)
+- [Send / Sidechain Ducking](docs/design/core/send.md) — バス間副ルート (DAG 化) と Sidechain 駆動 Compressor (Phase 3-3)
+- [PlayScheduled](docs/design/core/scheduling.md) — サンプル精度の予約再生 (Phase 3-4、`SourceState::Scheduled` + サブ callback offset)
+- [Container (Random / Switch / Sequence)](docs/design/core/container.md) — Random (実装済み)、Switch Group (Switch と State を統合) / Sequence (Step・Continuous) は 0.3.x
+- [Event 層](docs/design/core/event.md) — Event (アクションのリスト) / Playing / 時刻付きアクション (0.3.x)。遅延は DSP フレームでサウンドスレッドが実行
+- [Sound Dictionary](docs/design/core/dictionary.md) — 論理 ID (FNV-1a 32bit、小文字化) → Event / サウンドオブジェクト。ソート済み配列 + 二分探索 (0.3.x)
+- [マスター出力キャプチャ](docs/design/core/capture.md) — Unity Recorder 等向けの master post-fader PCM タップ (lock-free SPSC + DSP クロック)
+- [Notification](docs/design/core/notification.md) — エンジンからの通知。状態共有 (ビットセット) + 小リング、FFI は一括コピー、コールバックの振り分けはラッパー (0.3.x)
+- [統合戦略](docs/design/integration/CONCEPT.md) — エンジン標準サウンド API（Unity AudioSource / UE AudioComponent 等）とのドロップイン互換方針
+- [nezia-cli コンセプト](docs/design/cli/CONCEPT.md) — daemon の front door となる Go 製 CLI。AIエージェント特化 + エディタ拡張フレンドリー（Process 起動 + stdout 1 行 JSON、gRPC は cli↔daemon に閉じる）
+
+## コーディング規約
+
+- `unsafe` は音声バッファ操作など性能上不可避な箇所に限定し、必ず `// SAFETY:` コメントを付ける。
+- パブリック API には `#[must_use]` を適切に付与する。
+- エラー処理は `Result` を返す。`unwrap()` / `expect()` はテストコードに限定する。
+
+## 作業の進め方
+
+- 数分以上かかる処理（ベンチ、CI 待ちなど）は、開始時に内容・件数・所要時間の目安を伝える。待機、停止、エラーになったら、聞かれる前に理由を報告する。
+- 設計や最適化を提案する前に、該当する設計ドキュメントと `docs/design/core/ecs.md` の「メモリのガードレール」を確認する。方針に反する案は、反する点を明記し、方針を守る代案も示す。
