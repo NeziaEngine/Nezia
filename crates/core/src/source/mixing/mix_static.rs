@@ -13,8 +13,8 @@ pub(super) fn mix_static(
     samples: &[f32],
     src_channels: usize,
     src_frame_count: usize,
-    initial_offset: f32,
-    advance: f32,
+    initial_offset: f64,
+    advance: f64,
     looping: bool,
     left_gain: f32,
     right_gain: f32,
@@ -27,8 +27,8 @@ pub(super) fn mix_static(
     effect_world: &EffectWorld,
     effect_worlds: &mut EffectWorlds,
     send_outputs: &[SendOutput],
-) -> f32 {
-    let frame_count_f = src_frame_count as f32;
+) -> f64 {
+    let frame_count_f = src_frame_count as f64;
     let mut offset = initial_offset;
 
     // Send が貼られていれば pre-chain 有無に関わらず mono_scratch 経由で書き出す。
@@ -52,7 +52,7 @@ pub(super) fn mix_static(
                 }
                 break;
             }
-            let frac = local_offset - local_offset.floor();
+            let frac = (local_offset - local_offset.floor()) as f32;
             let idx1 = if looping {
                 (frame_idx + 1) % src_frame_count
             } else {
@@ -113,7 +113,7 @@ pub(super) fn mix_static(
             if frame_idx >= src_frame_count {
                 break;
             }
-            let frac = offset - offset.floor();
+            let frac = (offset - offset.floor()) as f32;
             let idx0 = frame_idx;
             let idx1 = if looping {
                 (idx0 + 1) % src_frame_count

@@ -24,6 +24,8 @@
 
 mod mix_static;
 mod mix_streaming;
+#[cfg(test)]
+mod position_tests;
 mod scheduled;
 mod send_route;
 
@@ -122,8 +124,8 @@ impl SourceMixingSystem {
             let pitch = world.pitch[source_i];
             // SP-10: Doppler ピッチ倍率を再生レートに反映する。
             let doppler = spatial.doppler_pitches[source_i];
-            let rate_ratio = audio_buf.sample_rate as f32 / device_sample_rate;
-            let advance = pitch * doppler * rate_ratio;
+            let rate_ratio = f64::from(audio_buf.sample_rate) / f64::from(device_sample_rate);
+            let advance = f64::from(pitch) * f64::from(doppler) * rate_ratio;
 
             // Voice Virtualization: 仮想ボイスは sample_offset だけ前進してミキシングをスキップ。
             // streaming は frame_count=0 (worker 管理) のため looping wrap は適用されない。
@@ -132,9 +134,9 @@ impl SourceMixingSystem {
                 // 落ちた瞬間も「鳴っていない frame 数」だけ前進させる必要がある。
                 let sub = start_offset_scratch.get(source_i).copied().unwrap_or(0) as usize;
                 let virt_frames = (sample_count / device_channels.max(1)).saturating_sub(sub);
-                let frames_advanced = advance * virt_frames as f32;
+                let frames_advanced = advance * virt_frames as f64;
                 let mut offset = world.sample_offset[source_i] + frames_advanced;
-                let frame_count_f = audio_buf.frame_count() as f32;
+                let frame_count_f = audio_buf.frame_count() as f64;
                 if world.looping[source_i] && frame_count_f > 0.0 {
                     offset = offset.rem_euclid(frame_count_f);
                 }
@@ -244,7 +246,7 @@ impl SourceMixingSystem {
                 let consumed = mix_streaming(
                     stream,
                     src_channels,
-                    advance,
+                    advance as f32,
                     left_gain,
                     right_gain,
                     bus_buf,
@@ -258,7 +260,7 @@ impl SourceMixingSystem {
                     send_outputs_slice,
                 );
                 // streaming の sample_offset は累積消費フレーム数 (file-frame ではない)。
-                world.sample_offset[source_i] += consumed as f32;
+                world.sample_offset[source_i] += consumed as f64;
             }
         }
     }

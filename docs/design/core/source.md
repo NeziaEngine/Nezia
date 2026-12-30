@@ -49,7 +49,7 @@ spawn 時は `Playing` で初期化される。
 |---|---|---|
 | `vol` | `f32` | 音量（0.0〜1.0） |
 | `pitch` | `f32` | ピッチ倍率（1.0 = 原音） |
-| `sample_offset` | `f32` | サンプル単位の再生位置 |
+| `sample_offset` | `f64` | サンプル単位の再生位置 (`f32` では長い音の後ろで 1 フレーム未満の前進が丸められる) |
 | `audio_buffer_index` | `u32` | 再生する AudioBuffer のインデックス |
 | `priority` | `u8` | Voice Virtualization 用優先度。**高いほど高優先**、既定値 128 |
 
