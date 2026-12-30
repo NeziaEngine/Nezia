@@ -24,11 +24,10 @@ impl BusSystem {
         let sample_count = sample_count.min(MAX_MIX_BUFFER_SIZE);
         let master_dense = world.resolve(world.master_entity()).unwrap_or(0);
 
-        // process_order をコピーして world.mix_buffer の可変借用と干渉しないようにする。
-        let order: Vec<u32> = world.process_order.clone();
-
-        for &d in &order {
-            let d = d as usize;
+        // 処理中に mix_buffer を書き換えるので、処理順は借用せず 1 件ずつ番号で読む
+        // (コピーするとコールバックのたびに確保が起きる)。
+        for i in 0..world.process_order.len() {
+            let d = world.process_order[i] as usize;
             let start = d * MAX_MIX_BUFFER_SIZE;
 
             // Pre-Fader chain (空ならスキップ)。

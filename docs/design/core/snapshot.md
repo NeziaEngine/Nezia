@@ -222,6 +222,16 @@ gain の時間変化と muted の bool 変化が **完了 timing で揃う** た
 ## DoD 観点
 
 - **`ActiveSnapshot` は SoA**: 各エントリ種別ごとに `Vec<...>` を並列保持し、callback ごとに順に lerp。L1 親和的。
+- **事前確保**: `ActiveSnapshot` は、同時に有効になりうるエントリの最大数ぶんを初期化時に確保する。
+  Snapshot の登録側には件数の上限がないが、同じ対象は 1 回しか入らず、消えた対象は適用時に除くので、
+  これで足りる。既定設定で約 30 KB。
+
+  | 種別 | 最大件数 | 1 件 | 既定 (バス 32 本) |
+  |---|---|---|---|
+  | バスゲイン | `max_buses` | 16 B | 512 B |
+  | バスミュート | `max_buses` | 10 B | 320 B |
+  | Send | `MAX_SENDS` (128) | 16 B | 2,048 B |
+  | エフェクト | `MAX_EFFECTS` (256) × `MAX_PARAMS_PER_EFFECT` (6) | 18 B | 27,648 B |
 - **エントリが空のときコストゼロ**: `is_active()` が false なら `tick_snapshot_interpolation` を呼ばない。snapshot 未使用時の overhead は `is_active()` 1 命令のみ。
 - **apply は cold path**: 現在値のキャプチャは apply 時に 1 度だけ。callback ごとの hot path は、フェード中のエントリの ID を O(1) で引いて書くだけ (エントリ数は Snapshot に書いた項目の数で、ボイス数には比例しない)。
 - **ロックフリー**: `Arc<ArcSwap<...>>` の load は lock-free atomic (1 命令)。registry destroy は ActiveSnapshot に影響しない。

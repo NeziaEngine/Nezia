@@ -100,6 +100,10 @@ pub(super) fn apply_snapshot(
             }
             _ => continue,
         };
+        // 種別にないパラメータ番号を大量に指定されても、事前確保の範囲を超えない。
+        if active.effect_kind.len() == active.effect_kind.capacity() {
+            break;
+        }
         active.effect_kind.push(entry.kind);
         active.effect_id.push(entry.effect);
         active.effect_param.push(entry.param);

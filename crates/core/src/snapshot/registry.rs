@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
+use crate::published::Published;
+
 use super::world::Snapshot;
 
 /// 同時に保持できる Snapshot の最大数。
@@ -29,7 +31,7 @@ struct SnapshotSlot {
 pub struct SnapshotRegistry {
     slots: Vec<SnapshotSlot>,
     snapshots: Vec<Option<Arc<Snapshot>>>,
-    shared: Arc<ArcSwap<Vec<Option<Arc<Snapshot>>>>>,
+    shared: Published<Vec<Option<Arc<Snapshot>>>>,
     free_list: Vec<u32>,
     next_index: u32,
 }
@@ -39,7 +41,7 @@ impl SnapshotRegistry {
         Self {
             slots: Vec::with_capacity(MAX_SNAPSHOTS),
             snapshots: Vec::with_capacity(MAX_SNAPSHOTS),
-            shared,
+            shared: Published::new(shared),
             free_list: Vec::new(),
             next_index: 0,
         }
@@ -119,8 +121,13 @@ impl SnapshotRegistry {
         }
     }
 
-    fn sync_shared(&self) {
-        self.shared.store(Arc::new(self.snapshots.clone()));
+    fn sync_shared(&mut self) {
+        self.shared.publish(self.snapshots.clone());
+    }
+
+    /// 差し替えた古い表のうち、読み終わったものを解放する (`pump()` から呼ぶ)。
+    pub(crate) fn collect_garbage(&mut self) {
+        self.shared.collect_garbage();
     }
 }
 

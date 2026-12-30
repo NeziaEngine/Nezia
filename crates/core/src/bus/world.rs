@@ -87,7 +87,7 @@ impl BusWorld {
 
         // マスターバスを entity_index=0 で挿入。output_bus_dense=0（自己参照）。
         world.insert_components(1.0, 0);
-        world.entities.alloc_at_index(0);
+        world.entities.alloc_with_id(master_entity);
         // 初期 process_order: マスターバスのみ（dense index 0）。
         world.process_order.push(0);
 
@@ -160,10 +160,10 @@ impl BusWorld {
     /// `MAX_BUSES` に達している場合は `false` を返す。
     pub fn spawn_with_id(&mut self, id: EntityId, params: BusComponent) -> bool {
         self.insert_components(params.gain, params.output_bus_dense);
-        let Some((_id, _dense)) = self.entities.alloc_at_index(id.index) else {
+        if self.entities.alloc_with_id(id).is_none() {
             self.pop_components();
             return false;
-        };
+        }
         true
     }
 

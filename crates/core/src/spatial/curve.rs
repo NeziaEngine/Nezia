@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
+use crate::published::Published;
+
 /// カーブの LUT サンプル数 (固定)。
 pub const CURVE_SAMPLES: usize = 64;
 
@@ -91,7 +93,7 @@ impl AttenuationCurve {
 pub struct CurveRegistry {
     slots: Vec<CurveSlot>,
     curves: Vec<Option<Arc<AttenuationCurve>>>,
-    shared: Arc<ArcSwap<Vec<Option<Arc<AttenuationCurve>>>>>,
+    shared: Published<Vec<Option<Arc<AttenuationCurve>>>>,
     free_list: Vec<u32>,
     next_index: u32,
 }
@@ -107,7 +109,7 @@ impl CurveRegistry {
         Self {
             slots: Vec::with_capacity(MAX_CURVES),
             curves: Vec::with_capacity(MAX_CURVES),
-            shared,
+            shared: Published::new(shared),
             free_list: Vec::new(),
             next_index: 0,
         }
@@ -183,8 +185,13 @@ impl CurveRegistry {
         }
     }
 
-    fn sync_shared(&self) {
-        self.shared.store(Arc::new(self.curves.clone()));
+    fn sync_shared(&mut self) {
+        self.shared.publish(self.curves.clone());
+    }
+
+    /// 差し替えた古い表のうち、読み終わったものを解放する (`pump()` から呼ぶ)。
+    pub(crate) fn collect_garbage(&mut self) {
+        self.shared.collect_garbage();
     }
 }
 

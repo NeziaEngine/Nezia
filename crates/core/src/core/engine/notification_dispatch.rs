@@ -84,8 +84,12 @@ impl EngineCore {
         let release = std::sync::Arc::clone(&self.emitter_release);
         release.drain(|slot| self.emitters.free_slot(slot));
 
-        // 1.6 差し替えで不要になった古い Clip 定義表を解放する (猶予を過ぎたもの)。
+        // 1.6 差し替えで不要になった古い表 (Clip の定義・音源・カーブ・Snapshot) のうち、
+        //     サウンドスレッドが読み終わったものを解放する。
         self.sound_objects.collect_garbage();
+        self.buffer_pool.collect_garbage();
+        self.curve_registry.collect_garbage();
+        self.snapshot_registry.collect_garbage();
 
         // 2. サウンドスレッドからの低頻度通知 (小リング)。積んだ後に購読をやめた分はここで捨てる。
         while let Some(n) = self.notification_consumer.try_pop() {

@@ -4,8 +4,8 @@
 //! - `ActiveSnapshot`: ミュータブル。サウンドスレッドが保持する進行中の補間状態。
 //!   `Snapshot` を apply 時に展開し、各エントリの対象の ID と from / to を持つ。
 
-use crate::bus::SendId;
-use crate::effect::EffectId;
+use crate::bus::{MAX_SENDS, SendId};
+use crate::effect::{EffectId, MAX_EFFECTS, MAX_PARAMS_PER_EFFECT};
 use crate::entity::EntityId;
 
 /// Snapshot に含めるエフェクト種別 (DSP モジュールの `EffectKind` と 1:1)。
@@ -139,26 +139,51 @@ pub struct ActiveSnapshot {
 }
 
 impl ActiveSnapshot {
-    pub fn new() -> Self {
+    /// 同時に有効になりうるエントリの最大数ぶんを確保する。適用はサウンドスレッドで行うので、
+    /// 以後は伸ばさない。
+    ///
+    /// 1 つの Snapshot に同じ対象は 1 回しか入らず (`SnapshotBuilder` が上書きする)、消えた対象は
+    /// 適用時に除くので、バス・Send・エフェクトの上限で足りる。
+    pub fn with_capacity(max_buses: usize) -> Self {
+        let params = MAX_EFFECTS * MAX_PARAMS_PER_EFFECT;
         Self {
-            bus_gain_id: Vec::new(),
-            bus_gain_from: Vec::new(),
-            bus_gain_to: Vec::new(),
-            bus_muted_id: Vec::new(),
-            bus_muted_to: Vec::new(),
-            bus_muted_applied: Vec::new(),
-            effect_kind: Vec::new(),
-            effect_id: Vec::new(),
-            effect_param: Vec::new(),
-            effect_from: Vec::new(),
-            effect_to: Vec::new(),
-            send_gain_id: Vec::new(),
-            send_gain_from: Vec::new(),
-            send_gain_to: Vec::new(),
+            bus_gain_id: Vec::with_capacity(max_buses),
+            bus_gain_from: Vec::with_capacity(max_buses),
+            bus_gain_to: Vec::with_capacity(max_buses),
+            bus_muted_id: Vec::with_capacity(max_buses),
+            bus_muted_to: Vec::with_capacity(max_buses),
+            bus_muted_applied: Vec::with_capacity(max_buses),
+            effect_kind: Vec::with_capacity(params),
+            effect_id: Vec::with_capacity(params),
+            effect_param: Vec::with_capacity(params),
+            effect_from: Vec::with_capacity(params),
+            effect_to: Vec::with_capacity(params),
+            send_gain_id: Vec::with_capacity(MAX_SENDS),
+            send_gain_from: Vec::with_capacity(MAX_SENDS),
+            send_gain_to: Vec::with_capacity(MAX_SENDS),
             fade_total_samples: 0,
             fade_remaining_samples: 0,
             completion: None,
         }
+    }
+
+    /// 確保済みのバイト数。
+    pub(crate) fn memory_bytes(&self) -> usize {
+        use crate::memory::vec_cap_bytes;
+        vec_cap_bytes(&self.bus_gain_id)
+            + vec_cap_bytes(&self.bus_gain_from)
+            + vec_cap_bytes(&self.bus_gain_to)
+            + vec_cap_bytes(&self.bus_muted_id)
+            + vec_cap_bytes(&self.bus_muted_to)
+            + vec_cap_bytes(&self.bus_muted_applied)
+            + vec_cap_bytes(&self.effect_kind)
+            + vec_cap_bytes(&self.effect_id)
+            + vec_cap_bytes(&self.effect_param)
+            + vec_cap_bytes(&self.effect_from)
+            + vec_cap_bytes(&self.effect_to)
+            + vec_cap_bytes(&self.send_gain_id)
+            + vec_cap_bytes(&self.send_gain_from)
+            + vec_cap_bytes(&self.send_gain_to)
     }
 
     /// 進行中の補間があれば true。
@@ -203,12 +228,6 @@ impl ActiveSnapshot {
     }
 }
 
-impl Default for ActiveSnapshot {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,7 +243,7 @@ mod tests {
 
     #[test]
     fn is_active_false_on_empty_snapshot() {
-        let active = ActiveSnapshot::new();
+        let active = ActiveSnapshot::with_capacity(4);
         assert!(!active.is_active());
     }
 
@@ -232,7 +251,7 @@ mod tests {
     fn is_active_true_with_bus_gain_entry_even_fade_zero() {
         // fade=0 即時適用ケース: fade_remaining=0 だが bus_gain エントリがあれば
         // tick が呼ばれる必要がある。
-        let mut active = ActiveSnapshot::new();
+        let mut active = ActiveSnapshot::with_capacity(4);
         active.bus_gain_id.push(BUS);
         active.bus_gain_from.push(1.0);
         active.bus_gain_to.push(0.5);
@@ -242,7 +261,7 @@ mod tests {
 
     #[test]
     fn is_active_true_with_effect_param_entry_even_fade_zero() {
-        let mut active = ActiveSnapshot::new();
+        let mut active = ActiveSnapshot::with_capacity(4);
         active.effect_kind.push(SnapshotEffectKind::Lpf);
         active.effect_id.push(FX);
         active.effect_param.push(0);
@@ -253,7 +272,7 @@ mod tests {
 
     #[test]
     fn is_active_true_during_fade() {
-        let mut active = ActiveSnapshot::new();
+        let mut active = ActiveSnapshot::with_capacity(4);
         active.fade_total_samples = 100;
         active.fade_remaining_samples = 50;
         assert!(active.is_active());
@@ -261,7 +280,7 @@ mod tests {
 
     #[test]
     fn is_active_false_after_clear() {
-        let mut active = ActiveSnapshot::new();
+        let mut active = ActiveSnapshot::with_capacity(4);
         active.bus_gain_id.push(BUS);
         active.bus_gain_from.push(1.0);
         active.bus_gain_to.push(0.5);
@@ -273,7 +292,7 @@ mod tests {
 
     #[test]
     fn is_active_true_with_pending_bool() {
-        let mut active = ActiveSnapshot::new();
+        let mut active = ActiveSnapshot::with_capacity(4);
         active.bus_muted_id.push(BUS);
         active.bus_muted_to.push(true);
         active.bus_muted_applied.push(false);

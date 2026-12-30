@@ -27,6 +27,8 @@ mod notification_dispatch;
 mod playing_api;
 mod profiler;
 mod profiler_api;
+#[cfg(test)]
+mod rt_alloc_tests;
 mod send_alloc;
 mod send_api;
 #[cfg(test)]
@@ -397,7 +399,9 @@ impl EngineCore {
             config.audio_lod_noise_db,
             device_sample_rate,
         ));
+        let active_snapshot = crate::snapshot::ActiveSnapshot::with_capacity(config.max_buses);
         let audio_thread_static_bytes = (direct_scratch_bytes
+            + active_snapshot.memory_bytes()
             + voice_state_scratch_bytes
             + adpcm.memory_bytes()
             + bus_world.memory_bytes()
@@ -437,6 +441,7 @@ impl EngineCore {
             shared_curves_clone,
             sound_object_reader,
             shared_snapshots_clone,
+            active_snapshot,
             live_params_audio,
             master_bus_id,
             device_sample_rate,

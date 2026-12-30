@@ -21,8 +21,13 @@ pub(crate) struct SendEdge {
 pub struct BusRoutingMirror {
     /// マスターバスの EntityId。
     pub master_bus_id: EntityId,
-    /// 次に発行する entity_index（単調増加）。
-    pub next_index: u32,
+    /// まだ一度も使っていない entity_index の先頭。
+    next_index: u32,
+    /// 削除して空いた entity_index。先に使い回し、番号がバスの上限を超えないようにする
+    /// (サウンドスレッドのスパースセットは上限ぶんしか確保していない)。
+    free_list: Vec<u32>,
+    /// bus entity_index → 世代。削除のたびに 1 増やし、古い ID が新しいバスに当たらないようにする。
+    generation: Vec<u32>,
     /// bus entity_index → 親バスの entity_index。マスターバスは自己参照。
     routing: Vec<Option<u32>>,
     /// bus entity_index → 密配列インデックス。
@@ -49,6 +54,8 @@ impl BusRoutingMirror {
         Self {
             master_bus_id: master_id,
             next_index: master_id.index + 1,
+            free_list: Vec::new(),
+            generation: vec![0; master_idx + 1],
             routing,
             entity_to_dense,
             dense_to_entity: vec![master_id.index],
@@ -56,8 +63,25 @@ impl BusRoutingMirror {
         }
     }
 
-    /// バスの EntityId を密配列インデックスに解決する。
+    /// 新しいバスの ID を発行する。続けて `insert` で登録すること。
+    pub fn alloc_id(&mut self) -> EntityId {
+        let index = self.free_list.pop().unwrap_or_else(|| {
+            let i = self.next_index;
+            self.next_index += 1;
+            i
+        });
+        self.ensure_capacity(index as usize);
+        EntityId {
+            index,
+            generation: self.generation[index as usize],
+        }
+    }
+
+    /// バスの EntityId を密配列インデックスに解決する。削除済みのバスの ID は `None`。
     pub fn resolve_dense(&self, id: EntityId) -> Option<u32> {
+        if *self.generation.get(id.index as usize)? != id.generation {
+            return None;
+        }
         self.entity_to_dense
             .get(id.index as usize)?
             .as_ref()
@@ -73,6 +97,8 @@ impl BusRoutingMirror {
     pub(crate) fn memory_bytes(&self) -> usize {
         use crate::memory::vec_cap_bytes;
         vec_cap_bytes(&self.routing)
+            + vec_cap_bytes(&self.free_list)
+            + vec_cap_bytes(&self.generation)
             + vec_cap_bytes(&self.entity_to_dense)
             + vec_cap_bytes(&self.dense_to_entity)
             + vec_cap_bytes(&self.sends)
@@ -83,6 +109,7 @@ impl BusRoutingMirror {
         if index >= self.routing.len() {
             self.routing.resize(index + 1, None);
             self.entity_to_dense.resize(index + 1, None);
+            self.generation.resize(index + 1, 0);
         }
     }
 
@@ -140,6 +167,10 @@ impl BusRoutingMirror {
         // 4. 削除対象自体のマッピングをクリア。
         self.routing[idx] = None;
         self.entity_to_dense[idx] = None;
+
+        // 5. 番号を返す。
+        self.generation[idx] = self.generation[idx].wrapping_add(1);
+        self.free_list.push(entity_index);
 
         freed
     }

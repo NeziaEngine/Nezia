@@ -167,6 +167,7 @@ impl AudioThread {
         shared_curves: Arc<ArcSwap<Vec<Option<Arc<AttenuationCurve>>>>>,
         sound_objects: crate::sound_object::SoundObjectReader,
         shared_snapshots: Arc<ArcSwap<Vec<Option<Arc<crate::snapshot::Snapshot>>>>>,
+        active_snapshot: crate::snapshot::ActiveSnapshot,
         live_params: Arc<SourceLiveParams>,
         master_bus_id: EntityId,
         device_sample_rate: f32,
@@ -216,7 +217,7 @@ impl AudioThread {
             shared_curves,
             sound_objects,
             shared_snapshots,
-            active_snapshot: crate::snapshot::ActiveSnapshot::new(),
+            active_snapshot,
             live_params,
             master_bus_id,
             device_sample_rate,
@@ -251,6 +252,13 @@ impl AudioThread {
 
     /// cpal のコールバック 1 回分の処理。
     pub(in crate::core::engine) fn process(&mut self, data: &mut [f32]) {
+        // 以下で確保・解放をしたらテストを失敗させる。`arc-swap` だけは、スレッドごとに最初の
+        // `load()` で管理用のノードを 1 個確保するので、検査の前に済ませる。
+        #[cfg(test)]
+        let _no_alloc = {
+            drop(self.shared_buffers.load());
+            crate::rt_check::NoAllocGuard::new()
+        };
         let sample_count = data.len();
         // ベンチマーク用に DSP 処理時間を計測。Instant::now() は macOS / Linux /
         // Windows いずれもナノ秒精度の vDSO 経由で <50 ns のオーバヘッド。

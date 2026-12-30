@@ -56,14 +56,16 @@ const CONTROL_STACK_BYTES: usize = 256 * 1024;
 /// (同期モードでは `poll_notifications()` / `update()`、非同期モードでは制御スレッド) が
 /// 呼んだ順に解決してサウンドスレッドへ送る。
 pub struct SoundEngine {
+    /// cpal のストリームハンドル。Drop 時に再生が停止される (スレッドをまたげないのでここで持つ)。
+    /// フィールドは上から順に破棄される。サウンドスレッドを止めてから `core` を片付けるため、
+    /// 先頭に置く。
+    _stream: Stream,
     core: Arc<Mutex<EngineCore>>,
     profiler: Arc<Mutex<ProfilerHost>>,
     /// 非同期モードの制御スレッド (同期モードでは `None`)。
     control: Option<ControlThread>,
     /// `poll_notifications()` が取り出した通知 (確保は制御側の `outbox` と入れ替えて再利用)。
     inbox: Vec<Notification>,
-    /// cpal のストリームハンドル。Drop 時に再生が停止される (スレッドをまたげないのでここで持つ)。
-    _stream: Stream,
 }
 
 struct ControlThread {

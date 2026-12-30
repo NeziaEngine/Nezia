@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
+use crate::published::Published;
+
 use crate::audio::AudioBuffer;
 use crate::streaming::{StreamCmd, StreamingHandle};
 
@@ -33,7 +35,7 @@ pub struct BufferId {
 pub struct AudioBufferPool {
     slots: Vec<BufferSlot>,
     buffers: Vec<Option<Arc<AudioBuffer>>>,
-    shared: Arc<ArcSwap<Vec<Option<Arc<AudioBuffer>>>>>,
+    shared: Published<Vec<Option<Arc<AudioBuffer>>>>,
     /// streaming スロットの worker handle (index = buffer slot index)。
     /// 静的バッファのスロットは None。`unload` 時に worker を join する。
     streaming_handles: Vec<Option<StreamingHandle>>,
@@ -52,7 +54,7 @@ impl AudioBufferPool {
         Self {
             slots: Vec::with_capacity(MAX_BUFFERS),
             buffers: Vec::with_capacity(MAX_BUFFERS),
-            shared,
+            shared: Published::new(shared),
             streaming_handles: Vec::with_capacity(MAX_BUFFERS),
             free_list: Vec::new(),
             next_index: 0,
@@ -213,7 +215,12 @@ impl AudioBufferPool {
         }
     }
 
-    fn sync_shared(&self) {
-        self.shared.store(Arc::new(self.buffers.clone()));
+    fn sync_shared(&mut self) {
+        self.shared.publish(self.buffers.clone());
+    }
+
+    /// 差し替えた古い表のうち、読み終わったものを解放する (`pump()` から呼ぶ)。
+    pub(crate) fn collect_garbage(&mut self) {
+        self.shared.collect_garbage();
     }
 }

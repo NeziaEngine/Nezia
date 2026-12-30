@@ -81,13 +81,16 @@ impl VoiceVirtualizer {
                 let gain_avg = 0.5 * (left_gains[i] + right_gains[i]);
                 let priority_weight = priorities[i] as f32 / 255.0;
                 let audibility = vols[i] * gain_avg.abs() * priority_weight;
+                // NaN が混ざると順序が決まらず、ソートが panic しうる。無音として扱う。
+                let audibility = if audibility.is_nan() { 0.0 } else { audibility };
                 self.scores.push((audibility, i as u32));
             }
         }
 
-        // 降順ソート。NaN は 0.0 として扱う (NaN を含むスコアは末尾に来るが致命傷ではない)。
+        // 降順ソート。安定ソート (`sort_by`) は件数が多いと作業メモリを確保するので使わない。同点は番号の
+        // 小さい順にして、コールバックごとに入れ替わらないようにする。
         self.scores
-            .sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
 
         // state 配列のスナップショットを取得 (可変借用前に読み取る)。
         self.state_snap.clear();
