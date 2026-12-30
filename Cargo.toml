@@ -12,3 +12,7 @@ edition = "2024"
 license = "MIT"
 authors = ["Atsuya Kaido <kaido_atsuya@atsuatsu.dev>"]
 repository = "https://github.com/NeziaEngine/Nezia"
+
+[workspace.lints.clippy]
+# 禁止するメソッドは clippy.toml に書き、対象のファイルだけで有効にする。
+disallowed_methods = "allow"

@@ -7,6 +7,8 @@
 //! Base の展開では `array::map` を使わず、`for` で書く。`map` の中身が別の関数に切り出されると、
 //! レーンの値をメモリ経由で渡すことになって遅い (埋め込まれるかは rustc の版による)。
 
+#![deny(clippy::disallowed_methods)]
+
 use wide::{CmpEq, i16x8, i32x8};
 
 use super::*;
