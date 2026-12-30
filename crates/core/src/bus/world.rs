@@ -228,6 +228,18 @@ impl BusWorld {
         self.sends
             .remap_destinations_after_swap(SendDestKind::Bus, dense_u32, last_u32, 0);
 
+        // 5. 処理順からも外す。新しい処理順は別のコマンドで届くので、その前にコールバックが
+        //    入ると、消えたバスの番号を読んでしまう。残りのバスの前後関係は変わらない。
+        self.process_order.retain_mut(|d| {
+            if *d == dense_u32 {
+                return false;
+            }
+            if *d == last_u32 {
+                *d = dense_u32;
+            }
+            true
+        });
+
         true
     }
 

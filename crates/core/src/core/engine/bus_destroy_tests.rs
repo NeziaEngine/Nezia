@@ -5,6 +5,7 @@
 //! 素材は一定値 1.0 なので、出力の値がそのまま経路のゲインの積になる。
 
 use crate::bus::SendPosition;
+use crate::command::Command;
 use crate::config::EngineConfig;
 use crate::effect::{EffectKind, EffectPosition, EffectTarget, ReverbParam};
 use crate::entity::EntityId;
@@ -161,6 +162,28 @@ fn buses_can_be_created_and_destroyed_many_times() {
         assert!(r.core.stop_all());
         r.level();
         assert!(r.core.destroy_bus(bus));
+    }
+}
+
+/// 「バスの削除」と「処理順の更新」は別のコマンドなので、間にコールバックが入ることがある。
+#[test]
+fn a_callback_between_the_removal_and_the_new_order_is_safe() {
+    let mut r = Rig::new();
+    let removed = r.bus(1.0);
+    let parent = r.bus(0.5);
+    let child = r.core.create_bus_routed(0.5, parent).unwrap();
+    r.play(child, 0.5, None);
+    r.assert_level(0.125);
+    for (bus, want) in [(removed, 0.125), (parent, 0.25), (child, 0.5)] {
+        assert!(r.core.destroy_bus(bus));
+        // 処理順の更新だけ、まだ届いていないことにする。
+        let request = r.core.control.frame.pop().unwrap();
+        let order = r.core.control.commands.pop().unwrap();
+        assert!(matches!(order, Command::UpdateProcessOrder { .. }));
+        r.assert_level(want);
+        r.core.control.frame.push(request);
+        r.core.control.commands.push(order);
+        r.assert_level(want);
     }
 }
 
