@@ -813,8 +813,8 @@ impl AudioThread {
 
     /// 直接経路の停止・一時停止を当てる (コマンドの取り込みの直後に 1 回)。
     ///
-    /// - 停止: 取り出した対象のボイスを `frame` から止める (フェードは対象ごと)。エミッターの
-    ///   停止は、その停止より前に呼ばれた再生 (順序柵) だけ。未実行の時刻付きアクションも同様に捨てる。
+    /// - 停止: 取り出した対象のボイスを `frame` から止める (フェードは対象ごと)。
+    ///   どちらの停止も、その停止より前に呼ばれた再生 (順序柵) だけ。未実行の時刻付きアクションも同様に捨てる。
     /// - 一時停止: 書き換えられた対象のボイスに、そのときの状態 (エミッターか Playing の
     ///   どちらかが一時停止中なら一時停止) を当てる。予約中のボイスは対象外。
     fn apply_direct(&mut self, frame: u64) {
@@ -835,7 +835,12 @@ impl AudioThread {
         for (d, &e) in emitters.iter().enumerate().take(self.source_world.len()) {
             let p = self.source_world.playings()[d];
             let fence = self.source_world.fences()[d];
-            if stop_p && bit(&self.stop_playing_bits, p) {
+            // Playing にも順序柵が要る: 鳴り終わった Playing への停止は、スロットが次の再生に
+            // 使い回された後で届くことがある。
+            if stop_p
+                && bit(&self.stop_playing_bits, p)
+                && seq_before(fence, direct.playings.stop_seq(p))
+            {
                 let fade = direct.playings.stop_fade(p);
                 self.source_world.schedule_stop(d, frame, fade);
                 continue;
@@ -868,6 +873,7 @@ impl AudioThread {
             self.timed_actions.cancel_stopped(
                 &self.stop_playing_bits,
                 &self.stop_emitter_bits,
+                |p| direct.playings.stop_seq(p),
                 |e| direct.emitters.stop_seq(e),
                 |a| shared.mark_done(a.playing),
             );
