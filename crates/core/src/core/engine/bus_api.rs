@@ -29,18 +29,13 @@ impl EngineCore {
         }
         let parent_dense = self.bus_routing.resolve_dense(parent)?;
 
-        let new_index = self.bus_routing.next_index;
-        self.bus_routing.next_index += 1;
+        let new_id = self.bus_routing.alloc_id();
 
         let new_dense = self.bus_routing.len() as u32;
-        self.bus_routing.insert(new_index, parent.index, new_dense);
+        self.bus_routing
+            .insert(new_id.index, parent.index, new_dense);
 
         let order = self.bus_routing.compute_process_order();
-
-        let new_id = EntityId {
-            index: new_index,
-            generation: 0,
-        };
 
         self.queue_command(Command::SpawnBus {
             id: new_id,

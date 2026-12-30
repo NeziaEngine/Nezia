@@ -390,7 +390,7 @@ mod tests {
         let source_world = SourceWorld::new();
         let spatial_world = SpatialWorld::new();
         let emitters = crate::emitter::EmitterShared::new(4);
-        let active = ActiveSnapshot::new();
+        let active = ActiveSnapshot::with_capacity(4);
         let input = sink.input_mut().expect("installed after ensure_allocated");
         publish_profiler_frame(
             input,
@@ -429,7 +429,7 @@ mod tests {
         let source_world = SourceWorld::new();
         let spatial_world = SpatialWorld::new();
         let emitters = crate::emitter::EmitterShared::new(4);
-        let active = ActiveSnapshot::new();
+        let active = ActiveSnapshot::with_capacity(4);
         // L=0.5 / R=-0.9 が最大になるインターリーブ列。
         let data = [0.1, -0.2, 0.5, -0.9, -0.3, 0.4];
         publish_profiler_frame(
@@ -486,7 +486,7 @@ mod tests {
 
         let emitters = crate::emitter::EmitterShared::new(4);
         emitters.set_vec(2, crate::emitter::Field::PosX, [1.0, 2.0, -3.0]);
-        let active = ActiveSnapshot::new();
+        let active = ActiveSnapshot::with_capacity(4);
         publish_profiler_frame(
             &mut input,
             &[0.0; 4],

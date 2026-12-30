@@ -5,16 +5,15 @@
 //! (5,000 件で合計約 1.6 GB)。そこで 256 件 (16 KB) ずつのチャンクに分け、登録・解除では
 //! **変更のあったチャンクと目次だけ** を差し替える。
 //!
-//! 差し替えで不要になった古い目次は、メインスレッドの退避リストで一定時間保持してから
-//! 解放する。サウンドスレッドが `load()` 中に差し替えが起きても、最後の参照が
-//! サウンドスレッド側で落ちて解放 (dealloc) が起きないようにするため。
+//! 差し替えで不要になった古い目次は [`Published`] が持ち、サウンドスレッドが読み終わってから
+//! メインスレッドで解放する。
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 
 use super::{ChainDef, ClipDef};
+use crate::published::Published;
 
 pub(crate) const CHUNK: usize = 256;
 
@@ -39,15 +38,11 @@ pub(crate) type ClipTable = ChunkTable<ClipDef>;
 /// エフェクト / Send の雛形の表 (メイン側)。
 pub(crate) type ChainTable = ChunkTable<ChainDef>;
 
-/// 退避した古い目次を保持する時間。サウンドスレッドの 1 コールバック (数 ms) より十分長くする。
-const RETIRE_GRACE: Duration = Duration::from_millis(200);
-
 /// メインスレッド側 (書き手)。
 pub(crate) struct ChunkTable<T: TableEntry> {
-    shared: Arc<ArcSwap<Directory<T>>>,
+    shared: Published<Directory<T>>,
     /// 現在公開している目次の手元コピー (Arc の参照だけ)。
     current: Directory<T>,
-    retired: Vec<(Instant, Arc<Directory<T>>)>,
 }
 
 /// サウンドスレッド側 (読み手)。
@@ -61,9 +56,8 @@ impl<T: TableEntry> ChunkTable<T> {
         let shared = Arc::new(ArcSwap::from_pointee(Vec::new()));
         (
             Self {
-                shared: Arc::clone(&shared),
+                shared: Published::new(Arc::clone(&shared)),
                 current: Vec::new(),
-                retired: Vec::new(),
             },
             ChunkTableReader { shared },
         )
@@ -97,15 +91,12 @@ impl<T: TableEntry> ChunkTable<T> {
             next[c] = Arc::from(buf);
         }
         self.current = next.clone();
-        let old = self.shared.swap(Arc::new(next));
-        self.retired.push((Instant::now(), old));
+        self.shared.publish(next);
     }
 
-    /// 猶予を過ぎた古い目次を解放する (メインスレッドで呼ぶ)。
+    /// 読み終わった古い目次を解放する (メインスレッドで呼ぶ)。
     pub(crate) fn collect_garbage(&mut self) {
-        let now = Instant::now();
-        self.retired
-            .retain(|(t, _)| now.duration_since(*t) < RETIRE_GRACE);
+        self.shared.collect_garbage();
     }
 }
 

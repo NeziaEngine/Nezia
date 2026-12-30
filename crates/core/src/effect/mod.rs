@@ -36,6 +36,9 @@ pub const MAX_VOICE_EFFECTS: usize = 256;
 /// 設計ドキュメント (docs/design/core/dsp.md) を参照。
 pub const MAX_EFFECTS_PER_BUS: usize = 8;
 
+/// 1 つのエフェクトが持つパラメータ数の最大 (Compressor)。Snapshot の補間の事前確保に使う。
+pub(crate) const MAX_PARAMS_PER_EFFECT: usize = 6;
+
 /// Source 内チェーン上限 (Phase 2-3 で実装する Pre-Spatial chain の上限)。
 pub const MAX_EFFECTS_PER_SOURCE: usize = 4;
 

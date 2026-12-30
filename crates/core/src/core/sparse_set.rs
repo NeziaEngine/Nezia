@@ -145,43 +145,6 @@ impl SparseSet {
         Some(dense_index)
     }
 
-    /// 指定した entity_index でスロットを確保する（内部用）。
-    ///
-    /// `alloc_with_id` と異なり、解放済みスロットの再利用を許可する。
-    /// generation は既存エントリから引き継ぐ。
-    /// 成功時は `(EntityId, dense_index)` を返す。
-    pub fn alloc_at_index(&mut self, entity_index: u32) -> Option<(EntityId, usize)> {
-        if self.len() >= self.capacity {
-            return None;
-        }
-        if entity_index as usize >= self.sparse.len() {
-            self.sparse.resize(entity_index as usize + 1, None);
-        }
-
-        let dense_index = self.len();
-        let generation = self.sparse[entity_index as usize]
-            .map(|e| e.generation)
-            .unwrap_or(0);
-
-        self.sparse[entity_index as usize] = Some(SparseEntry {
-            dense_index: dense_index as u32,
-            generation,
-        });
-
-        self.free_list.retain(|&i| i != entity_index);
-
-        if entity_index >= self.next_index {
-            self.next_index = entity_index + 1;
-        }
-
-        self.dense_to_sparse.push(entity_index);
-        let id = EntityId {
-            index: entity_index,
-            generation,
-        };
-        Some((id, dense_index))
-    }
-
     /// EntityId でスロットを解放する（swap-remove）。
     ///
     /// 成功時は解放された密配列インデックスを返す。
