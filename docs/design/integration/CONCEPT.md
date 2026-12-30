@@ -165,13 +165,14 @@ public sealed class NeziaAudioImporter : ScriptedImporter {
         var info  = NeziaDecoder.PeekHeader(bytes);  // symphonia でヘッダだけ読む
 
         var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
-        clip.encodedBytes = bytes;
+        clip.encodedData  = new TextAsset(bytes);  // 中身はネイティブ側に置かれる
         clip.sampleRate   = info.sampleRate;
         clip.channels     = info.channels;
         clip.totalSamples = info.totalSamples;
         clip.format       = info.format;
 
         ctx.AddObjectToAsset("main", clip);
+        ctx.AddObjectToAsset("encoded", clip.encodedData);
         ctx.SetMainObject(clip);
     }
 }
@@ -193,7 +194,7 @@ Timeline `AudioTrack`、Animation Event、サードパーティアセット等�
 
 ```csharp
 public sealed class NeziaAudioClip : ScriptableObject {
-    [SerializeField] internal byte[] encodedBytes;
+    [SerializeField] internal TextAsset encodedData;  // ビルドではロード後に解放する
     [SerializeField] internal int    sampleRate;
     [SerializeField] internal int    channels;
     [SerializeField] internal int    totalSamples;
@@ -229,7 +230,7 @@ audioSource.Play();
 
 このとき:
 - Unity 側に乗るのは数百サンプル分の DSP リングバッファのみ（〜1KB）
-- PCM 実体は Nezia の `nezia_buffer_load_from_memory(encodedBytes)` で確保した側にある
+- PCM 実体は Nezia の `nezia_buffer_load_from_memory` で確保した側にある
 - `pcmReadCallback` は Unity のオーディオスレッドから呼ばれるため lock-free 必須。
   Nezia の SPSC リングバッファ越しに供給する
 
@@ -296,7 +297,7 @@ Unity Editor 拡張として、選択中の GameObject 配下の `AudioSource` �
 
 | API | 目的 | 対応するレベル |
 |---|---|---|
-| `SoundEngine::load_from_memory(bytes: &[u8]) -> Result<BufferId>` | `NeziaAudioClip.encodedBytes` のロード（メイン経路）、Resources / Addressables / WebRequest 等のバイト列ロード | 推奨ワークフロー全般 |
+| `SoundEngine::load_from_memory(bytes: &[u8]) -> Result<BufferId>` | `NeziaAudioClip` のロード（メイン経路）、Resources / Addressables / WebRequest 等のバイト列ロード | 推奨ワークフロー全般 |
 | `SoundEngine::load_from_pcm(samples: &[f32], channels: u32, sample_rate: u32) -> BufferId` | `AudioClip.GetData()` 結果を直アップロード（移行期間用） | レベル 2 ブリッジ |
 | 既存 `SoundEngine::load(path)` | ファイルパス直指定（desktop でのデバッグ用） | 補助 |
 

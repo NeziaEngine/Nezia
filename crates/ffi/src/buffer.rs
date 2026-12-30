@@ -104,7 +104,7 @@ pub unsafe extern "C" fn nezia_buffer_load_from_memory(
 
 /// メモリ上のエンコード済みバイト列からロードする。失敗時は INVALID。
 ///
-/// 統合層からの主要ロード経路。`NeziaAudioClip.encodedBytes` や Addressables /
+/// 統合層からの主要ロード経路。`NeziaAudioClip` のデータや Addressables /
 /// `UnityWebRequest` で取得した byte 配列をそのまま渡す。フォーマットは symphonia が
 /// マジックバイトから自動判別する。圧縮済みの `NZAD` も渡せる。
 /// `options` が NULL なら既定の設定。未知の値があれば失敗する。
