@@ -246,6 +246,47 @@ fn simd_matches_the_scalar_decoder_bit_for_bit() {
     }
 }
 
+/// 2 組を交互に進めても、組どうしが混ざらない。
+#[test]
+fn interleaved_sets_match_the_scalar_decoder_bit_for_bit() {
+    let mut rng = Rng(4);
+    for _ in 0..3000 {
+        let sets = [random_layers(&mut rng).0, random_layers(&mut rng).0];
+        let mut got = [[[0; BLOCK_FRAMES]; 8]; 2];
+        let mut want = got;
+        simd::decode_base16(&sets.each_ref().map(|s| s.each_ref()), &mut got);
+        for (b, out) in sets.as_flattened().iter().zip(want.as_flattened_mut()) {
+            decode_base(b, out);
+        }
+        assert_eq!(got, want);
+    }
+}
+
+/// どの個数でも、1 個ずつ復元したのと同じになり、`n` 個より後ろに書かない。
+#[test]
+fn any_number_of_blocks_decodes_the_same() {
+    let x: Vec<i16> = (0..BLOCK_FRAMES * 40)
+        .map(|i| ((i as f32 * 0.07).sin() * 9000.0) as i16 + (i * 7919 % 800) as i16)
+        .collect();
+    let data = AdpcmData::encode(&x, 1, 48_000, AdpcmLayer::High).unwrap();
+    let block = |index| {
+        Some(BlockRef {
+            data: &data,
+            index,
+            layers: LayerRamps::up_to(AdpcmLayer::High),
+        })
+    };
+    let mut want = [[0; BLOCK_FRAMES]; 40];
+    for (i, out) in want.iter_mut().enumerate() {
+        decode_refs(1, std::slice::from_mut(out), |_| block(i));
+    }
+    for n in 0..=want.len() {
+        let mut got = vec![[0; BLOCK_FRAMES]; n];
+        decode_refs(n, &mut got, block);
+        assert_eq!(got, want[..n], "{n} 個");
+    }
+}
+
 /// 割合を掛けて足した結果が、差分に割合を掛けた値から 1 LSB 以上ずれない。
 #[test]
 fn ramped_layers_scale_the_difference() {
@@ -332,6 +373,18 @@ fn speed() {
             .zip(base.as_chunks::<8>().0)
         {
             simd::decode_base8(&b.each_ref(), o);
+        }
+    });
+    time("Base SIMD (2 組)", &mut |o| {
+        for (o, b) in o
+            .as_chunks_mut::<8>()
+            .0
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(base.as_chunks::<8>().0.as_chunks::<2>().0)
+        {
+            simd::decode_base16(&b.each_ref().map(|b| b.each_ref()), o);
         }
     });
     time("Mid 通常版", &mut |o| {

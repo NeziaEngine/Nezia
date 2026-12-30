@@ -291,46 +291,73 @@ pub(crate) fn decode_refs<'a>(
     out: &mut [Block],
     block: impl Fn(usize) -> Option<BlockRef<'a>>,
 ) {
-    static EMPTY: [u8; BASE_BYTES] = [0; BASE_BYTES];
-    for first in (0..n).step_by(LANES) {
-        let used = (n - first).min(LANES);
-        // 8 個に満たなければ、空きレーンに最後のブロックを入れて捨てる。
-        let refs: [_; LANES] = std::array::from_fn(|i| block(first + i.min(used - 1)));
-        let mut base: [&[u8; BASE_BYTES]; LANES] = [&EMPTY; LANES];
-        for (base, r) in base.iter_mut().zip(&refs) {
-            if let Some(r) = r {
-                *base = nth(&r.data.base, r.index);
-            }
-        }
+    let mut first = 0;
+    while first < n {
         let out = &mut out[first..];
-        if let Some(out) = out.first_chunk_mut::<LANES>() {
-            simd::decode_base8(&base, out);
+        first += if n - first > LANES {
+            decode_sets(n - first, out, |i| block(first + i), simd::decode_base16)
         } else {
-            let mut all = [[0; BLOCK_FRAMES]; LANES];
-            simd::decode_base8(&base, &mut all);
-            out[..used].copy_from_slice(&all[..used]);
-        }
-        for ((out, base), r) in out[..used].iter_mut().zip(base).zip(refs) {
-            let Some(BlockRef {
-                data,
-                index,
-                layers,
-            }) = r
-            else {
-                continue;
-            };
-            if let Some(mid) = &data.mid
-                && !layers.mid.is_off()
-            {
-                simd::add_mid(base, nth(mid, index), &layers.mid, out);
-            }
-            if let Some(high) = &data.high
-                && !layers.high.is_off()
-            {
-                simd::add_high(nth(high, index), &layers.high, out);
-            }
+            decode_sets(
+                n - first,
+                out,
+                |i| block(first + i),
+                |[b], [o]| simd::decode_base8(b, o),
+            )
+        };
+    }
+}
+
+/// 先頭から最大 `SETS * LANES` 個を復元し、その数を返す。
+fn decode_sets<'a, const SETS: usize>(
+    n: usize,
+    out: &mut [Block],
+    block: impl Fn(usize) -> Option<BlockRef<'a>>,
+    decode_base: impl Fn(&[[&[u8; BASE_BYTES]; LANES]; SETS], &mut [[Block; LANES]; SETS]),
+) -> usize {
+    static EMPTY: [u8; BASE_BYTES] = [0; BASE_BYTES];
+    let used = n.min(SETS * LANES);
+    // 満たなければ、空きレーンに最後のブロックを入れて捨てる。
+    let refs: [[_; LANES]; SETS] = std::array::from_fn(|set| {
+        std::array::from_fn(|lane| block((set * LANES + lane).min(used - 1)))
+    });
+    let mut base = [[&EMPTY; LANES]; SETS];
+    for (base, r) in base.as_flattened_mut().iter_mut().zip(refs.as_flattened()) {
+        if let Some(r) = r {
+            *base = nth(&r.data.base, r.index);
         }
     }
+    if let Some(out) = out.as_chunks_mut().0.first_chunk_mut::<SETS>() {
+        decode_base(&base, out);
+    } else {
+        let mut all = [[[0; BLOCK_FRAMES]; LANES]; SETS];
+        decode_base(&base, &mut all);
+        out[..used].copy_from_slice(&all.as_flattened()[..used]);
+    }
+    for ((out, base), r) in out[..used]
+        .iter_mut()
+        .zip(base.as_flattened())
+        .zip(refs.as_flattened())
+    {
+        let Some(BlockRef {
+            data,
+            index,
+            layers,
+        }) = r
+        else {
+            continue;
+        };
+        if let Some(mid) = &data.mid
+            && !layers.mid.is_off()
+        {
+            simd::add_mid(base, nth(mid, *index), &layers.mid, out);
+        }
+        if let Some(high) = &data.high
+            && !layers.high.is_off()
+        {
+            simd::add_high(nth(high, *index), &layers.high, out);
+        }
+    }
+    used
 }
 
 /// 層の `i` 番目のブロック。
