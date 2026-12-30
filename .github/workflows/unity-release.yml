@@ -58,6 +58,83 @@ env:
   PLUGIN_SUBDIR: Runtime/Plugins
 
 jobs:
+  # ── macOS / iOS (ffi + ツール) ───────────────────────────────────────────
+  # GitHub の macOS arm64 ランナー (macos-latest) は混雑していて、15 分以内に割り当てられない
+  # ジョブが失敗になる。Intel のランナーからでも arm64 / iOS 向けにビルドできるので、そちらを
+  # 1 台だけ使い、全ターゲットを作る。lipo もここで済ませ、publish は Linux で動かす。
+  build-apple:
+    name: Build (apple)
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios
+
+      - name: Install protoc (daemon build.rs が要求)
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Go (nezia-cli)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: nezia-cli/go.mod
+          cache-dependency-path: nezia-cli/go.sum
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: apple
+
+      - name: Build ffi (macOS)
+        run: |
+          cargo build -p nezia-ffi --release --target aarch64-apple-darwin
+          cargo build -p nezia-ffi --release --target x86_64-apple-darwin
+
+      - name: Build ffi (iOS staticlib)
+        # iOS は cdylib をリンクできないため staticlib のみビルドする。
+        run: cargo rustc -p nezia-ffi --release --target aarch64-apple-ios --crate-type=staticlib
+
+      - name: Build nezia-daemon (macOS)
+        run: |
+          cargo build -p nezia-daemon --release --target aarch64-apple-darwin
+          cargo build -p nezia-daemon --release --target x86_64-apple-darwin
+
+      - name: Build nezia-cli (macOS)
+        shell: bash
+        working-directory: nezia-cli
+        run: |
+          set -euo pipefail
+          version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+          for a in arm64 amd64; do
+            GOOS=darwin GOARCH="$a" CGO_ENABLED=0 \
+              go build -ldflags "-X jp.nezia/nezia-cli/internal/command.version=$version" \
+              -o "../target/nezia-cli-$a" ./cmd/nezia-cli
+          done
+
+      - name: Stage artifacts (arm64 + x86_64 を universal binary に結合)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          arm=target/aarch64-apple-darwin/release
+          x86=target/x86_64-apple-darwin/release
+          lipo -create "$arm/libnezia.dylib" "$x86/libnezia.dylib" -output staging/libnezia.dylib
+          lipo -create "$arm/nezia-daemon" "$x86/nezia-daemon" -output staging/nezia-daemon
+          lipo -create target/nezia-cli-arm64 target/nezia-cli-amd64 -output staging/nezia-cli
+          for f in staging/*; do lipo "$f" -verify_arch arm64 x86_64; done
+          cp target/aarch64-apple-ios/release/libnezia.a staging/libnezia.a
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nezia-apple
+          path: staging/
+          if-no-files-found: error
+
   # ── プラットフォーム別 ffi ビルド ─────────────────────────────────────────
   build:
     name: Build (${{ matrix.label }})
@@ -67,16 +144,6 @@ jobs:
       matrix:
         include:
           # ── デスクトップ ──
-          - label: macos-arm64
-            runner: macos-latest
-            target: aarch64-apple-darwin
-            artifact: libnezia.dylib
-            kind: desktop
-          - label: macos-x86_64
-            runner: macos-latest
-            target: x86_64-apple-darwin
-            artifact: libnezia.dylib
-            kind: desktop
           - label: windows-x86_64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
@@ -87,13 +154,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
             artifact: libnezia.so
             kind: desktop
-          # ── iOS（staticlib） ──
-          # 実機 (arm64)。Unity の iOS Build Support は Plugins/iOS 配下に .a を要求する。
-          - label: ios-arm64
-            runner: macos-latest
-            target: aarch64-apple-ios
-            artifact: libnezia.a
-            kind: ios
           # ── Android（cdylib） ──
           - label: android-arm64
             runner: ubuntu-latest
@@ -141,11 +201,6 @@ jobs:
         if: matrix.kind == 'desktop'
         run: cargo build -p nezia-ffi --release --target ${{ matrix.target }}
 
-      - name: Build ffi (release, iOS staticlib)
-        if: matrix.kind == 'ios'
-        # iOS は cdylib をリンクできないため staticlib のみビルドする。
-        run: cargo rustc -p nezia-ffi --release --target ${{ matrix.target }} --crate-type=staticlib
-
       - name: Build ffi (release, Android via NDK)
         if: matrix.kind == 'android'
         env:
@@ -175,7 +230,7 @@ jobs:
           path: staging/
           if-no-files-found: error
 
-  # ── preview daemon + nezia-cli (Editor 試聴用ツール、デスクトップのみ) ──────
+  # ── preview daemon + nezia-cli (Editor 試聴用ツール、Windows / Linux) ─────
   build-tools:
     name: Build tools (${{ matrix.label }})
     runs-on: ${{ matrix.runner }}
@@ -183,12 +238,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: tools-macos
-            runner: macos-latest
-            daemon_targets: "aarch64-apple-darwin x86_64-apple-darwin"
-            go_os: darwin
-            go_archs: "arm64 amd64"
-            exe: ""
           - label: tools-windows
             runner: windows-latest
             daemon_targets: "x86_64-pc-windows-msvc"
@@ -225,6 +274,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: nezia-cli/go.mod
+          cache-dependency-path: nezia-cli/go.sum
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -273,8 +323,8 @@ jobs:
   # ── 生成物を Nezia.Unity リポジトリへ PR ─────────────────────────────────
   publish:
     name: Publish PR to Nezia.Unity
-    needs: [build, build-tools]
-    runs-on: macos-latest # universal binary を作るため macOS で実行
+    needs: [build-apple, build, build-tools]
+    runs-on: ubuntu-latest
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
 
     steps:
@@ -338,21 +388,25 @@ jobs:
           ref: ${{ steps.cfg.outputs.base_branch }}
           fetch-depth: 0
 
-      - name: Switch to PR branch (existing or new)
+      # PR ブランチは毎回 base から作り直す (bot 専用ブランチなので履歴は持たない)。
+      # 既存ブランチに追記していくと、PR が squash マージされたときに base と履歴が分岐し、
+      # 次の実行で成果物 (バイナリ) が衝突する。成果物は常に「最新ビルドの丸ごと置き換え」
+      # なので、base + 1 コミットで十分。
+      - name: Recreate PR branch from base
+        id: branch
         shell: bash
         working-directory: target
         run: |
           set -euo pipefail
           branch="${{ steps.cfg.outputs.pr_branch }}"
           base="${{ steps.cfg.outputs.base_branch }}"
-          git fetch origin "$branch" || true
-          if git rev-parse --verify "origin/$branch" >/dev/null 2>&1; then
-            echo "existing branch found, appending commits"
-            git checkout -B "$branch" "origin/$branch"
-          else
-            echo "no existing branch, branching from $base"
-            git checkout -B "$branch" "origin/$base"
+          # force-with-lease 用に、作り直す前のリモートの先端を控えておく (無ければ空)。
+          lease=""
+          if git fetch origin "$branch" 2>/dev/null; then
+            lease="$(git rev-parse "origin/$branch")"
           fi
+          echo "lease=$lease" >> "$GITHUB_OUTPUT"
+          git checkout -B "$branch" "origin/$base"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -373,18 +427,12 @@ jobs:
             "$plugin_root/Android/arm64-v8a" \
             "$plugin_root/Android/armeabi-v7a"
 
-          # macOS: arm64 + x86_64 を universal binary に結合
-          lipo -create \
-            artifacts/nezia-macos-arm64/libnezia.dylib \
-            artifacts/nezia-macos-x86_64/libnezia.dylib \
-            -output "$plugin_root/macOS/libnezia.dylib"
-          lipo -info "$plugin_root/macOS/libnezia.dylib"
-
+          cp artifacts/nezia-apple/libnezia.dylib "$plugin_root/macOS/libnezia.dylib"
           cp artifacts/nezia-windows-x86_64/nezia.dll "$plugin_root/Windows/x86_64/nezia.dll"
           cp artifacts/nezia-linux-x86_64/libnezia.so "$plugin_root/Linux/x86_64/libnezia.so"
 
           # iOS は arm64 device static library のみ（シミュレータは将来 XCFramework で対応）
-          cp artifacts/nezia-ios-arm64/libnezia.a "$plugin_root/iOS/libnezia.a"
+          cp artifacts/nezia-apple/libnezia.a "$plugin_root/iOS/libnezia.a"
 
           # Android: ABI 別ディレクトリに配置（Unity の Android Plugin Inspector 標準レイアウト）
           cp artifacts/nezia-android-arm64/libnezia.so   "$plugin_root/Android/arm64-v8a/libnezia.so"
@@ -402,14 +450,8 @@ jobs:
           tools_root="$pkg/Editor/Bin~"
           mkdir -p "$tools_root/macOS" "$tools_root/Windows" "$tools_root/Linux"
 
-          lipo -create \
-            artifacts/nezia-tools-macos/nezia-daemon-aarch64-apple-darwin \
-            artifacts/nezia-tools-macos/nezia-daemon-x86_64-apple-darwin \
-            -output "$tools_root/macOS/nezia-daemon"
-          lipo -create \
-            artifacts/nezia-tools-macos/nezia-cli-arm64 \
-            artifacts/nezia-tools-macos/nezia-cli-amd64 \
-            -output "$tools_root/macOS/nezia-cli"
+          cp artifacts/nezia-apple/nezia-daemon "$tools_root/macOS/nezia-daemon"
+          cp artifacts/nezia-apple/nezia-cli "$tools_root/macOS/nezia-cli"
 
           cp artifacts/nezia-tools-windows/nezia-daemon-x86_64-pc-windows-msvc.exe \
              "$tools_root/Windows/nezia-daemon.exe"
@@ -432,7 +474,7 @@ jobs:
             echo "tools: nezia-daemon + nezia-cli (Editor/Bin~/{macOS,Windows,Linux})"
           } > "$pkg/VERSION.txt"
 
-      - name: Commit & push (no force)
+      - name: Commit & push (force-with-lease, PR ブランチのみ)
         id: push
         shell: bash
         working-directory: target
@@ -449,7 +491,11 @@ jobs:
           git commit -m "chore: update nezia-core artifacts to ${{ steps.cfg.outputs.short_sha }}
 
           source: ${{ github.repository }}@${{ github.sha }}"
-          git push origin "${{ steps.cfg.outputs.pr_branch }}"
+          branch="${{ steps.cfg.outputs.pr_branch }}"
+          lease="${{ steps.branch.outputs.lease }}"
+          # base から作り直したので履歴は書き換わる。上書きしてよいのは bot 専用の
+          # PR ブランチだけで、取得時点から他者が push していたら失敗させる。
+          git push --force-with-lease="$branch:$lease" origin "$branch"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Open or update Pull Request
