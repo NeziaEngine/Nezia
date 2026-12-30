@@ -62,12 +62,12 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
 | トラック | 項目 | 状態 | 連動 |
 |---|---|---|---|
 | Authoring・Experience | **ランタイムプロファイラ FFI + デバッグビジュアライザ基盤** (バスツリー/アクティブソース/dB メーター) | **済** (core #65/#69/#71 + Unity #76/#78、v0.2.0〜0.2.1) | Unity IP-10 |
-| Runtime (基盤) | **再生モデル** — Event / エミッター / Notification ([方針](../design/core/CONCEPT.md#再生モデル--event--エミッター--サウンドオブジェクト--notification)) | **未 (方針確定)** | Unity 露出 (`NeziaAudioSource` = エミッター) |
-| Runtime (露出) | **PlayScheduled の Unity 露出** (core 完了済) | **未** | Unity IP-7 |
-| Runtime (露出) | **論理ID / Sound Dictionary 経路** (Hash ID ↔ EntityId の二層を実プロダクトで活かす。論理 ID は Event とサウンドオブジェクトを指す) | **未** | Unity IP-8 |
-| Runtime (差別化) | **Switch / Sequence Container** ([設計](../design/core/container.md)、Random は実装済) | **未** | Unity Container Inspector |
-| Runtime (差別化) | **Sound Cone (SP-11)** 指向性音源 | **未** | Unity 露出 (薄い) |
-| Runtime (差別化) | **意図マクロ (Intent Macro)** — アルゴリズム非依存エフェクト ([設計](../design/core/intent-macro.md)) | **未 (設計確定)** | Unity 露出 (意図ノブ) |
+| Runtime (基盤) | **再生モデル** — Event / エミッター / Notification ([方針](../design/core/CONCEPT.md#再生モデル--event--エミッター--サウンドオブジェクト--notification)) | **済** (0.3.x) | Unity 露出 (`NeziaAudioSource` = エミッター) |
+| Runtime (露出) | **PlayScheduled の Unity 露出** | **済** (0.3.x) | Unity IP-7 |
+| Runtime (露出) | **論理ID / Sound Dictionary 経路** (Hash ID ↔ EntityId の二層を実プロダクトで活かす。論理 ID は Event とサウンドオブジェクトを指す) | **済** (0.3.x) | Unity IP-8 |
+| Runtime (差別化) | **Switch / Sequence Container** ([設計](../design/core/container.md)、Random は実装済) | **済** (0.3.x) | Unity Container Inspector |
+| Runtime (差別化) | **Sound Cone (SP-11)** 指向性音源 | **済** (0.3.x) | Unity 露出 (薄い) |
+| Runtime (差別化) | **意図マクロ (Intent Macro)** — アルゴリズム非依存エフェクト ([設計](../design/core/intent-macro.md)) | **未 (設計確定、0.4.x)** | Unity 露出 (意図ノブ) |
 
 順序の判断:
 
@@ -121,6 +121,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
   daemon の 0.3.x 検討事項 (Addressables 等のインメモリプレビュー、
   [daemon CONCEPT.md](../design/daemon/CONCEPT.md)) もこちらに含める。
   再生モデルの順序は 2026-12-20 に追加・決定。i16 化 (項目 6) も同日追加。
+- **0.4.x = 項目 15 以降** (2026-12-30 決定) — 「鳴っている音を、ゲームの状況に合わせて変える」。
 
 1. ~~**preview daemon — `daemon.proto` 確定 + daemon binary 骨格**~~ **(完了 #49)**
    gRPC server + port discovery file + parent PID 監視 + `LoadBuffer`/`Play`/`Stop`。
@@ -147,28 +148,37 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
    サウンドスレッドで再確保が起きていた問題も修正。共有メモリ side-channel (daemon CONCEPT.md
    「将来拡張」) は Play 中のインプロセス FFI で足りるため、非 Play 時に daemon 状態を観る
    必要が出る M4 まで見送る。
-6. **静的バッファの i16 化** (メモリ優位テーマの第一歩) — **ここから 0.3.x**
+6. **(完了)** **静的バッファの i16 化** (メモリ優位テーマの第一歩) — **ここから 0.3.x**
    静的 PCM を f32 → i16 で保持し、メモリを半減する。i16 → f32 変換はゲインに
    スケールを畳み込んでミックス時に吸収する (追加乗算なし)。デコードも i16 へ直接行い、
    ロード時のピークメモリも下げる。
-7. **`Event` → `Notification` 改名** (再生モデルの前提、破壊的変更)
+7. **(完了)** **`Event` → `Notification` 改名** (再生モデルの前提、破壊的変更)
    core の通知型 / イベントリング / FFI コールバック系 / daemon `SubscribeEvents` / Unity 受け口を
    一括で改名する。FFI・proto が変わるため 0.3.0 の早い段階で済ませる。
-8. **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win) — core 実装済み。
-9. **エミッター + Event 層** (再生モデル本体) — Event 定義 (閉じたアクション集合) /
+8. **(完了)** **PlayScheduled Unity 露出** (M3、Unity IP-7、cheap win) — core 実装済み。
+9. **(完了)** **エミッター + Event 層** (再生モデル本体) — Event 定義 (閉じたアクション集合) /
    暗黙の Play・Stop / Playing ID / 入れ子制限・循環検出。メインスレッドで解決し、
    既存コマンドとしてサウンドスレッドへ流す。core → ffi → daemon → Unity
    (`NeziaAudioSource` をエミッターとして露出)。
-10. **Notification の拡充** — Event インスタンス (開始 / アクション実行 / 終了 / 失敗)、
+10. **(完了)** **Notification の拡充** — Event インスタンス (開始 / アクション実行 / 終了 / 失敗)、
    ボイス (発音開始 / 理由付き停止 / 仮想化・復帰 / ループ境界)、Snapshot 遷移、
    ボイス上限による発音失敗など ([notification.md](../design/core/notification.md) の計画中
    イベントを含む)。高頻度のものは購読制。
-11. **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
-12. **Switch / Sequence Container** (M3)
-13. **Sound Cone (SP-11)** (M3)
-14. **圧縮保持と Audio LOD (層つき ADPCM)** (メモリ優位テーマの第 2 段、2026-12-23 追加、12-27 改訂、
+11. **(完了)** **Sound Dictionary 経路の整備** (M3、Unity IP-8) — 論理 ID → Event / サウンドオブジェクト。
+12. **(完了)** **Switch / Sequence Container** (M3)
+13. **(完了)** **Sound Cone (SP-11)** (M3)
+14. **(完了)** **圧縮保持と Audio LOD (層つき ADPCM)** (メモリ優位テーマの第 2 段、2026-12-23 追加、12-27 改訂、
    [設計](../design/core/adpcm.md)) 静的バッファを Base 3bit + Mid 1bit + High 2bit の上乗せ層で保持する。
    全層で i16 の 1/2.13、Base + Mid で 1/3.2。静的バッファの既定にし、使い分けは求めない。形式 → SIMD → 組み込み → LOD →
-   ロード API → Unity の 6 PR。項目 11〜13 とは依存がない。層の自動ロードは 0.4.x。
+   ロード API → Unity の 6 PR。項目 11〜13 とは依存がない。
+15. **ゲームパラメータ (RTPC)** — **ここから 0.4.x**
+   ゲームの値で、音量・ピッチ・フィルタなどを連続的に動かす。値はエミッター単位と全体の 2 通りを想定。
+   設計から始める。意図マクロと [Synth](../design/core/synth.md) の前提になる。
+16. **意図マクロ** (柱2、M3 の最後の項目) — 設計は確定済み。`amount` をゲームパラメータで動かせるように、
+   着手前に設計を見直す。
+17. **非同期ロード** (M2 の残り) — 音声の読み込みでメインスレッドを止めない。
+
+**優先度の低い候補**: ADPCM の層の自動ロード (2026-12-30 に 0.4.x の必須から外した。
+[見積もりと着手の条件](../design/core/adpcm.md#層の自動ロード-優先度低))。
 
 ---
