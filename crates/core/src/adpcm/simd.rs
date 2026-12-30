@@ -3,6 +3,9 @@
 //! Base はサンプル間に依存があるので、ブロックをレーンに並べる。上乗せの層は依存がないので、
 //! ブロックごとに 8 サンプルずつ足す。`wide` が NEON / SSE2 に置き換え、それ以外の CPU では
 //! 同じ計算を 1 つずつ行う。
+//!
+//! Base の展開では `array::map` を使わず、`for` で書く。`map` の中身が別の関数に切り出されると、
+//! レーンの値をメモリ経由で渡すことになって遅い (埋め込まれるかは rustc の版による)。
 
 use wide::{CmpEq, i16x8, i32x8};
 
@@ -17,13 +20,15 @@ fn word(bytes: &[u8], at: usize) -> i16 {
 
 /// 8 ブロックの `at` から 16 バイトを、語 × レーンに並べ替える。
 fn gather(blocks: &[&[u8; BASE_BYTES]; LANES], at: usize) -> [i16x8; LANES] {
-    i16x8::transpose(blocks.map(|b| {
+    let mut rows = [i16x8::ZERO; LANES];
+    for (row, &b) in rows.iter_mut().zip(blocks) {
         let mut words = [0; LANES];
         for (i, w) in words.iter_mut().enumerate() {
             *w = word(b, at + i * 2);
         }
-        i16x8::new(words)
-    }))
+        *row = i16x8::new(words);
+    }
+    i16x8::transpose(rows)
 }
 
 /// 制御バイトごとの `[c1, c2, 目盛り]`。無音はすべて 0。
@@ -67,12 +72,16 @@ pub(crate) fn decode_base8(blocks: &[&[u8; BASE_BYTES]; LANES], out: &mut [Block
     let (one, three, seven) = (i16x8::splat(1), i16x8::splat(3), i16x8::splat(7));
     for g in 0..GROUPS {
         // 無音のレーンは係数も目盛りも 0 にする。同じ計算で 0 になり、分岐が要らない。
-        let params = blocks.map(|b| &PARAMS[b[BASE_CTRL + g] as usize]);
-        let [c1, c2, s] = [0, 1, 2].map(|i| i16x8::new(params.map(|p| p[i])));
+        let (mut c1, mut c2, mut s) = ([0; LANES], [0; LANES], [0; LANES]);
+        for (lane, b) in blocks.iter().enumerate() {
+            [c1[lane], c2[lane], s[lane]] = PARAMS[b[BASE_CTRL + g] as usize];
+        }
+        let (c1, c2, s) = (i16x8::new(c1), i16x8::new(c2), i16x8::new(s));
         let bottom = s * seven;
         for i in [g * 2, g * 2 + 1] {
             let (mut hi, mut lo) = codes[i];
-            let rows = [(); LANES].map(|()| {
+            let mut rows = [i16x8::ZERO; LANES];
+            for row in &mut rows {
                 let sum = c1.mul_widen(h1) + c2.mul_widen(h2) + round;
                 let pred = i16x8::from_i32x8_saturate(sum >> 6);
                 // 2q = 上位 2bit << 2 | 下位 1bit << 1
@@ -80,8 +89,8 @@ pub(crate) fn decode_base8(blocks: &[&[u8; BASE_BYTES]; LANES], out: &mut [Block
                 let x = pred.saturating_add(q2 * s - bottom);
                 (hi, lo) = (hi >> 2, lo >> 1);
                 (h2, h1) = (h1, x);
-                x
-            });
+                *row = x;
+            }
             for (out, lane) in out.iter_mut().zip(i16x8::transpose(rows)) {
                 out.as_chunks_mut::<LANES>().0[i] = lane.to_array();
             }
