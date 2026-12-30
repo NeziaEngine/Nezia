@@ -13,3 +13,6 @@ ringbuf = "0.4.8"
 symphonia = { version = "0.5", features = ["mp3", "wav", "flac", "ogg", "vorbis"] }
 triple_buffer = "8"
 wide = "0.7"
+
+[lints]
+workspace = true

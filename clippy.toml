@@ -1,0 +1,5 @@
+# 使うと遅くなる場所だけで禁止する。既定では無効 (各クレートの Cargo.toml の [lints])。
+# 対象のファイルの先頭に `#![deny(clippy::disallowed_methods)]` を書くと有効になる。
+disallowed-methods = [
+    { path = "array::map", reason = "中身が別の関数に切り出されると、SIMD の値がメモリ経由になって遅い。for で書く" },
+]

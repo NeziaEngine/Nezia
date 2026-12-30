@@ -296,9 +296,12 @@ pub(crate) fn decode_refs<'a>(
         let used = (n - first).min(LANES);
         // 8 個に満たなければ、空きレーンに最後のブロックを入れて捨てる。
         let refs: [_; LANES] = std::array::from_fn(|i| block(first + i.min(used - 1)));
-        let base = refs
-            .each_ref()
-            .map(|r| r.as_ref().map_or(&EMPTY, |r| nth(&r.data.base, r.index)));
+        let mut base: [&[u8; BASE_BYTES]; LANES] = [&EMPTY; LANES];
+        for (base, r) in base.iter_mut().zip(&refs) {
+            if let Some(r) = r {
+                *base = nth(&r.data.base, r.index);
+            }
+        }
         let out = &mut out[first..];
         if let Some(out) = out.first_chunk_mut::<LANES>() {
             simd::decode_base8(&base, out);

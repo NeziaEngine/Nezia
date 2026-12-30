@@ -171,6 +171,9 @@ SpatialSystem → VoiceVirtualizer → AudioLodSystem
   これらの出力は変わらない。
 - SIMD は `adpcm/simd.rs` に閉じ込め、`wide` で書く (`unsafe` なし)。通常版の実装をテストの基準として残し、
   NEON / SSE2 と **ビット単位で一致** させる。
+- Base の展開は `array::map` ではなく `for` で書く。rustc 1.101 では `map` の中身が別の関数に切り出され、
+  レーンの値をメモリ経由で渡すぶん、コールバックの CPU が約 2 割増えていた (Unity、32 ボイス、mono)。
+  `simd.rs` では Clippy (`clippy.toml`) が `array::map` をエラーにする。
 - 展開領域は一覧の順に詰めて並べる。k 番目のブロックの書き込み先は k 番目なので、書き込み先は覚えない。
 
 ### System の分け方と分岐

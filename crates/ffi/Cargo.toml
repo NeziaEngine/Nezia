@@ -23,3 +23,6 @@ nezia_core = { package = "nezia", path = "../core" }
 
 [build-dependencies]
 csbindgen = "1.9"
+
+[lints]
+workspace = true

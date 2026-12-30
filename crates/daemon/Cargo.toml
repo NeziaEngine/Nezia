@@ -37,3 +37,6 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 
 [build-dependencies]
 tonic-build = "0.12"
+
+[lints]
+workspace = true
