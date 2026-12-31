@@ -176,11 +176,11 @@ impl EffectWorlds {
     /// `ReverbWorld::flush_dirty` のみ sample_rate 不要だが内側で吸収する。
     #[inline]
     pub fn flush_dirty(&mut self, sample_rate: f32) {
-        self.lpf.flush_dirty(sample_rate);
-        self.hpf.flush_dirty(sample_rate);
+        self.lpf.set_sample_rate(sample_rate);
+        self.hpf.set_sample_rate(sample_rate);
         self.reverb.flush_dirty();
         self.compressor.flush_dirty(sample_rate);
-        self.peq.flush_dirty(sample_rate);
+        self.peq.set_sample_rate(sample_rate);
         self.limiter.flush_dirty(sample_rate);
     }
 

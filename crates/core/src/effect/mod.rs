@@ -220,7 +220,7 @@ mod tests {
             0,
             state_idx,
         );
-        lpf.flush_dirty(44100.0);
+        lpf.set_sample_rate(44100.0);
 
         // 10kHz サイン波を 4096 サンプル生成 (mono)
         let n = 4096;
@@ -280,6 +280,7 @@ mod tests {
             w.set_param(kind, 1, 0, 9.0);
         }
         w.flush_dirty(48_000.0);
+        w.lpf.apply(0, &mut [0.0; 8], 2, fade::Fade::Start);
         w.set_param(EffectKind::Lpf, 0, 0, 2.0);
         assert!(!w.lpf.dirty[0]);
         w.set_param(EffectKind::Lpf, 0, 0, 300.0);
@@ -304,7 +305,7 @@ mod tests {
             0,
             state_idx,
         );
-        lpf.flush_dirty(44100.0);
+        lpf.set_sample_rate(44100.0);
         meta.set_enabled(id, false);
 
         let mut buf = vec![0.5_f32; 256];

@@ -1,4 +1,7 @@
+use wide::f32x4;
+
 use super::fade::Fade;
+use crate::ramp::Ramp;
 
 /// Biquad 1 段フィルタ係数 (Direct Form I の Transposed Form II 用に正規化済み)。
 ///
@@ -130,10 +133,13 @@ pub(super) fn is_open_hpf(cutoff_hz: f32, q: f32) -> bool {
 
 /// `buf` を in-place で処理する。1 チャンネルなら `left` だけを使い、3 チャンネル目からは
 /// `left` を使い回す。
+///
+/// `next` は、設定が変わったときの新しい係数。係数だけを切り替えると波形が跳ねるので、鳴っている
+/// 途中なら、前の係数と新しい係数の両方で計算して混ぜる。
 pub(super) fn process_buf(
-    c: &BiquadCoeffs,
-    left: &mut BiquadState,
-    right: &mut BiquadState,
+    c: &mut BiquadCoeffs,
+    next: Option<BiquadCoeffs>,
+    [left, right]: [&mut BiquadState; 2],
     buf: &mut [f32],
     channels: usize,
     fade: Fade,
@@ -142,37 +148,89 @@ pub(super) fn process_buf(
         *left = BiquadState::default();
         *right = BiquadState::default();
     }
-    let mix = fade.mix(buf.len() / channels.max(1));
-    if mix.is_flat() {
-        process_with(c, left, right, buf, channels, |_, _, wet| wet);
+    let old = *c;
+    *c = next.unwrap_or(old);
+    // 途中から掛ける・掛け終えるときは、原音と混ぜるだけで足りる。
+    let from = if fade == Fade::Full { old } else { *c };
+    match channels {
+        0 | 1 => run(from, *c, left, right, buf.as_chunks_mut::<1>().0, fade),
+        2 => run(from, *c, left, right, buf.as_chunks_mut::<2>().0, fade),
+        _ => {
+            let mix = fade.mix(buf.len() / channels);
+            for (n, frame) in buf.chunks_exact_mut(channels).enumerate() {
+                let t = if mix.is_flat() { 1.0 } else { mix.at(n) };
+                for (ch, s) in frame.iter_mut().enumerate() {
+                    let state = if ch == 1 { &mut *right } else { &mut *left };
+                    *s += (state.process(*s, c) - *s) * t;
+                }
+            }
+        }
+    }
+}
+
+fn run<const CH: usize>(
+    old: BiquadCoeffs,
+    next: BiquadCoeffs,
+    left: &mut BiquadState,
+    right: &mut BiquadState,
+    frames: &mut [[f32; CH]],
+    fade: Fade,
+) {
+    let mix = fade.mix(frames.len());
+    if old != next {
+        // S 字で混ぜる。新しい係数は、前の出力と合わないところから計算を始めるので、最初の数サンプルが
+        // 大きく外れる。直線で混ぜると、それがわずかに残る。
+        let mix = Ramp::new(0.0, 1.0, frames.len());
+        run_simd([old, next], left, right, frames, |n, _, y, ch| {
+            let t = mix.at(n);
+            y[ch] + (y[ch + 2] - y[ch]) * t * t * (3.0 - 2.0 * t)
+        });
+    } else if mix.is_flat() {
+        run_simd([next; 2], left, right, frames, |_, _, y, ch| y[ch]);
     } else {
-        process_with(c, left, right, buf, channels, |n, dry, wet| {
-            dry + (wet - dry) * mix.at(n)
+        run_simd([next; 2], left, right, frames, |n, dry, y, ch| {
+            dry + (y[ch] - dry) * mix.at(n)
         });
     }
 }
 
-/// `out(フレーム, 入力, フィルタの出力)` を書き戻す。
+/// 2 組の係数で同時に計算し、`out(フレーム, 入力, 出力, チャンネル)` を書き戻す。出力の並びは
+/// [左・1 組目, 右・1 組目, 左・2 組目, 右・2 組目]。続きの状態には 2 組目を残す。
+///
+/// SIMD の 1 語で計算するので、フィルタ 1 つ分とほぼ同じ時間で済む。左右だけなら自動ベクトル化でも
+/// 同じ速さになるが、コンパイラの版や周りの書き方で外れて 1.6 倍ほど遅くなる。
 #[inline(always)]
-fn process_with(
-    c: &BiquadCoeffs,
+fn run_simd<const CH: usize>(
+    [c0, c1]: [BiquadCoeffs; 2],
     left: &mut BiquadState,
     right: &mut BiquadState,
-    buf: &mut [f32],
-    channels: usize,
-    out: impl Fn(usize, f32, f32) -> f32,
+    frames: &mut [[f32; CH]],
+    out: impl Fn(usize, f32, &[f32; 4], usize) -> f32,
 ) {
-    if channels <= 1 {
-        for (n, s) in buf.iter_mut().enumerate() {
-            *s = out(n, *s, left.process(*s, c));
-        }
-        return;
-    }
-    for (n, frame) in buf.chunks_exact_mut(channels).enumerate() {
+    let pair = |a: f32, b: f32| f32x4::from([a, a, b, b]);
+    let both = |l: f32, r: f32| f32x4::from([l, r, l, r]);
+    let (b0, b1, b2) = (pair(c0.b0, c1.b0), pair(c0.b1, c1.b1), pair(c0.b2, c1.b2));
+    let (a1, a2) = (pair(c0.a1, c1.a1), pair(c0.a2, c1.a2));
+    let (mut x1, mut x2) = (both(left.x1, right.x1), both(left.x2, right.x2));
+    let (mut y1, mut y2) = (both(left.y1, right.y1), both(left.y2, right.y2));
+    for (n, frame) in frames.iter_mut().enumerate() {
+        let x = both(frame[0], frame[CH - 1]);
+        let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        (x2, x1, y2, y1) = (x1, x, y1, y);
+        let y = y.to_array();
         for (ch, s) in frame.iter_mut().enumerate() {
-            let state = if ch == 1 { &mut *right } else { &mut *left };
-            *s = out(n, *s, state.process(*s, c));
+            *s = out(n, *s, &y, ch);
         }
+    }
+    let (x1, x2) = (x1.to_array(), x2.to_array());
+    let (y1, y2) = (y1.to_array(), y2.to_array());
+    for (ch, state) in [left, right].into_iter().enumerate().take(CH) {
+        *state = BiquadState {
+            x1: x1[ch],
+            x2: x2[ch],
+            y1: y1[ch + 2],
+            y2: y2[ch + 2],
+        };
     }
 }
 

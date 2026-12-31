@@ -14,6 +14,7 @@ pub struct HpfWorld {
     pub(super) coeffs: Vec<BiquadCoeffs>,
     pub(super) state_l: Vec<BiquadState>,
     pub(super) state_r: Vec<BiquadState>,
+    sample_rate: f32,
 }
 
 impl Default for HpfWorld {
@@ -32,6 +33,7 @@ impl HpfWorld {
             coeffs: Vec::with_capacity(MAX_HPF),
             state_l: Vec::with_capacity(MAX_HPF),
             state_r: Vec::with_capacity(MAX_HPF),
+            sample_rate: 48_000.0,
         }
     }
 
@@ -116,15 +118,15 @@ impl HpfWorld {
         &self.q
     }
 
-    /// dirty フラグが立っているエントリの係数を再計算する (コールバック冒頭で呼ぶ)。
-    /// 音を変えない設定へ移る間は前の係数のまま消していくので、使うときまで計算しない。
-    pub fn flush_dirty(&mut self, sample_rate: f32) {
-        for i in 0..self.dirty.len() {
-            if self.dirty[i] && !self.is_neutral(i as u32) {
-                self.coeffs[i] = BiquadCoeffs::hpf(self.cutoff_hz[i], self.q[i], sample_rate);
-                self.dirty[i] = false;
-            }
-        }
+    /// 係数の計算に使うサンプルレートを渡す (コールバック冒頭で呼ぶ)。
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.sample_rate = sample_rate;
+    }
+
+    /// 設定が変わっていれば、新しい係数を返す。
+    fn take_next(&mut self, i: usize) -> Option<BiquadCoeffs> {
+        std::mem::take(&mut self.dirty[i])
+            .then(|| BiquadCoeffs::hpf(self.cutoff_hz[i], self.q[i], self.sample_rate))
     }
 
     /// いまの設定では音を変えないか。
@@ -139,7 +141,9 @@ impl HpfWorld {
         if i >= self.coeffs.len() {
             return;
         }
-        let (left, right) = (&mut self.state_l[i], &mut self.state_r[i]);
-        process_buf(&self.coeffs[i], left, right, buf, channels, fade);
+        // 掛け終えるときは前の係数のまま消していき、新しい係数は次に使うときに計算する。
+        let next = (fade != Fade::Out).then(|| self.take_next(i)).flatten();
+        let state = [&mut self.state_l[i], &mut self.state_r[i]];
+        process_buf(&mut self.coeffs[i], next, state, buf, channels, fade);
     }
 }

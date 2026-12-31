@@ -927,12 +927,12 @@ cone_lpf   = lerp(outer_lpf, 0, t)      → ボイス内蔵 LPF の量に加算
 |---|---|
 | ボイスへの参照 (dense index) | 4 B |
 | コーンのパラメータ (量子化) | 6 B |
-| LPF の状態 + 係数 | 8 B |
-| **合計** | **18 B** |
+| LPF の状態 + 係数 + 前の係数 | 12 B |
+| **合計** | **22 B** |
 
-- 上限は `EngineConfig::max_filtered_voices` (既定 512) → **約 9 KB**。ほかに、
+- 上限は `EngineConfig::max_filtered_voices` (既定 512) → **約 11 KB**。ほかに、
   ボイス → 行の逆引きが全ボイスに 2 B ずつ (4096 ボイスで 8 KB)。
-  全ボイスの SoA に足す案 (+14 B × 4096 = 56 KB) の約 1/3。
+  全ボイスの SoA に足す案 (+18 B × 4096 = 72 KB) の約 1/4。
 - 上限を超えた場合、そのボイスにはコーン / LPF をかけない (音は鳴る)。件数を計数し、
   Notification `FilteredVoiceOverflow` で知らせる。
 - ボイスの swap_remove に合わせて、参照 (dense index) を更新する。

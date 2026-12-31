@@ -4,6 +4,8 @@
 //! ([`FilteredVoiceWorld`]) に置く。空間計算の最後にこの密配列だけを回し、音量と
 //! フィルタの係数を決める。使わないボイスの仕事は増えない。
 
+use crate::ramp::Ramp;
+
 /// 量子化したコーン。角度は半角の cos (計算に使う形) で持つ。
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,13 +81,17 @@ fn lpf_coef(amount: f32, sample_rate: f32) -> f32 {
 /// ボイス内蔵の 1 極 LPF (ミックスの間だけ借りる)。
 pub(crate) struct VoiceLpf<'a> {
     state: &'a mut f32,
+    applied: &'a mut f32,
     coef: f32,
 }
 
 impl VoiceLpf<'_> {
-    /// モノラルの信号にかける。
+    /// モノラルの信号にかける。係数を急に変えると波形が跳ねるので、前のコールバックの終わりの値から
+    /// 直線で動かす。
     pub(crate) fn process(&mut self, samples: &mut [f32]) {
-        if self.coef >= 1.0 {
+        let from = std::mem::replace(self.applied, self.coef);
+        let coef = Ramp::new(from, self.coef, samples.len());
+        if coef.is_flat() && self.coef >= 1.0 {
             // 素通し。次にかけ始めるときに続きになるよう、最後の値だけ残す。
             if let Some(&last) = samples.last() {
                 *self.state = last;
@@ -101,9 +107,16 @@ impl VoiceLpf<'_> {
         } else {
             *self.state
         };
-        for s in samples {
-            y += self.coef * (*s - y);
-            *s = y;
+        if coef.is_flat() {
+            for s in samples {
+                y += self.coef * (*s - y);
+                *s = y;
+            }
+        } else {
+            for (n, s) in samples.iter_mut().enumerate() {
+                y += coef.at(n) * (*s - y);
+                *s = y;
+            }
         }
         // 無音が続くと非正規化数まで減り続けて遅くなるので、聞こえない値は 0 にする。
         *self.state = if y.abs() < 1e-15 { 0.0 } else { y };
@@ -128,6 +141,8 @@ pub(super) struct FilteredVoiceWorld {
     cones: Vec<ConeDef>,
     /// LPF の状態。NaN は「まだ鳴っていない」。
     states: Vec<f32>,
+    /// 前のコールバックの終わりで使った係数。NaN は「まだ鳴っていない」。
+    applied: Vec<f32>,
     /// LPF の係数。[`PARAM_LPF`] の行では、コーンの計算までの間、こもりの量を置く。
     coefs: Vec<f32>,
     capacity: usize,
@@ -144,6 +159,7 @@ impl FilteredVoiceWorld {
             voices: Vec::with_capacity(capacity),
             cones: Vec::with_capacity(capacity),
             states: Vec::with_capacity(capacity),
+            applied: Vec::with_capacity(capacity),
             coefs: Vec::with_capacity(capacity),
             capacity,
             sample_rate,
@@ -157,6 +173,7 @@ impl FilteredVoiceWorld {
             + vec_cap_bytes(&self.voices)
             + vec_cap_bytes(&self.cones)
             + vec_cap_bytes(&self.states)
+            + vec_cap_bytes(&self.applied)
             + vec_cap_bytes(&self.coefs)
     }
 
@@ -193,6 +210,7 @@ impl FilteredVoiceWorld {
             let row = row as usize;
             self.cones[row] = cone;
             self.states[row] = f32::NAN;
+            self.applied[row] = f32::NAN;
             self.coefs[row] = 1.0;
             self.voices[row] &= !PARAM_LPF;
             return;
@@ -205,6 +223,7 @@ impl FilteredVoiceWorld {
         self.voices.push(dense as u32);
         self.cones.push(cone);
         self.states.push(f32::NAN);
+        self.applied.push(f32::NAN);
         self.coefs.push(1.0);
     }
 
@@ -241,6 +260,7 @@ impl FilteredVoiceWorld {
         self.voices.swap_remove(r);
         self.cones.swap_remove(r);
         self.states.swap_remove(r);
+        self.applied.swap_remove(r);
         self.coefs.swap_remove(r);
         if let Some(&moved) = self.voices.get(r) {
             self.rows[(moved & !PARAM_LPF) as usize] = row;
@@ -293,12 +313,16 @@ impl FilteredVoiceWorld {
             return None;
         }
         let coef = self.coefs[row];
-        if coef >= 1.0 && src_channels <= 1 {
+        let applied = &mut self.applied[row];
+        // 素通しへ移り終えるまでは、もう 1 回かける。
+        if coef >= 1.0 && src_channels <= 1 && (*applied >= 1.0 || applied.is_nan()) {
             self.states[row] = f32::NAN;
+            *applied = 1.0;
             return None;
         }
         Some(VoiceLpf {
             state: &mut self.states[row],
+            applied,
             coef,
         })
     }
@@ -308,6 +332,7 @@ impl FilteredVoiceWorld {
     pub(super) fn reset_lpf(&mut self, dense: usize) {
         if let Some(row) = self.row_of(dense) {
             self.states[row] = f32::NAN;
+            self.applied[row] = f32::NAN;
         }
     }
 }
