@@ -1,8 +1,9 @@
 # ゲームパラメータ (Game Parameter)
 
-> **0.4.x** (2026-12-31 決定)。[実装の手順](#実装の手順) の 1 (値・上書き・自動の値・Clip のつなぎ) と
-> 2 (バスの音量・エフェクトのつなぎ) まで済み。
-> 設計から変えた点と計測の結果は [手順 1](#手順-1-の実装メモ) / [手順 2](#手順-2-の実装メモ) の実装メモ。
+> **0.4.x** (2026-12-31 決定)。[実装の手順](#実装の手順) の 1 (値・上書き・自動の値・Clip のつなぎ)、
+> 2 (バスの音量・エフェクトのつなぎ)、3 (C ABI と名前) まで済み。
+> 設計から変えた点と計測の結果は [手順 1](#手順-1-の実装メモ) / [手順 2](#手順-2-の実装メモ) /
+> [手順 3](#手順-3-の実装メモ) の実装メモ。
 
 速度・体力・エンジン回転数のような **ゲームの値** で、鳴っている音の音量・ピッチ・こもりを連続的に変える。
 Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
@@ -88,6 +89,18 @@ Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
 - 使えるのは 3D のボイスだけ。2D のボイスとバスでは初期値を使う。
 - 上書きの行を使わない。滑らかにする処理も通さない (位置の変化に、そのまま追従する)。
 
+### 名前
+
+登録時に論理 ID ([dictionary.md](dictionary.md#論理-id)) を付けられる。付けなくてもよい。
+
+- **Event / サウンドとは別の名前空間**。`"rain"` という Event とゲームパラメータがあってもよい
+  (呼ぶ関数が違うので取り違えない)。
+- 登録済みのゲームパラメータと重なると、登録に失敗する。解除した名前はすぐ使い直せる。
+- Event の名前は `update()` で引くが、こちらは **呼んだその場で引く**。値の書き込みは直接経路なので、
+  後回しにすると名前と ID で効く時点が変わるため。名前がなければその場で失敗が返る。
+- 種類は既定で 128 件までなので、表を作らず登録簿を端から探す。毎フレーム多数のエミッターに書くときは、
+  1 回だけ引いた ID を使う。
+
 ### どの値が使われるか
 
 1. ボイスのエミッターに上書きがあれば、その値。
@@ -160,7 +173,7 @@ Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
 
 | 構造 | 1 件の中身 | 算出式 | 既定 |
 |---|---|---|---:|
-| 値の種類 | 制御側の登録簿 20 + 空き番号 2 + サウンド側の定義 (種類・速さ) 12 | `max_game_params` (128) × 34 B | 4.3 KB |
+| 値の種類 | 制御側の登録簿 24 (名前 4 を含む) + 空き番号 2 + サウンド側の定義 (種類・速さ) 12 | `max_game_params` (128) × 38 B | 4.8 KB |
 | 目標といまの値 | 目標 4 + いまの値 4 | (128 + 512) × 8 B | 5.0 KB |
 | 上書き | 制御側の (値の番号, 次) 4 + サウンド側の (エミッター, 値の番号) 6 | `max_param_overrides` (512) × 10 B | 5.0 KB |
 | エミッター → 最初の上書き (制御側) | u16 | `max_emitters` × 2 B | 2.0 KB |
@@ -168,7 +181,7 @@ Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
 | ボイスの行 | ボイス 4 + つなぎ 4 件 × 4 | `max_param_voices` (256) × 20 B | 5.0 KB |
 | バスのつなぎ | サウンド側 (つなぎ先 12 + 値とカーブの番号 4) + 制御側の控え 20 | 64 × 36 B | 2.3 KB |
 | 使い終わった番号の返却ビットなど | カーブ 4,096 本ぶんのビット × 2 ほか | — | 1.4 KB |
-| **合計** | | | **25.4 KB** |
+| **合計** | | | **25.9 KB** |
 
 このほか、バスに掛ける音量の列 (`max_buses` × 4 B = 128 B) は、使わなくても確保する。
 
@@ -239,12 +252,18 @@ impl SoundEngine {
     pub fn register_game_param(&mut self, def: &GameParamDef) -> Option<GameParamId>;
     pub fn unregister_game_param(&mut self, id: GameParamId) -> bool;
 
+    /// 名前から引く。
+    pub fn find_game_param(&self, name: LogicalId) -> Option<GameParamId>;
+
     /// 全体の値。
     pub fn set_game_param(&mut self, id: GameParamId, value: f32) -> bool;
+    pub fn set_game_param_by_name(&mut self, name: LogicalId, value: f32) -> bool;
     /// エミッターの上書き。
     pub fn set_emitter_game_param(&mut self, emitter: EmitterId, id: GameParamId, value: f32) -> bool;
+    pub fn set_emitter_game_param_by_name(&mut self, emitter: EmitterId, name: LogicalId, value: f32) -> bool;
     /// 多数のエミッターの値をまとめて書く (毎フレーム用)。書けた数を返す。
-    pub fn batch_set_emitter_game_param(&mut self, id: GameParamId, values: &[(EmitterId, f32)]) -> usize;
+    pub fn batch_set_emitter_game_param(&mut self, id: GameParamId,
+        values: impl IntoIterator<Item = (EmitterId, f32)>) -> usize;
     pub fn clear_emitter_game_param(&mut self, emitter: EmitterId, id: GameParamId) -> bool;
 
     /// 等間隔に並べた縦軸の値から、つなぎのカーブを作る。
@@ -255,6 +274,9 @@ impl SoundEngine {
     pub fn bind_bus_gain(&mut self, bus: EntityId, param: GameParamId, curve: GameParamCurveId)
         -> Option<GameParamBindingId>;
     pub fn bind_effect_param<P: EffectParamId>(&mut self, effect: EffectId, effect_param: P,
+        param: GameParamId, curve: GameParamCurveId) -> Option<GameParamBindingId>;
+    /// パラメータを番号で指定する版 (統合層用)。
+    pub fn bind_effect_param_index(&mut self, effect: EffectId, effect_param: u8,
         param: GameParamId, curve: GameParamCurveId) -> Option<GameParamBindingId>;
     pub fn unbind_game_param(&mut self, id: GameParamBindingId) -> bool;
 }
@@ -301,7 +323,7 @@ NeziaEngine.SetParameter("rpm", 3500f, car);    // 名前でも呼べる
 |---|---|---|
 | 1 **(済)** | core: 値・上書き・自動の値・Clip のつなぎ | 下のテストとベンチ。ゲインの段差の測定 |
 | 2 **(済)** | core: バスの音量・エフェクトのつなぎ | Snapshot と同時に使うテスト |
-| 3 | FFI + 名前での指定 | — |
+| 3 **(済)** | FFI + 名前での指定 | C ABI の結合テスト |
 | 4 | Unity: アセット・Inspector・`SetParameter` | Play Mode のテスト |
 | 5 | daemon / Editor の試聴で値を動かす | — |
 
@@ -386,6 +408,19 @@ M4 Max、480 フレーム、バス 31 本に LPF を 2 個ずつ (62 個)、音�
 | LPF のカットオフ 20 kHz → 200 Hz (つながない) | -57 dB | -56 dB | -49 dB |
 | Peaking EQ 0 → -24 dB (つながない) | -67 dB | -63 dB | -59 dB |
 | Reverb の room size 0 → 1 (つながない) | -76 dB | -73 dB | -69 dB |
+
+### 手順 3 の実装メモ
+
+C ABI は `crates/ffi/src/game_param.rs`。
+
+- **Clip のつなぎ**は、エフェクトや Send と同じく全 Clip ぶんを 1 本の配列で渡し、`NeziaClipParams` の
+  `param_start` / `param_count` で範囲を指す (`nezia_sound_register_clips` の `game_params`)。
+- **エフェクトのパラメータは番号 (`u8`) で渡す**。型で守れない代わりに、core が種別ごとの個数と照合して
+  ない番号を断る (`bind_effect_param_index`)。
+- **一括の書き込みは、変換用の配列を作らない**。渡された配列を順に読みながら書く。
+- **結果コード**: NaN は `InvalidArgument`。無効な ID・自動の値・上書きの上限は、どれも `InvalidHandle` で返る。
+- 設定 3 項目 (`max_game_params` / `max_param_overrides` / `max_param_voices`) と、`NeziaMemoryBudget` の
+  `game_param_bytes` を足した。構造体の大きさが変わるので、ラッパー側はバインディングと一緒に更新する。
 
 ## 関連ドキュメント
 

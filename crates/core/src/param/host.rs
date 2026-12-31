@@ -11,6 +11,7 @@ use super::{
     ParamLink, ParamLinks, ParamRule, ParamShared, ParamWorld,
 };
 use crate::config::EngineConfig;
+use crate::dictionary::LogicalId;
 
 const NONE: u16 = u16::MAX;
 
@@ -18,6 +19,9 @@ struct Slot {
     generation: u32,
     live: bool,
     source: GameParamSource,
+    /// `name` が有効か (`Option` にすると 1 件 4 B 増える)。
+    named: bool,
+    name: u32,
     /// この値を使う Clip とバスのつなぎの数。
     refs: u32,
     min: f32,
@@ -138,7 +142,8 @@ impl ParamHost {
     // ── 値の種類 ────────────────────────────────────────────────
 
     pub(crate) fn register(&mut self, def: &GameParamDef) -> Option<(GameParamId, ParamCommand)> {
-        if !def.is_valid() || self.max_params == 0 {
+        let taken = def.name.is_some_and(|n| self.find(n).is_some());
+        if !def.is_valid() || taken || self.max_params == 0 {
             return None;
         }
         self.ensure_allocated();
@@ -148,6 +153,8 @@ impl ParamHost {
             generation: 0,
             live: true,
             source: def.source,
+            named: def.name.is_some(),
+            name: def.name.map_or(0, |n| n.0),
             refs: 0,
             min: def.min,
             inv_range,
@@ -193,6 +200,16 @@ impl ParamHost {
         s.live = false;
         s.generation = s.generation.wrapping_add(1);
         Some((s.refs == 0).then_some(ParamCommand::RetireParam { index }))
+    }
+
+    /// 名前から引く。件数が少ないので、登録簿を端から探す。
+    pub(crate) fn find(&self, name: LogicalId) -> Option<GameParamId> {
+        let found = |s: &Slot| s.live && s.named && s.name == name.0;
+        let index = self.slots.iter().position(found)?;
+        Some(GameParamId {
+            index: index as u32,
+            generation: self.slots[index].generation,
+        })
     }
 
     fn resolve(&self, id: GameParamId) -> Option<u16> {

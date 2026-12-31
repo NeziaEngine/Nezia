@@ -223,10 +223,18 @@ fn memory_budget_from_config() {
             fixed_bytes: 0,
             capture_bytes: 0,
             profiler_bytes: 0,
+            game_param_bytes: 0,
         };
         let r = nezia_engine_config_memory_budget(&cfg, 48_000, 2, &mut out);
         assert_eq!(r, NeziaResult::Ok);
         let default_bytes = out.fixed_bytes;
+        // ゲームパラメータは別枠。使わない設定なら 0 になる。
+        assert_eq!((cfg.max_game_params, cfg.max_param_overrides), (128, 512));
+        assert!(out.game_param_bytes > 0);
+        cfg.max_game_params = 0;
+        let r = nezia_engine_config_memory_budget(&cfg, 48_000, 2, &mut out);
+        assert_eq!((r, out.game_param_bytes), (NeziaResult::Ok, 0));
+        assert_eq!(out.fixed_bytes, default_bytes);
         cfg.max_buses = 8;
         let r = nezia_engine_config_memory_budget(&cfg, 48_000, 2, &mut out);
         assert_eq!(r, NeziaResult::Ok);

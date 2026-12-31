@@ -5,6 +5,7 @@ use core::slice;
 
 use crate::attenuation_curve::NeziaAttenuationCurveId;
 use crate::engine::NeziaEngine;
+use crate::game_param::NeziaClipGameParam;
 use crate::panic::{guard_result, guard_value};
 use crate::types::{
     NeziaAttenuationModel, NeziaBufferId, NeziaEmitterId, NeziaEntityId, NeziaPlayingId,
@@ -163,18 +164,25 @@ pub struct NeziaClipParams {
     pub cone_outer_gain: f32,
     /// 外側のこもり (0.0..=1.0)。0 より大きいと、ステレオの素材はモノラルにして鳴らす。
     pub cone_outer_lpf: f32,
+    /// この Clip のゲームパラメータのつなぎの位置 (同 `game_params` 配列の添字)。
+    pub param_start: u32,
+    /// ゲームパラメータのつなぎの件数 (0..=4)。
+    pub param_count: u8,
+    pub _pad: [u8; 3],
 }
 
 impl NeziaClipParams {
     /// 範囲・件数・種類・タップ位置が不正なら `None` (その Clip は登録しない)。
-    /// `all_effects` / `all_sends` は呼出側が渡した雛形の配列全体。
+    /// `all_effects` / `all_sends` / `all_params` は呼出側が渡した雛形の配列全体。
     fn to_core(
         self,
         all_effects: &[NeziaClipEffect],
         all_sends: &[NeziaClipSend],
+        all_params: &[NeziaClipGameParam],
     ) -> Option<ClipParams> {
         let (ne, ns) = (self.effect_count as usize, self.send_count as usize);
-        if ne > MAX_CLIP_EFFECTS || ns > MAX_CLIP_SENDS {
+        let np = self.param_count as usize;
+        if ne > MAX_CLIP_EFFECTS || ns > MAX_CLIP_SENDS || np > MAX_CLIP_PARAMS {
             return None;
         }
         let range = |start: u32, n: usize, len: usize| {
@@ -183,6 +191,7 @@ impl NeziaClipParams {
         };
         let es = range(self.effect_start, ne, all_effects.len())?;
         let ss = range(self.send_start, ns, all_sends.len())?;
+        let ps = range(self.param_start, np, all_params.len())?;
         let mut effects = [None; MAX_CLIP_EFFECTS];
         for (i, d) in effects.iter_mut().take(ne).enumerate() {
             *d = Some(all_effects[es + i].to_core()?);
@@ -190,6 +199,10 @@ impl NeziaClipParams {
         let mut sends = [None; MAX_CLIP_SENDS];
         for (i, d) in sends.iter_mut().take(ns).enumerate() {
             *d = Some(all_sends[ss + i].to_core()?);
+        }
+        let mut params = [None; MAX_CLIP_PARAMS];
+        for (i, d) in params.iter_mut().take(np).enumerate() {
+            *d = Some(all_params[ps + i].to_core());
         }
         Some(ClipParams {
             buffer: self.buffer.to_core(),
@@ -215,7 +228,7 @@ impl NeziaClipParams {
             }),
             effects,
             sends,
-            params: [None; MAX_CLIP_PARAMS],
+            params,
         })
     }
 }
@@ -223,13 +236,13 @@ impl NeziaClipParams {
 /// Clip をまとめて登録する。`out_ids[i]` に `params[i]` の ID (無効な要素は INVALID) を書く。
 /// 戻り値は登録できた件数 (`engine` が NULL なら -1)。定義表の公開は 1 回。
 ///
-/// エフェクト / Send の雛形は全 Clip ぶんを 1 本ずつの配列 (`effects` / `sends`) に並べ、
-/// 各 Clip は `effect_start` / `effect_count` (`send_*` も同様) でその範囲を指す。
-/// 雛形が無ければ配列は NULL・長さ 0 でよい。
+/// エフェクト / Send の雛形とゲームパラメータのつなぎは、全 Clip ぶんを 1 本ずつの配列
+/// (`effects` / `sends` / `game_params`) に並べ、各 Clip は `effect_start` / `effect_count`
+/// (`send_*` / `param_*` も同様) でその範囲を指す。無ければ配列は NULL・長さ 0 でよい。
 ///
 /// # 安全性
 /// `params` / `out_ids` は `count` 要素分、`effects` は `effects_len` 要素分、`sends` は
-/// `sends_len` 要素分の有効領域を指すこと (長さ 0 なら NULL 可)。
+/// `sends_len` 要素分、`game_params` は `game_params_len` 要素分の有効領域を指すこと (長さ 0 なら NULL 可)。
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn nezia_sound_register_clips(
@@ -241,6 +254,8 @@ pub unsafe extern "C" fn nezia_sound_register_clips(
     effects_len: usize,
     sends: *const NeziaClipSend,
     sends_len: usize,
+    game_params: *const NeziaClipGameParam,
+    game_params_len: usize,
 ) -> i32 {
     guard_value(-1, || {
         let Some(engine) = (unsafe { engine.as_mut() }) else {
@@ -255,10 +270,13 @@ pub unsafe extern "C" fn nezia_sound_register_clips(
         // SAFETY: 呼出側契約により params / out_ids は count 要素分の有効領域。
         let input = unsafe { slice::from_raw_parts(params, count) };
         let out = unsafe { slice::from_raw_parts_mut(out_ids, count) };
-        if (effects_len > 0 && effects.is_null()) || (sends_len > 0 && sends.is_null()) {
+        if (effects_len > 0 && effects.is_null())
+            || (sends_len > 0 && sends.is_null())
+            || (game_params_len > 0 && game_params.is_null())
+        {
             return -1;
         }
-        // SAFETY: 呼出側契約により effects / sends は各長さぶんの有効領域 (長さ 0 なら読まない)。
+        // SAFETY: 呼出側契約により effects / sends / game_params は各長さぶんの有効領域 (長さ 0 なら読まない)。
         let all_effects: &[NeziaClipEffect] = if effects_len == 0 {
             &[]
         } else {
@@ -269,9 +287,14 @@ pub unsafe extern "C" fn nezia_sound_register_clips(
         } else {
             unsafe { slice::from_raw_parts(sends, sends_len) }
         };
+        let all_params: &[NeziaClipGameParam] = if game_params_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(game_params, game_params_len) }
+        };
         let converted: Vec<Option<ClipParams>> = input
             .iter()
-            .map(|p| p.to_core(all_effects, all_sends))
+            .map(|p| p.to_core(all_effects, all_sends, all_params))
             .collect();
         let core_params: Vec<ClipParams> = converted.iter().flatten().copied().collect();
         let mut ids = engine.inner.register_clips(&core_params).into_iter();
@@ -474,6 +497,7 @@ pub unsafe extern "C" fn nezia_sound_play(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game_param::{NeziaGameParamCurveId, NeziaGameParamId};
 
     fn send() -> NeziaClipSend {
         NeziaClipSend {
@@ -523,6 +547,9 @@ mod tests {
             cone_outer_angle: 360.0,
             cone_outer_gain: 1.0,
             cone_outer_lpf: 0.0,
+            param_start: 0,
+            param_count: 0,
+            _pad: [0; 3],
         }
     }
 
@@ -534,7 +561,7 @@ mod tests {
         p.cone_outer_angle = 120.0;
         p.cone_outer_gain = 0.25;
         p.cone_outer_lpf = 0.5;
-        let spatial = |p: NeziaClipParams| p.to_core(&[], &[]).unwrap().spatial.unwrap();
+        let spatial = |p: NeziaClipParams| p.to_core(&[], &[], &[]).unwrap().spatial.unwrap();
         assert_eq!(spatial(p).cone, None);
         p.has_cone = 1;
         assert_eq!(
@@ -566,7 +593,7 @@ mod tests {
         p.effect_count = 1;
         p.send_start = 1;
         p.send_count = 1;
-        let c = p.to_core(&effects, &sends).expect("valid");
+        let c = p.to_core(&effects, &sends, &[]).expect("valid");
         assert_eq!(
             c.effects[0],
             Some(ClipEffect::PeakingEq {
@@ -579,7 +606,7 @@ mod tests {
         assert_eq!(c.sends[0].unwrap().position, SendPosition::Post);
         assert!(c.sends[1].is_none());
         // 件数 0 なら範囲は見ない。
-        assert!(params().to_core(&[], &[]).is_some());
+        assert!(params().to_core(&[], &[], &[]).is_some());
     }
 
     #[test]
@@ -593,24 +620,48 @@ mod tests {
             kind: 9,
             ..NeziaClipEffect::default()
         }];
-        assert!(p.to_core(&bad, &sends).is_none(), "未知の種類");
+        assert!(p.to_core(&bad, &sends, &[]).is_none(), "未知の種類");
 
         let mut p = params();
         p.effect_count = 2;
-        assert!(p.to_core(&effects, &sends).is_none(), "範囲外");
+        assert!(p.to_core(&effects, &sends, &[]).is_none(), "範囲外");
 
         let mut p = params();
         p.send_count = 1;
         let mut s = send();
         s.position = 7;
-        assert!(p.to_core(&effects, &[s]).is_none(), "不正なタップ位置");
+        assert!(p.to_core(&effects, &[s], &[]).is_none(), "不正なタップ位置");
 
         let mut s = send();
         s.target_kind = 9;
-        assert!(p.to_core(&effects, &[s]).is_none(), "未知の送り先種別");
+        assert!(p.to_core(&effects, &[s], &[]).is_none(), "未知の送り先種別");
 
         let mut p = params();
         p.effect_count = MAX_CLIP_EFFECTS as u8 + 1;
-        assert!(p.to_core(&effects, &sends).is_none(), "件数超過");
+        assert!(p.to_core(&effects, &sends, &[]).is_none(), "件数超過");
+    }
+
+    #[test]
+    fn game_params_read_their_own_range() {
+        let link = |i| NeziaClipGameParam {
+            param: NeziaGameParamId {
+                index: i,
+                generation: 1,
+            },
+            curve: NeziaGameParamCurveId {
+                index: i + 10,
+                generation: 2,
+            },
+        };
+        let all: [_; 6] = std::array::from_fn(|i| link(i as u32));
+        let mut p = params();
+        (p.param_start, p.param_count) = (1, 2);
+        let c = p.to_core(&[], &[], &all).expect("valid");
+        let want = [Some(all[1].to_core()), Some(all[2].to_core()), None, None];
+        assert_eq!(c.params, want);
+        (p.param_start, p.param_count) = (5, 2);
+        assert!(p.to_core(&[], &[], &all).is_none(), "範囲外");
+        (p.param_start, p.param_count) = (0, 5);
+        assert!(p.to_core(&[], &[], &all).is_none(), "件数超過");
     }
 }

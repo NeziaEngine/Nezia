@@ -459,7 +459,7 @@ pub struct NeziaBytes {
 
 /// エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
 ///
-/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` / `max_filtered_voices` / `max_reverbs` / `max_compressors` は `>= 0`) で
+/// `nezia_engine_new_with_config` に渡す。各値は `>= 1` (`max_sequences` / `max_filtered_voices` / `max_reverbs` / `max_compressors` / ゲームパラメータの 3 項目は `>= 0`) で
 /// `max_physical_voices <= max_sources` を満たす必要がある。違反時は
 /// `nezia_engine_new_with_config` が NULL を返す。
 ///
@@ -502,6 +502,14 @@ pub struct NeziaEngineConfig {
     pub max_reverbs: u32,
     /// 同時に使える Compressor の上限 (`0..=256`)。既定 4。1 個あたり約 33 KB。
     pub max_compressors: u32,
+    /// ゲームパラメータの種類の上限 (`0..=16383`)。既定 128。`0` なら使わない。
+    /// 最初に登録するまで、以下 3 つの分のメモリは確保しない。
+    pub max_game_params: u32,
+    /// エミッターごとのゲームパラメータの値の、全エミッターの合計の上限
+    /// (`max_game_params` との和が 65535 未満)。既定 512。
+    pub max_param_overrides: u32,
+    /// ゲームパラメータのカーブを同時に使えるボイスの上限。既定 256。
+    pub max_param_voices: u32,
 }
 
 /// `nezia_engine_config_memory_budget` の結果 (バイト)。音声データ・Clip・Event など、
@@ -515,6 +523,8 @@ pub struct NeziaMemoryBudget {
     pub capture_bytes: u64,
     /// 初めてプロファイラを有効にしたときに加わる分。
     pub profiler_bytes: u64,
+    /// 初めてゲームパラメータを登録したときに加わる分。
+    pub game_param_bytes: u64,
 }
 
 /// `NeziaEngineConfig::update_mode`: ゲームスレッドが制御側の処理を回す。
@@ -542,8 +552,9 @@ impl NeziaEngineConfig {
             max_buses: self.max_buses as usize,
             max_reverbs: self.max_reverbs as usize,
             max_compressors: self.max_compressors as usize,
-            // ゲームパラメータの設定はまだ C ABI に出していない。
-            ..EngineConfig::default()
+            max_game_params: self.max_game_params as usize,
+            max_param_overrides: self.max_param_overrides as usize,
+            max_param_voices: self.max_param_voices as usize,
         }
     }
 
@@ -565,6 +576,9 @@ impl NeziaEngineConfig {
             max_buses: c.max_buses as u32,
             max_reverbs: c.max_reverbs as u32,
             max_compressors: c.max_compressors as u32,
+            max_game_params: c.max_game_params as u32,
+            max_param_overrides: c.max_param_overrides as u32,
+            max_param_voices: c.max_param_voices as u32,
         }
     }
 }

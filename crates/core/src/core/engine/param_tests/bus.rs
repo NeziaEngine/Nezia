@@ -516,3 +516,31 @@ fn measure_bus_effect_steps() {
         &[0.0, -24.0],
     );
 }
+
+/// 番号での指定は、種別ごとに持つパラメータだけを受け付ける。
+#[test]
+fn effect_params_by_index() {
+    let mut r = Rig::new();
+    let p = r.param(1.0, 0.0);
+    let c = r.curve(GameParamTarget::EffectParam, &[100.0, 500.0]);
+    let last = [
+        (EffectKind::Lpf, LpfParam::Q.as_u8()),
+        (EffectKind::Hpf, HpfParam::Q.as_u8()),
+        (EffectKind::Reverb, ReverbParam::Width.as_u8()),
+        (EffectKind::Compressor, CompressorParam::MakeupDb.as_u8()),
+        (EffectKind::PeakingEq, PeakingEqParam::GainDb.as_u8()),
+        (EffectKind::Limiter, LimiterParam::ReleaseMs.as_u8()),
+    ];
+    for (kind, last) in last {
+        let bus = r.core.create_bus(1.0).unwrap();
+        let e = r.effect(bus, kind);
+        assert!(r.core.bind_effect_param_index(e, last, p, c).is_some());
+        let over = r.core.bind_effect_param_index(e, last + 1, p, c);
+        assert!(over.is_none(), "{kind:?}");
+    }
+    let bus = r.core.create_bus(1.0).unwrap();
+    let e = r.effect(bus, EffectKind::Lpf);
+    assert!(r.core.bind_effect_param_index(e, 0, p, c).is_some());
+    r.run(2);
+    near(r.cutoff(e) / 500.0, 1.0);
+}

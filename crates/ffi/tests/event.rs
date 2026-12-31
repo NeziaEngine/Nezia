@@ -46,6 +46,9 @@ unsafe fn clip(engine: *mut NeziaEngine, frames: usize, looping: bool) -> NeziaS
         cone_outer_angle: 360.0,
         cone_outer_gain: 1.0,
         cone_outer_lpf: 0.0,
+        param_start: 0,
+        param_count: 0,
+        _pad: [0; 3],
     };
     let mut id = NeziaSoundId {
         index: u32::MAX,
@@ -57,6 +60,8 @@ unsafe fn clip(engine: *mut NeziaEngine, frames: usize, looping: bool) -> NeziaS
             &params,
             &mut id,
             1,
+            std::ptr::null(),
+            0,
             std::ptr::null(),
             0,
             std::ptr::null(),

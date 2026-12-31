@@ -13,6 +13,7 @@
 //! 値の番号は 1 つの空間にまとめる: `0..max_params` が全体の値、その後ろがエミッターの上書き。
 //! つなぎは番号だけを持つので、全体の値か上書きかを区別せずに引ける。
 
+use crate::dictionary::LogicalId;
 use crate::effect::EffectId;
 use crate::entity::EntityId;
 
@@ -78,10 +79,13 @@ pub struct GameParamDef {
     pub rise_seconds: f32,
     pub fall_seconds: f32,
     pub source: GameParamSource,
+    /// 名前 (`find_game_param` / `*_by_name` で引く)。Event やサウンドの名前とは別に扱うので、
+    /// 同じ名前でもよい。登録済みのゲームパラメータと重なると、登録に失敗する。
+    pub name: Option<LogicalId>,
 }
 
 impl GameParamDef {
-    /// ゲームが書く値。上がる・下がる時間は 0.1 秒。
+    /// ゲームが書く、名前のない値。上がる・下がる時間は 0.1 秒。
     #[must_use]
     pub fn new(min: f32, max: f32, default: f32) -> Self {
         Self {
@@ -91,6 +95,7 @@ impl GameParamDef {
             rise_seconds: 0.1,
             fall_seconds: 0.1,
             source: GameParamSource::Game,
+            name: None,
         }
     }
 
