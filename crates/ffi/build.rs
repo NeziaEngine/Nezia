@@ -8,6 +8,7 @@ fn main() {
         "src/types.rs",
         "src/engine.rs",
         "src/buffer.rs",
+        "src/buffer_async.rs",
         "src/buffer_reader.rs",
         "src/playing.rs",
         "src/event.rs",

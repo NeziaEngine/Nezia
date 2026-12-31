@@ -88,6 +88,13 @@ fn from_proto_kind(v: i32) -> Option<nezia_core::NotificationKind> {
     u8::try_from(v.checked_sub(1)?)
         .ok()
         .and_then(nezia_core::NotificationKind::from_u8)
+        .filter(|&k| !is_load_result(k))
+}
+
+/// 非同期ロードの結果か。daemon は `load_async` を使わないので届かず、proto にも無い。
+fn is_load_result(k: nezia_core::NotificationKind) -> bool {
+    use nezia_core::NotificationKind as K;
+    matches!(k, K::BufferLoaded | K::LoadFailed)
 }
 
 /// 購読者が受け取る種類のビット (core の `NotificationKind` の値)。空なら既定の種類。
@@ -96,7 +103,7 @@ fn subscription_mask(kinds: &[i32]) -> Result<u32, i32> {
     if kinds.is_empty() {
         return Ok(nezia_core::NotificationKind::ALL
             .iter()
-            .filter(|k| k.is_default_enabled())
+            .filter(|&&k| k.is_default_enabled() && !is_load_result(k))
             .fold(0, |m, k| m | 1 << *k as u8));
     }
     kinds.iter().try_fold(0u32, |m, &v| {
@@ -104,11 +111,12 @@ fn subscription_mask(kinds: &[i32]) -> Result<u32, i32> {
     })
 }
 
-/// core の通知を proto へ変換する (1:1)。
-fn to_proto_notification(n: nezia_core::Notification) -> Kind {
+/// core の通知を proto へ変換する (1:1)。proto に無い種類は `None`。
+fn to_proto_notification(n: nezia_core::Notification) -> Option<Kind> {
     use nezia_core::{EndReason, EventFailReason, Notification as N, PlayFailReason};
     let playing = |p| Some(to_proto_playing(p));
-    match n {
+    Some(match n {
+        N::BufferLoaded { .. } | N::LoadFailed { .. } => return None,
         N::VoiceEnded { playing: p, reason } => Kind::VoiceEnded(pb::VoiceEnded {
             playing: playing(p),
             reason: match reason {
@@ -181,7 +189,7 @@ fn to_proto_notification(n: nezia_core::Notification) -> Kind {
         N::ParamVoiceOverflow { count } => {
             Kind::ParamVoiceOverflow(pb::ParamVoiceOverflow { count })
         }
-    }
+    })
 }
 
 /// 省略した項目はエンジンの既定にする。
@@ -497,8 +505,11 @@ fn relay_notifications(
     let relay = async move {
         loop {
             let kind = match rx.recv().await {
-                Ok(n) if mask & (1 << n.kind() as u8) != 0 => to_proto_notification(n),
-                Ok(_) => continue,
+                Ok(n) if mask & (1 << n.kind() as u8) == 0 => continue,
+                Ok(n) => match to_proto_notification(n) {
+                    Some(kind) => kind,
+                    None => continue,
+                },
                 // 購読者が配信に追いつけなかった: 取りこぼし数を通知して継続。
                 Err(broadcast::error::RecvError::Lagged(n)) => {
                     Kind::SubscriberLagged(pb::SubscriberLagged {
@@ -597,7 +608,8 @@ mod tests {
             Some(NotificationKind::FilteredVoiceOverflow)
         );
         for k in NotificationKind::ALL {
-            assert_eq!(from_proto_kind(k as i32 + 1), Some(k));
+            let want = (!is_load_result(k)).then_some(k);
+            assert_eq!(from_proto_kind(k as i32 + 1), want);
         }
         assert_eq!(
             from_proto_kind(NotificationKind::ALL.len() as i32 + 1),
@@ -623,7 +635,7 @@ mod tests {
             playing: P,
             reason: EndReason::StopAll,
         });
-        let Kind::VoiceEnded(v) = n else {
+        let Some(Kind::VoiceEnded(v)) = n else {
             panic!("{n:?}")
         };
         assert_eq!(v.playing, Some(to_proto_playing(P)));
@@ -635,11 +647,11 @@ mod tests {
         });
         assert!(matches!(
             n,
-            Kind::LoopWrapped(pb::LoopWrapped { count: 5, .. })
+            Some(Kind::LoopWrapped(pb::LoopWrapped { count: 5, .. }))
         ));
         assert!(matches!(
             to_proto_notification(N::DeviceLost),
-            Kind::DeviceLost(_)
+            Some(Kind::DeviceLost(_))
         ));
     }
 }

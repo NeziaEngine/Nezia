@@ -119,6 +119,8 @@ pub const NEZIA_NOTIFICATION_VOICE_RESTORED: u8 = 13;
 pub const NEZIA_NOTIFICATION_LOOP_WRAPPED: u8 = 14;
 pub const NEZIA_NOTIFICATION_FILTERED_VOICE_OVERFLOW: u8 = 15;
 pub const NEZIA_NOTIFICATION_PARAM_VOICE_OVERFLOW: u8 = 16;
+pub const NEZIA_NOTIFICATION_BUFFER_LOADED: u8 = 17;
+pub const NEZIA_NOTIFICATION_LOAD_FAILED: u8 = 18;
 
 /// ボイスの終了理由 (`NeziaNotification::reason`、`kind == VOICE_ENDED` のとき有効)。
 /// 0 = 自然終了 / 1 = 停止 / 2 = StopAll / 3 = 発音失敗。
@@ -143,6 +145,8 @@ pub type NeziaEndReason = u8;
 /// | `LOOP_WRAPPED` | ボイスを生んだ Playing の index | generation | 前回の poll から先頭に戻った回数 |
 /// | `FILTERED_VOICE_OVERFLOW` | コーンを付けられなかったボイスの数 | — | — |
 /// | `PARAM_VOICE_OVERFLOW` | ゲームパラメータのカーブを付けられなかったボイスの数 | — | — |
+/// | `BUFFER_LOADED` | バッファの index | generation | 非同期ロードの ID |
+/// | `LOAD_FAILED` | — | — | 非同期ロードの ID (`reason` = 0 読めない・未対応のデータ / 1 キャンセル) |
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NeziaNotification {
@@ -157,6 +161,14 @@ pub struct NeziaNotification {
 const _: () = assert!(std::mem::size_of::<NeziaNotification>() == 16);
 
 impl NeziaNotification {
+    /// 非同期ロードの結果か。
+    pub(crate) fn is_load_result(&self) -> bool {
+        matches!(
+            self.kind,
+            NEZIA_NOTIFICATION_BUFFER_LOADED | NEZIA_NOTIFICATION_LOAD_FAILED
+        )
+    }
+
     fn playing(kind: u8, playing: nezia_core::PlayingId) -> Self {
         Self {
             kind,
@@ -256,6 +268,19 @@ impl NeziaNotification {
             N::ParamVoiceOverflow { count } => Self {
                 kind: NEZIA_NOTIFICATION_PARAM_VOICE_OVERFLOW,
                 a: count,
+                ..Self::default()
+            },
+            N::BufferLoaded { load, buffer } => Self {
+                kind: NEZIA_NOTIFICATION_BUFFER_LOADED,
+                a: buffer.index,
+                b: buffer.generation,
+                c: load.0,
+                ..Self::default()
+            },
+            N::LoadFailed { load, reason } => Self {
+                kind: NEZIA_NOTIFICATION_LOAD_FAILED,
+                reason: reason as u8,
+                c: load.0,
                 ..Self::default()
             },
         }

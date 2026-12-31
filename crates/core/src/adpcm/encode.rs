@@ -3,12 +3,16 @@
 //! Base はグループごとに、復元しながら誤差が最小になる係数と目盛りを選ぶ。総当たりは遅いので、
 //! 元の値から予測した残差の大きさで目盛りの候補を絞り、係数 8 組をまとめて (SIMD で) 試す。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 
 /// 係数の数 = 同時に試すレーンの数。
 const LANES: usize = COEFS.len();
 /// 残差から見積もった目盛りに対して試す番号の差。総当たりと同じ SNR になる。
 const TRIES: [i32; 3] = [-1, 0, 1];
+/// 中止の確認の間隔 (フレーム)。1 チャンネルで 1 ms 弱。
+const CANCEL_FRAMES: usize = BLOCK_FRAMES * 256;
 
 /// Base の 1 グループの候補。
 #[derive(Clone, Copy)]
@@ -27,6 +31,18 @@ impl AdpcmData {
         sample_rate: u32,
         max_layer: AdpcmLayer,
     ) -> Result<Self, &'static str> {
+        let never = AtomicBool::new(false);
+        Self::encode_unless(samples, channels, sample_rate, max_layer, &never)
+    }
+
+    /// `encode` と同じ。`cancel` が立ったら、途中でやめて `Err` を返す。
+    pub(crate) fn encode_unless(
+        samples: &[i16],
+        channels: u16,
+        sample_rate: u32,
+        max_layer: AdpcmLayer,
+        cancel: &AtomicBool,
+    ) -> Result<Self, &'static str> {
         if channels == 0 || channels > MAX_CHANNELS {
             return Err("ADPCM: channels must be 1..=8");
         }
@@ -43,20 +59,25 @@ impl AdpcmData {
 
         for ch in 0..ch_count {
             let mut history = (0, 0);
-            for frames in samples[..frame_count * ch_count].chunks(BLOCK_FRAMES * ch_count) {
-                let mut x = [0; BLOCK_FRAMES];
-                for (x, frame) in x.iter_mut().zip(frames.chunks_exact(ch_count)) {
-                    *x = frame[ch] as i32;
+            for part in samples[..frame_count * ch_count].chunks(CANCEL_FRAMES * ch_count) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("ADPCM: cancelled");
                 }
-                let mut out = [0; BLOCK_FRAMES];
-                let b = encode_base(&x, &mut history, &mut out);
-                if max_layer >= AdpcmLayer::Mid {
-                    mid.extend_from_slice(&encode_mid(&x, &b, &mut out));
+                for frames in part.chunks(BLOCK_FRAMES * ch_count) {
+                    let mut x = [0; BLOCK_FRAMES];
+                    for (x, frame) in x.iter_mut().zip(frames.chunks_exact(ch_count)) {
+                        *x = frame[ch] as i32;
+                    }
+                    let mut out = [0; BLOCK_FRAMES];
+                    let b = encode_base(&x, &mut history, &mut out);
+                    if max_layer >= AdpcmLayer::Mid {
+                        mid.extend_from_slice(&encode_mid(&x, &b, &mut out));
+                    }
+                    if max_layer >= AdpcmLayer::High {
+                        high.extend_from_slice(&encode_high(&x, &out));
+                    }
+                    base.extend_from_slice(&b);
                 }
-                if max_layer >= AdpcmLayer::High {
-                    high.extend_from_slice(&encode_high(&x, &out));
-                }
-                base.extend_from_slice(&b);
             }
         }
         Ok(Self {

@@ -180,7 +180,8 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
 16. **(完了)** **意図マクロ** (柱2、M3 の最後の項目、[設計](../design/authoring/intent-macro.md)) — 編集のときに、意図と強さから
    エフェクトの設定を作る。`authoring-core`、`nezia-cli macro`、Unity の Macros 欄まで済み。数値も聴いて確定した。
    あわせて core で、音を変えないエフェクトを飛ばし、オン・オフの段差と、前の残響が鳴る不具合を直した。
-17. **非同期ロード** (M2 の残り) — 音声の読み込みでメインスレッドを止めない。
+17. **非同期ロード** (M2 の残り、[設計](../design/core/async-load.md)) — 音声の読み込みでメインスレッドを止めない。
+   手順 1 (core と C ABI) まで済み。残りは手順 2 (Unity の `LoadAsync`)。
 
 **優先度の低い候補**: ADPCM の層の自動ロード (2026-12-30 に 0.4.x の必須から外した。
 [見積もりと着手の条件](../design/core/adpcm.md#層の自動ロード-優先度低))。

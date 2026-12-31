@@ -32,6 +32,7 @@ use crate::effect::{EffectId, EffectKind, EffectParamId, EffectPosition, EffectT
 use crate::emitter::{EmitterId, EmitterOverride, EmitterTransform};
 use crate::entity::EntityId;
 use crate::event::{EventAction, EventId, PlayingId};
+use crate::loader::{LoadId, LoadResult, LoadSource, LoadThread, Waited};
 use crate::metrics::{DropoutStats, DspStats};
 use crate::notification::{Notification, NotificationKind};
 use crate::param::{
@@ -67,6 +68,9 @@ pub struct SoundEngine {
     profiler: Arc<Mutex<ProfilerHost>>,
     /// 非同期モードの制御スレッド (同期モードでは `None`)。
     control: Option<ControlThread>,
+    /// 非同期ロードのスレッド (最初の `load_async` で作る)。
+    loader: Option<LoadThread>,
+    last_load: u32,
     /// `poll_notifications()` が取り出した通知 (確保は制御側の `outbox` と入れ替えて再利用)。
     inbox: Vec<Notification>,
 }
@@ -146,6 +150,8 @@ impl SoundEngine {
             core,
             profiler,
             control,
+            loader: None,
+            last_load: 0,
             inbox: Vec::with_capacity(256),
             _stream: stream,
         })
@@ -235,6 +241,10 @@ impl SoundEngine {
 
 impl Drop for SoundEngine {
     fn drop(&mut self) {
+        // 戻った後は、借りている元データを読まない。
+        if let Some(loader) = self.loader.take() {
+            loader.stop();
+        }
         if let Some(control) = self.control.take() {
             control.stop.store(true, Ordering::Release);
             control.wake();
@@ -313,6 +323,59 @@ impl SoundEngine {
     /// 別のスレッドでデコードしてから渡すと、エンジンを持つスレッドを待たせない。
     pub fn add_buffer(&mut self, buffer: AudioBuffer) -> BufferId {
         self.core().add_buffer(buffer)
+    }
+
+    /// 非同期にロードする。デコードと圧縮は NEZIA のロード用スレッド (1 本) が、頼んだ順に行う。
+    ///
+    /// 結果は `BufferLoaded` / `LoadFailed` の通知で、必ず 1 回だけ届く。`Err` はロード用
+    /// スレッドを作れなかったとき。
+    pub fn load_async(
+        &mut self,
+        source: LoadSource,
+        options: LoadOptions,
+    ) -> std::io::Result<LoadId> {
+        let loader = match &mut self.loader {
+            Some(loader) => loader,
+            none => none.insert(LoadThread::spawn(Arc::clone(&self.core))?),
+        };
+        // 0 は FFI で「失敗」に使う。
+        self.last_load = self.last_load.checked_add(1).unwrap_or(1);
+        let id = LoadId(self.last_load);
+        loader.push(id, source, options);
+        Ok(id)
+    }
+
+    /// 非同期ロードの結果を待つ。ロード中の音をすぐ鳴らしたいときに使う。
+    ///
+    /// 順番待ちなら、ほかのロードを待たずに、呼んだスレッドでロードする。処理中なら終わるまで待つ。
+    /// 通知は、待った場合も届く。結果の通知を `poll_notifications()` で受け取った後や、
+    /// 知らない ID なら `None`。
+    pub fn wait_load(&mut self, id: LoadId) -> Option<LoadResult> {
+        if let Some(Waited::Queued(job)) = self.loader.as_ref().map(|l| l.wait(id)) {
+            let done = job.run();
+            self.core().finish_loads(vec![done]);
+        }
+        self.core().load_result(id)
+    }
+
+    /// 非同期ロードをやめる。結果が決まっていれば `false`。
+    ///
+    /// `true` でも、入れ違いで終わって `BufferLoaded` が届くことがある。元データは、どちらかの
+    /// 通知が届くまで解放しないこと。
+    pub fn cancel_load(&mut self, id: LoadId) -> bool {
+        let Some(loader) = &self.loader else {
+            return false;
+        };
+        match loader.cancel(id) {
+            Some(Waited::Queued(job)) => {
+                drop(job);
+                let cancelled = (id, Err(crate::LoadFailReason::Cancelled));
+                self.core().finish_loads(vec![cancelled]);
+                true
+            }
+            Some(Waited::Finished) => true,
+            None => false,
+        }
     }
 
     /// バッファをアンロードする。
@@ -445,7 +508,7 @@ impl SoundEngine {
     /// 通知の種類ごとの購読を切り替える。購読していない種類は、サウンドスレッドでも
     /// 制御側でも積まずに捨てる (以後に起きたものから効く)。
     ///
-    /// `VoiceEnded` と `EventEnded` は後始末に要るので常に届き、`false` を渡しても変わらない
+    /// `VoiceEnded` / `EventEnded` / `BufferLoaded` / `LoadFailed` は後始末に要るので常に届き、`false` を渡しても変わらない
     /// (戻り値 `false`)。既定では頻度の高いもの (`ContainerPicked` / `VoiceStarted` /
     /// `VoiceVirtualized` / `VoiceRestored` / `LoopWrapped`) 以外を購読している。
     /// `LoopWrapped` は初めて購読したときにボイスごとの回数の領域を確保する。

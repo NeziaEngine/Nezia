@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::DecoderOptions;
@@ -167,11 +168,16 @@ impl AudioBuffer {
     /// `options` の持ち方に変える。i16 → ADPCM だけを行い、圧縮できないもの
     /// (9 チャンネル以上など) とすでに ADPCM のものは、そのまま返す。
     #[must_use]
-    fn stored(self, options: LoadOptions) -> Self {
+    fn stored(self, options: LoadOptions, cancel: &AtomicBool) -> Self {
         if options.storage == BufferStorage::Adpcm
             && let Some(pcm) = self.static_samples()
-            && let Ok(data) =
-                AdpcmData::encode(pcm, self.channels, self.sample_rate, options.max_layer)
+            && let Ok(data) = AdpcmData::encode_unless(
+                pcm,
+                self.channels,
+                self.sample_rate,
+                options.max_layer,
+                cancel,
+            )
         {
             return Self::from_adpcm(data);
         }
@@ -227,21 +233,29 @@ pub fn load_with<P: AsRef<Path>>(
     path: P,
     options: LoadOptions,
 ) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
-    let mut file = File::open(path.as_ref())?;
+    load_file_unless(path.as_ref(), options, &AtomicBool::new(false))
+}
+
+/// `load_with` と同じ。`cancel` が立ったら途中でやめる (戻り値は使わないこと)。
+pub(crate) fn load_file_unless(
+    path: &Path,
+    options: LoadOptions,
+    cancel: &AtomicBool,
+) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
+    let mut file = File::open(path)?;
     let mut magic = Vec::with_capacity(NZAD_MAGIC.len());
     (&mut file)
         .take(NZAD_MAGIC.len() as u64)
         .read_to_end(&mut magic)?;
     if magic == NZAD_MAGIC {
-        return load_from_memory_with(&std::fs::read(path.as_ref())?, options);
+        return load_from_memory_with(&std::fs::read(path)?, options);
     }
     file.rewind()?;
     let extension_hint = path
-        .as_ref()
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_string());
-    Ok(decode(Box::new(file), extension_hint.as_deref())?.stored(options))
+    Ok(decode(Box::new(file), extension_hint.as_deref(), cancel)?.stored(options, cancel))
 }
 
 /// オーディオデータをメモリ上のバイト列から読み込み、デコードして `AudioBuffer` を返す。
@@ -255,13 +269,38 @@ pub fn load_from_memory_with(
     bytes: &[u8],
     options: LoadOptions,
 ) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
-    if NzadHeader::peek(bytes).is_some() {
-        let data = AdpcmData::from_bytes(bytes, options.max_layer)?;
-        return Ok(AudioBuffer::from_adpcm(data));
+    if is_nzad(bytes) {
+        return load_nzad(bytes, options);
     }
-    // symphonia の MediaSource は 'static を要求する。`Cursor<Vec<u8>>` を所有させる。
-    let cursor = Cursor::new(bytes.to_vec());
-    Ok(decode(Box::new(cursor), None)?.stored(options))
+    // symphonia の MediaSource は 'static を要求する。`Vec<u8>` を所有させる。
+    load_bytes_unless(bytes.to_vec(), options, &AtomicBool::new(false))
+}
+
+/// 圧縮済みの `NZAD` か。検査とコピーだけで済むので、ほかの形式よりずっと速くロードできる。
+#[must_use]
+pub(crate) fn is_nzad(bytes: &[u8]) -> bool {
+    NzadHeader::peek(bytes).is_some()
+}
+
+fn load_nzad(
+    bytes: &[u8],
+    options: LoadOptions,
+) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
+    let data = AdpcmData::from_bytes(bytes, options.max_layer)?;
+    Ok(AudioBuffer::from_adpcm(data))
+}
+
+/// `load_from_memory_with` と同じだが、バイト列を所有するのでコピーしない。
+/// `cancel` が立ったら途中でやめる (戻り値は使わないこと)。
+pub(crate) fn load_bytes_unless<T: AsRef<[u8]> + Send + Sync + 'static>(
+    bytes: T,
+    options: LoadOptions,
+    cancel: &AtomicBool,
+) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
+    if is_nzad(bytes.as_ref()) {
+        return load_nzad(bytes.as_ref(), options);
+    }
+    Ok(decode(Box::new(Cursor::new(bytes)), None, cancel)?.stored(options, cancel))
 }
 
 /// 既にデコード済みの PCM サンプル列から、`options` の持ち方の `AudioBuffer` を作る。
@@ -272,7 +311,24 @@ pub fn load_from_pcm_with(
     sample_rate: u32,
     options: LoadOptions,
 ) -> AudioBuffer {
-    AudioBuffer::from_pcm(samples, channels, sample_rate).stored(options)
+    load_pcm_unless(
+        samples,
+        channels,
+        sample_rate,
+        options,
+        &AtomicBool::new(false),
+    )
+}
+
+/// `load_from_pcm_with` と同じ。`cancel` が立ったら途中でやめる (戻り値は使わないこと)。
+pub(crate) fn load_pcm_unless(
+    samples: &[f32],
+    channels: u16,
+    sample_rate: u32,
+    options: LoadOptions,
+    cancel: &AtomicBool,
+) -> AudioBuffer {
+    AudioBuffer::from_pcm(samples, channels, sample_rate).stored(options, cancel)
 }
 
 /// エンコード済みのバイト列を、圧縮済みの `NZAD` に変える (インポーター用)。
@@ -285,7 +341,8 @@ pub fn encode_adpcm(
     if NzadHeader::peek(bytes).is_some() {
         return Ok(AdpcmData::from_bytes(bytes, max_layer)?.to_bytes());
     }
-    let buffer = decode(Box::new(Cursor::new(bytes.to_vec())), None)?;
+    let cancel = AtomicBool::new(false);
+    let buffer = decode(Box::new(Cursor::new(bytes.to_vec())), None, &cancel)?;
     let pcm = buffer.static_samples().unwrap_or_default();
     Ok(AdpcmData::encode(pcm, buffer.channels, buffer.sample_rate, max_layer)?.to_bytes())
 }
@@ -341,6 +398,7 @@ pub fn peek_metadata(bytes: &[u8]) -> Result<AudioMetadata, Box<dyn std::error::
 fn decode(
     source: Box<dyn MediaSource>,
     extension: Option<&str>,
+    cancel: &AtomicBool,
 ) -> Result<AudioBuffer, Box<dyn std::error::Error>> {
     let mss = MediaSourceStream::new(source, Default::default());
 
@@ -406,6 +464,9 @@ fn decode(
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
         let packet = match format.next_packet() {
             Ok(packet) => packet,
             Err(symphonia::core::errors::Error::IoError(ref e))

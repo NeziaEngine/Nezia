@@ -170,7 +170,7 @@ pub unsafe extern "C" fn nezia_engine_stop_all(engine: *mut NeziaEngine) -> Nezi
 /// 積まずに捨てる (以後に起きたものから効く)。既定では頻度の高いもの (`CONTAINER_PICKED` / `VOICE_STARTED` / `VOICE_VIRTUALIZED` /
 /// `VOICE_RESTORED` / `LOOP_WRAPPED`) 以外を購読している。
 ///
-/// - `VOICE_ENDED` / `EVENT_ENDED` は後始末に要るので常に届く。`enabled = false` なら `InvalidArgument`。
+/// - `VOICE_ENDED` / `EVENT_ENDED` / `BUFFER_LOADED` / `LOAD_FAILED` は後始末に要るので常に届く。`enabled = false` なら `InvalidArgument`。
 /// - 未知の `kind` は `InvalidArgument`。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nezia_engine_set_notification_enabled(
@@ -200,7 +200,8 @@ pub unsafe extern "C" fn nezia_engine_set_notification_enabled(
 /// (このフレームに積んだ再生などを送る) を行う。内部処理 (ボイスのスロット回収・Send 解放・
 /// Playing の終了判定) は `out` に関わらず必ず行う。
 ///
-/// - `out` が NULL または `cap <= 0`: 通知は捨て、内部処理だけ行って 0 を返す。
+/// - `out` が NULL または `cap <= 0`: 通知は捨て、内部処理だけ行って 0 を返す。非同期ロードの結果
+///   (`BUFFER_LOADED` / `LOAD_FAILED`) だけは捨てずに、次に受け取る呼び出しで返す。
 /// - `cap` を超えた分は保持し、次の呼び出しで先に返す (取りこぼさない)。
 ///
 /// # 安全性
@@ -218,12 +219,13 @@ pub unsafe extern "C" fn nezia_engine_poll_notifications(
         let collect = !out.is_null() && cap > 0;
         let pending = &mut engine.pending;
         engine.inner.poll_notifications(|n| {
-            if collect {
-                pending.push_back(crate::types::NeziaNotification::from_core(n));
+            let n = crate::types::NeziaNotification::from_core(n);
+            if collect || n.is_load_result() {
+                pending.push_back(n);
             }
         });
         if !collect {
-            pending.clear();
+            pending.retain(crate::types::NeziaNotification::is_load_result);
             return 0;
         }
         let count = pending.len().min(cap as usize);

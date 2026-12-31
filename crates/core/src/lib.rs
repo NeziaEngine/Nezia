@@ -13,6 +13,7 @@ mod emitter;
 mod entity;
 mod event;
 mod limiter;
+mod loader;
 mod memory;
 mod metrics;
 mod notification;
@@ -57,6 +58,9 @@ pub use capture::CaptureReader;
 
 /// ロード済みオーディオバッファへのハンドル。
 pub use buffer_pool::BufferId;
+
+/// 非同期ロード。設計は `docs/design/core/async-load.md`。
+pub use loader::{LoadFailReason, LoadId, LoadSource};
 
 /// ストリーミング再生オプション (Phase 2-4)。
 pub use streaming::StreamingOpts;

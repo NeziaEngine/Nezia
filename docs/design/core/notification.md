@@ -17,6 +17,7 @@
 >   `kinds` で絞り込む)、`SourceHandle` → `PlayingHandle`、nezia-cli の `subscribe --kinds`
 > - 済 (13-1): `FilteredVoiceOverflow { count }` (コーンの上限超過、FFI の種類 15)
 > - 済 (0.4.x): `ParamVoiceOverflow { count }` (ゲームパラメータのカーブの上限超過、FFI の種類 16)
+> - 済 (0.4.x): `BufferLoaded` / `LoadFailed` ([非同期ロード](async-load.md)の結果、FFI の種類 17・18)
 
 **Notification** は「エンジン内で起きた出来事」をゲーム側へ知らせる仕組み。
 ゲームが呼ぶ **Event** (アクションのリスト、[event.md](event.md)) とは逆向きであり、
@@ -112,6 +113,7 @@ enum EndReason { Finished, Stopped, Stolen, StopAll, EmitterReleased, Failed }
 | 制御 | `PlayFailed { reason }` (ボイス上限など) | ライフサイクル | 制御側の列 | ON |
 | 制御 | `UserNotify { tag }` (Event の `Notify` アクション) | 任意 | 小リング | ON |
 | 制御 | `ContainerPicked { index }` (選んだ子の位置) | ライフサイクル | 制御側の列 | OFF |
+| ロード | `BufferLoaded { load, buffer }` / `LoadFailed { load, reason }` ([非同期ロード](async-load.md)) | 任意 | 制御側の列 | 常に ON (元データの解放用) |
 | システム | `DeviceLost` (cpal のエラー → atomic フラグ) | 低 | 状態フラグ | ON |
 
 `EventFailed` の理由: `UnknownId` (Dictionary に無い) / `TimedActionOverflow` / `VoiceLimit` など。

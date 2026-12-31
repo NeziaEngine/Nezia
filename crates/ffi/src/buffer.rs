@@ -28,7 +28,7 @@ pub unsafe extern "C" fn nezia_load_options_default(out: *mut NeziaLoadOptions) 
 ///
 /// # Safety
 /// `options` は NULL か、有効な `NeziaLoadOptions` を指すこと。
-unsafe fn load_options(options: *const NeziaLoadOptions) -> Option<LoadOptions> {
+pub(crate) unsafe fn load_options(options: *const NeziaLoadOptions) -> Option<LoadOptions> {
     // SAFETY: 呼出側契約による。
     match unsafe { options.as_ref() } {
         Some(o) => o.to_core(),
