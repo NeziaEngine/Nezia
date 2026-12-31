@@ -1,291 +1,181 @@
 # 意図マクロ (Intent Macro)
 
-NEZIA ENGINE の **アルゴリズム非依存エフェクト選択**の中核機構。
-本ドキュメントは [ロードマップ](../../roadmap/roadmap.md) の **革新性 柱2「アルゴリズム非依存の
-エフェクト選択」** に対応し、配置は **M3 (Unity より良いと言える) の差別化項目**である。
+> **0.4.x、見直し案** (2026-12-31)。[ゲームパラメータ](game-parameter.md) ができたので、その上に載せる形に
+> 作り直した。前の版から変えた点は [最後](#前の版から変えた点)。
 
-ユーザーが cutoff Hz / Q / threshold dB といった **DSP のパラメータを理解しなくても**、
-「距離感」「こもり」「電話越し」のような**意図**を 1 つの意味軸 `amount: 0..1` で操作できる層を定義する。
+カットオフや Q を知らなくても、「こもり」「距離感」「電話越し」のような **意図** を、つまみ 1 つ
+(`amount` 0〜1) で付けられるようにする。[ロードマップ](../../roadmap/roadmap.md) の柱2 に当たる。
 
-このドキュメントの目的は **個別マクロの音作りレシピではなく、「意図という意味軸を既存エフェクト層の
-上にどう載せ、どこで評価し、どこまでを escape hatch として開けるか」の判断と境界の確定**にある。
+```
+体力 (0〜100) ─▶ amount (1 → 0) ─▶ こもり ─▶ BGM バスの LPF のカットオフ 200 Hz ← 20 kHz
+```
 
 ---
 
-## 立ち位置 — 既存エフェクト層の「上」に乗る薄い層
+## 考え方: マクロは「作り方」で、できた後は普通のエフェクト
 
-意図マクロは [DSP パイプライン](dsp.md) の置き換えではなく、その**上位の authoring/control 層**である。
+マクロは、**エフェクトと、`amount` で動くカーブの組** (レシピ) である。バスに付けると、その場で普通のエフェクトと
+[ゲームパラメータのつなぎ](game-parameter.md#バスにつなぐ) に変わり、エンジンの中にマクロは残らない。
 
 ```
-┌─────────────────────────────────────────────┐
-│ 意図マクロ層 (Intent Macro)  ★本ドキュメント   │  ← メインスレッド / authoring・control
-│   amount: 0..1  ──curve──▶ 複数 param を協調   │
-└───────────────┬─────────────────────────────┘
-                │ コンパイル: add_effect / set_effect_param
-                ▼
-┌─────────────────────────────────────────────┐
-│ エフェクト層 (EffectWorld / 種別 World)        │  ← 既存 (dsp.md)
-│   EffectId / EffectKind / set_effect_param     │
-└─────────────────────────────────────────────┘
-                ▼
-            サウンドスレッド (DSP 本体)
+レシピ (定数)              バスに付ける              できたもの (どちらも既存の機能)
+┌──────────────────┐                      ┌────────────────────────────┐
+│ Telephone         │                      │ エフェクト: HPF, LPF         │
+│  HPF 20 → 450 Hz  │ ── amount と合成 ──▶ │ つなぎ: 体力 → HPF Cutoff    │
+│  LPF 20k → 3k Hz  │    (64 点の表を作る)   │         体力 → LPF Cutoff    │
+└──────────────────┘                      └────────────────────────────┘
 ```
 
-**最重要の設計判断: サウンドスレッドは「意図」を一切知らない。** 意図マクロはメインスレッドで
-curve を評価し、**既存の `add_effect` / `set_effect_param` コマンドに展開（コンパイル）するだけ**である。
-サウンドスレッドが見るのは従来どおりのエフェクトチェーンとパラメータコマンドのみ。
-
-→ これにより [スレッドモデル](threading.md) のリアルタイム制約と
-[ロードマップ ガードレール 1](../../roadmap/guardrails.md)
-「新しい同期機構をデフォルトで増やさない」を**完全に守る**。意図マクロは新しい同期機構を 1 つも増やさない。
-
----
-
-## 設計判断サマリ
-
-| 判断点 | 採用 | 不採用 | 理由（要約） |
+| 判断点 | 採用 | 不採用 | 理由 |
 |---|---|---|---|
-| 評価スレッド | **メインスレッドで curve 評価 → 既存コマンドに展開** | サウンドスレッドで意図を解釈 | サウンドスレッドに新概念・新経路を持ち込まない。amount 変化は低頻度（ノブ操作 / Snapshot 駆動）で、メイン評価で十分 |
-| 意味軸の数 | **単一 `amount: 0..1`**（MVP） | 最初から多軸 | 「1 ノブで複数エフェクト協調」が差別化の核。多軸は後続拡張で接続 |
-| マクロ定義の所有 | **データ（`IntentMacroDef`）**。同梱 curated セット + ユーザー定義 | コード埋め込み | Clip-centric / Mixer-as-asset と同じ「設計情報はデータ」の思想に一貫。LLM が生成・編集する中間表現にもなる（[副軸](#副軸-llm--cli-連動)） |
-| curve 表現 | **既存のカスタム減衰カーブ（[spatial.md](spatial.md) / Phase 3-1）と同じサンプリング済みカーブ表現を流用** | 新規 curve 型 | 既存資産の再利用（ガードレール準拠）。定義域だけ「距離」→「amount 0..1」に読み替える |
-| amount = 0 の扱い | **配下エフェクトを `enabled=false` に落として最速経路へ** | 常に係数計算を流す | [ガードレール 3](../../roadmap/guardrails.md)「最速経路を保つ」。意図ノブを 0 にしたら素通しコストに戻る |
-| escape hatch | **展開すると配下の `EffectId` 群が露出し、生 param を直接編集できる** | マクロは不可分のブラックボックス | 「プロが手で組みたい」逃げ道。展開後は既存 type-safe effect API がそのまま使える |
-| 配下エフェクトの所有 | **マクロインスタンスが `EffectId` 群を保持・ライフサイクル管理** | エフェクトを別管理 | apply で spawn、remove で despawn を一括。ユーザーは個々の EffectId を意識しない |
-| 適用対象 | **既存 `EffectTarget`（Bus / Source）をそのまま使う** | 専用ターゲット | エフェクト層と同じ語彙。Bus にも Source にも意図を載せられる |
+| `amount` の動かし方 | **ゲームパラメータ、または固定値** | マクロ専用の値と API | 値を 1 回書くだけで全部のエフェクトが同時に動く。滑らかさ・名前・試聴もそのまま使える |
+| 値から `amount` への対応 | **付けるときに、レシピのカーブと合成して 1 本にする** | 実行時に 2 回カーブを引く | 「体力が減るほどこもる」のような逆向きも曲線も、サウンドスレッドの処理を増やさずにできる |
+| エンジン内の持ち方 | **持たない** (付けた結果のエフェクトの ID を返すだけ) | マクロの World・ハンドル・登録簿 | 一括処理するデータがない。外すときはエフェクトを消せば、つなぎも一緒に外れる |
+| レシピの置き場 | **core の定数** | Unity 側 | どの統合層・daemon でも同じ音になる ([ガードレール 7](../../roadmap/guardrails.md)) |
+| 付ける先 | **バス** | Clip にも付ける | Clip のこもりは [ローパスのつなぎ](game-parameter.md#clip-につなぐ) が、すでに 0〜1 のつまみ 1 つになっている。残響や HPF は音ごとに持つと重い |
+| `amount` = 0 のとき | **効かないエフェクトを飛ばす** ([下](#効かないエフェクトを飛ばす)) | マクロが enabled を切り替える | マクロを知らなくてよく、手で組んだエフェクトや Snapshot にも効く |
 
 ---
 
-## データ構造
+## 同梱するレシピ
 
-### マクロ定義（テンプレート）
+バスに入るのは LPF / HPF / Reverb だけ。どれも `amount` 0 で元の音のまま、1 で最も強い。
 
-`IntentMacroDef` は「1 つの意図」を表す不変のデータ。同梱 curated セットも、ユーザー / LLM が
-作った定義も同じ型。
+| 名前 | 意図 | エフェクトと、0 → 1 での動き | つなぎ |
+|---|---|---|---:|
+| `Muffle` | こもり、壁や布の向こう | LPF 20 kHz → 200 Hz | 1 |
+| `Distance` | 遠くで鳴っている | LPF 20 kHz → 1.5 kHz、Reverb wet 0 → 0.5 / dry 1 → 0.35 | 3 |
+| `Telephone` | 電話・無線越し | HPF 20 → 450 Hz、LPF 20 kHz → 3 kHz | 2 |
+
+- 数値は **仮の値**。良い音かどうかがこの機能の価値なので、試聴できるようになってから、聴いて決める。
+- 周波数は対数で動かす。つまみの真ん中で、効きも半分くらいに聞こえるようにするため。
+- `Distance` は Reverb の枠 (`max_reverbs`、既定 4) を 1 つ使う。
+- **入れないもの**: `Underwater` は、いまある部品では `Muffle` とほとんど同じ音になる。揺れを作れる Chorus が
+  入ってから足す。`Tone` (明るさ) は棚型の EQ がなく、「0 で元の音」にも合わない。ダッキングは
+  [Send / Sidechain](send.md) がすでにある。
+
+---
+
+## 効かないエフェクトを飛ばす
+
+体力が満タンの間、`Muffle` は何もしないのに LPF を計算し続ける。**いまの値で音を変えないエフェクトは、処理を飛ばす**。
+
+| エフェクト | 飛ばす条件 |
+|---|---|
+| LPF | カットオフ ≧ 20 kHz |
+| HPF | カットオフ ≦ 20 Hz |
+| Peaking EQ | ゲイン = 0 dB |
+| Reverb | wet = 0 かつ dry = 1 |
+
+- **効く場面**: 普段は効かせず、場面によって効かせるエフェクト。ポーズ中だけこもらせる Snapshot のように、マクロを
+  使わない場合にも効く。LPF 1 個は 480 フレームで約 3.6 µs、Reverb は約 10 µs (M4 Max、[手順 2](game-parameter.md#計測-手順-2) と
+  [dsp.md](dsp.md#音量を決めるパラメータを滑らかにつなぐ) の計測からの上限の見積もり)。
+- **効かない場面**: 常に効かせているエフェクト。1 回の判定が増えるだけ。
+- **切り替えは 1 コールバックかけて混ぜる**。20 kHz の LPF は音量をほとんど変えないが、波形をわずかに遅らせる。
+  急に外すと、1 kHz の音で最大 -32 dB、4 kHz で -20 dB の段差になる (計算値、48 kHz)。混ぜる割合は
+  フィルター 1 個につき 4 B で持つ。
+- 飛ばし始めるときに、フィルターの状態と残響の遅延バッファを消す。戻ったときに、前の音が鳴り出さないようにするため。
+  残響は 1 個 約 100 KB を消すので、かかる時間を計測する。
+- **音が変わる点**: 20 kHz の LPF と 20 Hz の HPF は、完全な素通しになる。いまは 15 kHz で -0.1 dB、18 kHz で -0.7 dB、
+  30 Hz で -0.8 dB だけ下がっている。
+- **`enabled` の切り替えも同じ仕組みに載せる**。いまは切り替えた瞬間に処理を飛ばすだけなので、鳴っている音では
+  段差が出て、Reverb を戻すと切る前の残響が鳴る。
+
+---
+
+## メモリと負荷
+
+| 項目 | 量 |
+|---|---:|
+| レシピ (定数) | 数百 B、固定 |
+| マクロ 1 つ | エンジン側の追加は 0 B。中身のエフェクトとつなぎの枠、カーブ 1 本 136 B を使う |
+| 混ぜる割合 (LPF / HPF / Peaking EQ) | `MAX_LPF` + `MAX_HPF` + `MAX_PEQ` (768) × 4 B = 3 KB、固定枠 |
+| 新しいコマンド・同期機構 | なし |
+
+バスとエフェクトのつなぎは合計 64 件まで (`MAX_BUS_PARAMS`)。1 つ 1〜3 件なので、マクロだけなら 21 個以上付けられる。
+
+**枠が足りないとき**は、途中まで作ったエフェクトとつなぎを戻して `None` を返す。一部だけ付いた状態は残さない。
+
+---
+
+## 公開 API
 
 ```rust
-/// 1 つの意図（"距離感" 等）の定義。amount 0..1 が複数 param を協調駆動する。
-pub struct IntentMacroDef {
-    pub id:   IntentMacroId,           // 論理 ID（Hash ID。二層 ID 設計に準拠）
-    pub name: &'static str,            // "DistanceFeel" 等（デバッグ・オーサリング表示用）
+/// レシピ。同梱のものは `MacroDef::MUFFLE` などの定数。同じ型で自作もできる (登録は要らない)。
+pub struct MacroDef { pub effects: &'static [MacroEffect] }
 
-    /// このマクロが生成するエフェクト群（チェーン順）。
-    pub effects: Vec<IntentEffectSpec>,
-
-    /// amount → 各 param への協調マッピング。
-    pub bindings: Vec<IntentBinding>,
+pub enum MacroAmount<'a> {
+    Fixed(f32),
+    /// `map`: 値の範囲の端から端までを等間隔に並べた amount。空なら 0 → 1。
+    Param { param: GameParamId, map: &'a [f32] },
 }
 
-/// マクロが apply 時に spawn する 1 エフェクト。
-pub struct IntentEffectSpec {
-    pub kind:     EffectKind,          // 既存 enum（Lpf / Hpf / Reverb / ParamEq …）
-    pub position: EffectPosition,      // Pre / Post（target 依存の意味は dsp.md 準拠）
-    pub algo:     u8,                  // 物理アルゴリズム。既定 0
-}
-
-/// 「amount のこの区間で、effects[target] の param をこの curve で動かす」束縛。
-pub struct IntentBinding {
-    pub effect_index: u8,              // effects[] のどれを駆動するか
-    pub param:        u8,              // 種別ごとの param ID（dsp.md の #[repr(u8)] enum）
-    pub curve:        CurveId,         // amount(0..1) → param 値。既存カーブ表現を流用
-}
-```
-
-- **正規化値での協調**: 配下 param は dsp.md の正規化値（`wet ∈ [0,1]` 等）か実値（`cutoff_hz`）。
-  curve の値域は param に合わせる。amount は常に `0..1` の意味軸。
-- **複数エフェクト束ね**: `effects` が複数・`bindings` が複数あることで、`amount` 1 つが
-  「LowPass.cutoff を下げつつ Reverb.send を上げ、Volume を下げる」のような協調を表現する。
-  これが「プリセットを並べるだけ」と決定的に違う点（柱2 の差別化条件）。
-
-### 例: `DistanceFeel`（距離感）
-
-```
-DistanceFeel
-  effects:
-    [0] Lpf    (Pre)
-    [1] Reverb (Post)        ※ Bus 対象時。Source 対象では Send 経由（後述・非目標）
-  bindings:
-    effect[0].Cutoff : curve(amount 0→1 を 20kHz→800Hz)
-    effect[1].Wet    : curve(amount 0→1 を 0.0→0.6)
-    （Volume の協調は Bus gain 連動として別途。後述「拡張余地」）
-
-  amount: 0.0 ───●─── 1.0
-    ユーザーが見るのは amount 1 つだけ。Lpf/Reverb/Cutoff/Wet は隠れる。
-```
-
----
-
-## ランタイム適用フロー
-
-### apply（意図をターゲットに載せる）
-
-```
-engine.apply_intent_macro(target, macro_id) -> IntentHandle
-  1. macro_id から IntentMacroDef を解決（同梱 or 登録済みユーザー定義）
-  2. def.effects[] を順に add_effect(target, kind, position) で spawn
-       → 得た EffectId 群を IntentInstance に保持
-  3. def.bindings[] を (EffectId, param, curve) の実体に解決して保持
-  4. amount = 0 で初期化 → 配下エフェクトを enabled=false（素通し）
-  → IntentHandle を返す
-```
-
-### set_amount（意図の強さを動かす — ホットパスはここ）
-
-```
-engine.set_intent_amount(handle, amount)
-  if amount == 0:
-    配下全エフェクトを set_effect_enabled(false)   // 最速経路へ
-  else:
-    (前回 0 だったなら) set_effect_enabled(true)
-    for b in instance.bindings:
-      v = curve_eval(b.curve, amount)              // メインスレッドで評価（軽い）
-      set_effect_param(b.effect_id, b.param, v)    // 既存コマンド経路
-```
-
-- `set_amount` は **メインスレッドで curve を評価し、既存の `SetEffectParam` / `SetEffectEnabled`
-  コマンドを K 本発行するだけ**。K = binding 数（通常 2〜4）。新しいコマンド種別は不要。
-- amount 変化は低頻度（UI ノブ / Snapshot 補間 / ゲームロジック）想定。毎フレーム高頻度駆動が
-  必要になった場合の経路追加判断は dsp.md「パラメータ更新経路」の再評価フレームに従う。
-
-### remove
-
-```
-engine.remove_intent_macro(handle)
-  → instance が保持する EffectId 群を一括 remove_effect、handle を無効化
-```
-
----
-
-## escape hatch — 展開して生編集
-
-意図マクロは**不可分のブラックボックスではない**。authoring 時にいつでも「展開」できる:
-
-```
-engine.expand_intent_macro(handle) -> Vec<EffectId>
-  → 配下エフェクトの EffectId 群を返し、IntentInstance の amount 束縛を解除（detach）
-  → 以後は通常のエフェクトとして set_effect_param / reorder_effects で直接編集可
-```
-
-- 展開後は既存の type-safe effect API（`AsLowPass().Cutoff` 等、Unity IP-2）がそのまま使える。
-- 「アルゴリズムを知らない人は amount 1 ノブ、知っている人は展開して生 param」を**同一データ上で
-  両立**させる。これが「知識ゼロで選べる」と「プロの自由度」を両取りする鍵。
-
----
-
-## 同梱 curated マクロ（初期セット）
-
-**柱2 の実体は API ではなく、良い音がする `amount → params` の curve 設計**である。DSP の専門性を
-**engine 側に一度だけ焼き込み**、ユーザーは知識ゼロで使う。初期セットはチェーン内で完結するもの
-（cross-bus な Send/Sidechain を要さないもの）に絞る:
-
-| マクロ | 意図 | 協調する param（例） |
-|---|---|---|
-| `DistanceFeel` | 遠くで鳴っている感 | Lpf.cutoff ↓ / Reverb.wet ↑ |
-| `Muffle` | こもり・布越し | Lpf.cutoff ↓（緩やか） |
-| `Telephone` | 電話・無線越し | Hpf.cutoff ↑ + Lpf.cutoff ↓（帯域制限） |
-| `Underwater` | 水中 | Lpf.cutoff ↓↓ + 緩い Reverb |
-| `Tone` | 明るさ／暖かさ | ParamEq の高域シェルフを ± に振る |
-
-> ダッキング（"会話の下で BGM を下げる"）は cross-bus の Send/Sidechain（[send.md](send.md)）を
-> 要するため、チェーン内マクロでは表現しない。意図マクロの Send 対応は[拡張余地](#拡張余地)で扱う。
-
-curated curve の質が凡庸なら API だけ作っても差別化にならない（**ここが最大の難所**）。初期セットの
-curve は試聴・可視化（M1 daemon / M3 プロファイラ）の上で詰める前提とする。
-
----
-
-## 公開 API / FFI 草案
-
-```rust
 impl SoundEngine {
-    /// 同梱 or 登録済みの意図マクロを target に適用する。
-    pub fn apply_intent_macro(
-        &mut self,
-        target: EffectTarget,
-        macro_id: IntentMacroId,
-    ) -> Option<IntentHandle>;
-
-    /// 意図の強さ（0..1）を設定する。配下エフェクトの param を curve 経由で協調更新。
-    pub fn set_intent_amount(&mut self, handle: IntentHandle, amount: f32) -> bool;
-
-    /// 現在の amount を取得。
-    pub fn intent_amount(&self, handle: IntentHandle) -> Option<f32>;
-
-    /// 配下エフェクトごと除去する。
-    pub fn remove_intent_macro(&mut self, handle: IntentHandle) -> bool;
-
-    /// 展開して生エフェクトに落とす（amount 束縛を解除）。返り値は配下 EffectId 群。
-    pub fn expand_intent_macro(&mut self, handle: IntentHandle) -> Vec<EffectId>;
-
-    /// ユーザー / LLM 定義のマクロを登録する（JSON デコード結果など）。
-    pub fn register_intent_macro(&mut self, def: IntentMacroDef) -> IntentMacroId;
+    /// バスに付ける。できたエフェクトを返す。以後は普通のエフェクトとして扱い、`remove_effect` で外す。
+    pub fn add_macro(&mut self, bus: EntityId, def: &MacroDef, position: EffectPosition,
+        amount: MacroAmount) -> Option<MacroEffects>;
+    /// 固定値で付けたマクロの amount を変える (編集用。ゲームからはゲームパラメータで動かす)。
+    pub fn set_macro_amount(&mut self, def: &MacroDef, effects: &MacroEffects, amount: f32) -> bool;
 }
 ```
 
-- FFI は `nezia_intent_apply` / `nezia_intent_set_amount` / `nezia_intent_remove` /
-  `nezia_intent_expand` として公開。Unity 側はこれを **意図ノブ 1 本**として Inspector に出す
-  （実装は別途 Integration ロードマップ）。
-- `IntentHandle = (index, generation)` の二層 ID（既存ハンドル規約に準拠）。
-- API 語彙は「1 つの意味軸 + amount」という最小形に揃え、学習コストをゼロに近づける（ガードレール 5）。
+C ABI は同梱のレシピを番号で選ぶ。中身を読む関数 (種別・値・カーブ) も出し、統合層はそれで展開する。
+
+### Unity
+
+Mixer のバスに **Macros** の欄を足す。1 行が 1 つのマクロになる。
+
+```
+Macros                                             [+ Macro]
+  [Muffle ▾]    Amount  [Parameter ▾] [体力] [カーブ ＼]   [展開] [×]
+  [Telephone ▾] Amount  [Fixed ▾]     ──●────── 0.35      [展開] [×]
+```
+
+- **展開**: 普通のエフェクトとカーブに書き換える。以後は `Muffle` の 1 行ではなく、LPF とカーブを直接編集する。
+  音は変わらない。戻すのは Undo だけ。
+- エフェクトの欄とは別に持ち、エフェクトの後ろにつなぐ。Sidechain の Send がエフェクトを番号で指しているので、
+  同じ欄に混ぜると番号がずれるため。
+- ゲームのコードは増えない。`NeziaEngine.SetParameter(health, 20f)` を呼ぶだけ。
+
+### 試聴と CLI
+
+daemon の `BusDef` に、マクロ (名前・`amount`・ゲームパラメータ) を足す。`nezia-cli param set` でそのまま動かせる。
+AI エージェントは「こもり 0.6」のように、エフェクトの数値を知らなくても指定できる。
 
 ---
 
-## 副軸: LLM / CLI 連動
+## このバージョンでは扱わない
 
-`IntentMacroDef` は**データ（JSON 化可能）**であることで、[柱3](../../roadmap/roadmap.md#柱3-エディタ内の統合作業環境--その場で聴く観る試す)
-の daemon CLI / LLM 経路と自然に合成できる:
-
-- 「もっとチープに、電話越しみたいに」→ LLM が `IntentMacroDef`（JSON）を新規生成 or 既存の
-  curve を調整 → `register_intent_macro` → daemon 経由で即試聴。
-- **意図マクロという中間表現を挟む**ことで、LLM が生 param を直接叩く案より再現性・編集性・
-  差分レビュー性が高い。生成物が「人が読めるデータ」になる。
-- すなわち **柱2 のデータモデルを柱3 の経路が増幅する**関係。柱2 を単独で実装しても価値があり、
-  柱3 と合わさると「言葉で音を作る」体験になる。
+- **Snapshot で `amount` を動かす**。ゲームパラメータの上がる / 下がる時間で、同じように滑らかに変えられる。
+- **音ごとの距離感** (距離に応じて残響を増やす)。Clip の Send の量をゲームパラメータにつなげるようにするのが
+  正攻法で、マクロとは別の機能になる。
+- `amount` を 2 つ以上持つマクロ、自作レシピのアセット。Unity では、展開してから編集すれば同じことができる。
 
 ---
 
-## 容量・スレッド特性
+## 実装の手順
 
-| 項目 | 値 / 性質 |
-|---|---|
-| サウンドスレッドへの追加負荷 | **ゼロ**（意図概念はサウンドスレッドに存在しない。配下エフェクト自体のコストのみ） |
-| 新規同期機構 | **なし**（既存コマンド経路に展開するだけ） |
-| `set_amount` のコスト | curve 評価 × binding 数（通常 2〜4）+ 同数の `SetEffectParam` コマンド。メインスレッドで軽量 |
-| メモリ | `IntentMacroDef`（curve 参照のみ）+ インスタンスごとの `EffectId` 配列。微小 |
-| 配下エフェクトのプール | 既存 `MAX_EFFECTS` 等（dsp.md）を消費。マクロは複数 EffectId を確保する点に留意 |
-
----
-
-## 拡張余地（後続への接続）
-
-| 後続 | 確保した拡張点 |
-|---|---|
-| Snapshot 補間（[snapshot.md](snapshot.md)） | `amount` を Snapshot の補間対象パラメータにできる。マクロ展開後の生 param ではなく **amount 1 軸を補間**することで、宣言的なフェードが書ける |
-| 多軸意図 | `bindings` を「軸 × binding」に拡張すれば "距離" + "素材" のような 2 軸協調に拡張可能。MVP は単軸 |
-| Send / Sidechain 連動マクロ | ダッキング等 cross-bus な意図は、配下に Send 設定（[send.md](send.md)）を spawn する `IntentEffectSpec` 種別を追加して表現する |
-| Spatial 連動 | `DistanceFeel` の amount を Spatial（距離）から自動駆動すれば、距離連動 LPF/Reverb が「意図」として宣言的に書ける（[spatial.md](spatial.md) 連動） |
-| Volume 協調 | 配下に「Bus gain / Source volume scale」への binding 種別を追加し、エフェクト param 以外も amount で協調させる |
+| 順 | 内容 | 完了の条件 |
+|---|---|---|
+| 1 | core: 効かないエフェクトを飛ばす、`enabled` を滑らかに切り替える | 段差の測定、前の残響が残らないテスト、飛ばす前後の計測 |
+| 2 | core: レシピと `add_macro`、C ABI | `amount` 0 で元の音と一致。手で組んだものと出力が一致。枠が足りないとき何も残らない |
+| 3 | daemon / CLI の試聴 | 出力を録るテスト。**聴いて数値を決める** |
+| 4 | Unity: Macros の欄、展開 | Play Mode のテスト。展開の前後で音が同じ |
 
 ---
 
-## 設計上の非目標
+## 前の版から変えた点
 
-- **サウンドスレッドでの意図解釈**は行わない。意図はメインスレッドで既存コマンドにコンパイルされる。
-- **任意 DAG / サンプル単位オートメーション**は持たない（dsp.md の非目標を踏襲）。amount の時間変化は
-  Snapshot またはアプリ側ティックで表現する。
-- **音作りレシピそのもの**（各 curated マクロの最終 curve 値）は本ドキュメントの対象外。初期セットの
-  curve は試聴・可視化基盤の上でチューニングする運用課題として切り出す。
-- **per-voice Reverb の直接挿入**は dsp.md 同様に行わない。Source 対象で Reverb を要する意図は
-  Send 経由（拡張余地）で表現する。
-
----
+| 前の版 | 今回 | 理由 |
+|---|---|---|
+| `amount` を変えるたびに、メインスレッドでカーブを計算してコマンドを 2〜4 件送る | 値を 1 回書くだけ | コマンドリング (128 件) を使わない。値の変化も、決めた速さで滑らかになる |
+| `IntentHandle` と、エフェクトの ID を持つインスタンス | なし | 中身を消せば全部外れる |
+| `expand` でマクロから切り離す | 最初から普通のエフェクト | 切り離す対象がない |
+| 定義を登録する | 引数で渡すだけ | 作った後は使わない |
+| 0 のとき `enabled` を切る | 効かないエフェクトを自動で飛ばす | 切り替えの段差をなくし、マクロ以外にも効かせる |
+| バスとソース、同梱 5 種 | バスだけ、3 種 | 上の各節を参照 |
 
 ## 関連ドキュメント
 
-- [ロードマップ](../../roadmap/roadmap.md) — 革新性 柱2 / M3 差別化項目としての位置づけ
-- [DSP パイプライン](dsp.md) — 意図マクロが展開先とするエフェクト層（`EffectId` / `EffectKind` / `set_effect_param`）
-- [スレッドモデル](threading.md) — 「サウンドスレッドに新概念を持ち込まない」根拠
-- [3D サウンド設計](spatial.md) — 流用するカスタムカーブ表現 / Spatial 連動の接続先
-- [Mixer Snapshot](snapshot.md) — `amount` を補間対象にする拡張
-- [Send / Sidechain Ducking](send.md) — ダッキング系意図の表現経路（拡張余地）
-- [統合戦略](../integration/CONCEPT.md) — Unity への「意図ノブ」露出方針（A 経路）
+- [ゲームパラメータ](game-parameter.md) / [DSP パイプライン](dsp.md) / [Mixer Snapshot](snapshot.md) / [Send](send.md)
+- [統合戦略](../integration/CONCEPT.md) / [nezia-cli](../cli/CONCEPT.md)
