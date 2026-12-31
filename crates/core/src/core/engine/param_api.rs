@@ -4,6 +4,7 @@
 //! 同じ要求の列を通る (「値を設定 → 再生」の順が守られる)。
 
 use crate::command::Command;
+use crate::dictionary::LogicalId;
 use crate::effect::{EffectId, EffectParamId};
 use crate::emitter::EmitterId;
 use crate::entity::EntityId;
@@ -34,9 +35,22 @@ impl EngineCore {
         true
     }
 
+    /// 名前から ID を引く。登録されていなければ `None`。
+    #[must_use]
+    pub fn find_game_param(&self, name: LogicalId) -> Option<GameParamId> {
+        self.params.find(name)
+    }
+
     /// 全体の値を書く。範囲外は丸める。無効な ID・自動の値・NaN なら `false`。
     pub fn set_game_param(&mut self, id: GameParamId, value: f32) -> bool {
         self.params.set_global(id, value)
+    }
+
+    /// 名前で指定して全体の値を書く。名前がなければ `false`。登録簿を探すので、毎フレーム多数書く
+    /// なら、先に [`Self::find_game_param`] で引いた ID を使う。
+    pub fn set_game_param_by_name(&mut self, name: LogicalId, value: f32) -> bool {
+        self.find_game_param(name)
+            .is_some_and(|id| self.set_game_param(id, value))
     }
 
     /// エミッターの値を書く (全体の値より優先する)。無効な ID・自動の値・NaN、または上書きの上限
@@ -61,15 +75,26 @@ impl EngineCore {
         }
     }
 
+    /// 名前で指定してエミッターの値を書く。名前がなければ `false`。
+    pub fn set_emitter_game_param_by_name(
+        &mut self,
+        emitter: EmitterId,
+        name: LogicalId,
+        value: f32,
+    ) -> bool {
+        self.find_game_param(name)
+            .is_some_and(|id| self.set_emitter_game_param(emitter, id, value))
+    }
+
     /// 多数のエミッターの値をまとめて書く (毎フレーム用)。書けた数を返す。
     pub fn batch_set_emitter_game_param(
         &mut self,
         id: GameParamId,
-        values: &[(EmitterId, f32)],
+        values: impl IntoIterator<Item = (EmitterId, f32)>,
     ) -> usize {
         values
-            .iter()
-            .filter(|&&(emitter, value)| self.set_emitter_game_param(emitter, id, value))
+            .into_iter()
+            .filter(|&(emitter, value)| self.set_emitter_game_param(emitter, id, value))
             .count()
     }
 
@@ -139,9 +164,25 @@ impl EngineCore {
         self.bus_effects
             .get(&effect)
             .filter(|e| e.kind == P::KIND)?;
+        self.bind_effect_param_index(effect, effect_param.as_u8(), param, curve)
+    }
+
+    /// [`Self::bind_effect_param`] の、パラメータを番号で指定する版 (FFI などの統合層用)。番号の意味は
+    /// エフェクトの種別で決まる (`LpfParam` などの値)。その種別にない番号なら `None`。
+    #[must_use]
+    pub fn bind_effect_param_index(
+        &mut self,
+        effect: EffectId,
+        effect_param: u8,
+        param: GameParamId,
+        curve: GameParamCurveId,
+    ) -> Option<GameParamBindingId> {
+        self.bus_effects
+            .get(&effect)
+            .filter(|e| effect_param < e.kind.param_count())?;
         let target = BusTarget::Effect {
             id: effect,
-            param: effect_param.as_u8(),
+            param: effect_param,
         };
         self.bind_bus(target, param, curve)
     }

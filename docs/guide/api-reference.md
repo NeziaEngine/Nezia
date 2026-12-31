@@ -43,7 +43,7 @@
 
 ### ゲームパラメータ
 
-`ClipParams::add_param(ClipParam)` で Clip につなぐ（4 件まで）。使わなければメモリは 0、最初の登録で約 25 KB
+`ClipParams::add_param(ClipParam)` で Clip につなぐ（4 件まで）。使わなければメモリは 0、最初の登録で約 26 KB
 （既定の上限のとき）。同時にカーブを使えるのは `EngineConfig::max_param_voices`（既定 256）ボイスまでで、超えた分は
 カーブなしで鳴り、`ParamVoiceOverflow` が届く。
 
@@ -53,14 +53,17 @@
 |---|---|---|
 | `register_game_param(&GameParamDef)` | `Option<GameParamId>` | 値の種類を登録（`EngineConfig::max_game_params`、既定 128 まで） |
 | `unregister_game_param(id)` | `bool` | 登録を解除。鳴っている音とバスのつなぎは、そのときの値のまま |
+| `find_game_param(LogicalId)` | `Option<GameParamId>` | `GameParamDef::name` に付けた名前から引く。Event やサウンドの名前とは別に扱う |
 | `set_game_param(id, 値)` | `bool` | 全体の値を書く。範囲外は丸める |
 | `set_emitter_game_param(emitter, id, 値)` | `bool` | エミッターの値を書く（全体の値より優先）。全エミッターの合計で `EngineConfig::max_param_overrides`（既定 512）件まで |
-| `batch_set_emitter_game_param(id, &[(EmitterId, f32)])` | `usize` | 多数のエミッターの値をまとめて書く。書けた数を返す |
+| `set_game_param_by_name(name, 値)` / `set_emitter_game_param_by_name(emitter, name, 値)` | `bool` | 名前で指定して書く。毎フレーム多数書くなら、先に引いた ID を使う |
+| `batch_set_emitter_game_param(id, (EmitterId, f32) の列)` | `usize` | 多数のエミッターの値をまとめて書く。書けた数を返す |
 | `clear_emitter_game_param(emitter, id)` | `bool` | エミッターの値を外し、全体の値に戻す |
 | `create_game_param_curve(target, &[f32])` | `Option<GameParamCurveId>` | 値の範囲に等間隔で並べた縦軸の値から、カーブを作る |
 | `destroy_game_param_curve(id)` | `bool` | カーブを破棄。使っている Clip・バスのつなぎと、鳴っている音には影響しない |
 | `bind_bus_gain(bus, id, curve)` | `Option<GameParamBindingId>` | バスの音量につなぐ（`Volume` のカーブ）。`set_bus_gain` や Snapshot の音量に掛ける |
 | `bind_effect_param(effect, LpfParam::Cutoff など, id, curve)` | `Option<GameParamBindingId>` | バスのエフェクトのパラメータにつなぐ（`EffectParam` のカーブ）。つないでいる間は `set_effect_param` と Snapshot より優先 |
+| `bind_effect_param_index(effect, 番号, id, curve)` | `Option<GameParamBindingId>` | 同上。パラメータを番号で指定する版（統合層用） |
 | `unbind_game_param(binding)` | `bool` | つなぎを外す。音量は元に戻り、エフェクトのパラメータは最後の値のまま残る |
 
 ### バッファ

@@ -5,6 +5,7 @@
 
 use crate::adpcm::{AdpcmData, AdpcmLayer};
 use crate::config::EngineConfig;
+use crate::dictionary::LogicalId;
 use crate::emitter::EmitterId;
 use crate::notification::Notification;
 use crate::param::{
@@ -284,7 +285,7 @@ fn batch_writes_only_live_emitters() {
     assert!(r.core.destroy_emitter(dead, false));
     let n = r
         .core
-        .batch_set_emitter_game_param(p, &[(r.emitter, 1.0), (dead, 1.0)]);
+        .batch_set_emitter_game_param(p, [(r.emitter, 1.0), (dead, 1.0)]);
     assert_eq!(n, 1);
     assert!(!r.core.set_emitter_game_param(dead, p, 1.0));
     assert!(!r.core.clear_emitter_game_param(dead, p));
@@ -593,6 +594,50 @@ fn numbers_are_reused_only_after_the_last_use() {
     for _ in 0..3 {
         assert!(r.curve(GameParamTarget::Volume, &[0.0]).index < 3);
     }
+}
+
+/// 名前は登録中の値だけを指す。解除すれば、鳴っている音が残っていても別の値に付け直せる。
+#[test]
+fn names_point_to_registered_values() {
+    let mut r = Rig::new();
+    let named = |default, name| GameParamDef {
+        rise_seconds: 0.0,
+        fall_seconds: 0.0,
+        name,
+        ..GameParamDef::new(0.0, 1.0, default)
+    };
+    let (rpm, rain) = (LogicalId::from_name("rpm"), LogicalId::from_name("rain"));
+    let p = r.core.register_game_param(&named(1.0, Some(rpm))).unwrap();
+    let q = r.core.register_game_param(&named(1.0, Some(rain))).unwrap();
+    // 名前のない値は、ハッシュが 0 の名前でも引けない。
+    let _ = r.param(0.0, 0.0);
+    assert_eq!(r.core.find_game_param(LogicalId(0)), None);
+    assert_eq!(r.core.find_game_param(LogicalId::from_name("RPM")), Some(p));
+    assert_eq!(r.core.find_game_param(rain), Some(q));
+    let again = named(0.0, Some(rpm));
+    assert!(r.core.register_game_param(&again).is_none(), "重複");
+
+    let l = r.link(p, GameParamTarget::Volume, &FADE);
+    let c = r.clip(&[l]);
+    r.play(c);
+    near(r.level(), faded(1.0));
+    assert!(r.core.set_game_param_by_name(rpm, 0.5));
+    r.run(1);
+    near(r.level(), faded(0.5));
+    let e = r.emitter;
+    assert!(r.core.set_emitter_game_param_by_name(e, rpm, 0.25));
+    r.run(1);
+    near(r.level(), faded(0.25));
+
+    assert!(r.core.unregister_game_param(p));
+    assert_eq!(r.core.find_game_param(rpm), None);
+    assert!(!r.core.set_game_param_by_name(rpm, 1.0));
+    assert!(!r.core.set_emitter_game_param_by_name(e, rpm, 1.0));
+    let p2 = r.core.register_game_param(&again).unwrap();
+    assert_eq!(r.core.find_game_param(rpm), Some(p2));
+    assert!(r.core.set_game_param_by_name(rpm, 1.0));
+    r.run(1);
+    near(r.level(), faded(0.25));
 }
 
 #[test]

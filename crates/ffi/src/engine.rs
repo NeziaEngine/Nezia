@@ -89,6 +89,7 @@ pub unsafe extern "C" fn nezia_engine_config_memory_budget(
                 fixed_bytes: b.fixed_bytes,
                 capture_bytes: b.capture_bytes,
                 profiler_bytes: b.profiler_bytes,
+                game_param_bytes: b.game_param_bytes,
             };
         }
         NeziaResult::Ok

@@ -26,6 +26,18 @@ pub enum EffectKind {
     Limiter = 5,
 }
 
+impl EffectKind {
+    /// パラメータの数。番号 (`LpfParam` などの値) は `0..param_count()`。
+    pub(crate) fn param_count(self) -> u8 {
+        match self {
+            Self::Lpf | Self::Hpf | Self::Limiter => 2,
+            Self::PeakingEq => 3,
+            Self::Reverb => 5,
+            Self::Compressor => 6,
+        }
+    }
+}
+
 /// エフェクトを取り付ける対象。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectTarget {

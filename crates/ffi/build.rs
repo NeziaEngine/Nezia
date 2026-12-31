@@ -14,6 +14,7 @@ fn main() {
         "src/dictionary.rs",
         "src/sound_object.rs",
         "src/switch.rs",
+        "src/game_param.rs",
         "src/bus.rs",
         "src/spatial.rs",
         "src/audio_meta.rs",
