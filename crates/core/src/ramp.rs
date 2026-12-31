@@ -53,6 +53,18 @@ impl Ramp {
     }
 }
 
+/// 値の組を、前のコールバックの終わりの値 `applied` から `to` へつなぐ。`applied` は `to` に
+/// 置き換える (NaN から始めれば、最初から目標の値)。
+#[inline]
+pub(crate) fn ramp_all<const N: usize>(
+    applied: &mut [f32; N],
+    to: [f32; N],
+    frames: usize,
+) -> [Ramp; N] {
+    let from = std::mem::replace(applied, to);
+    std::array::from_fn(|i| Ramp::new(from[i], to[i], frames))
+}
+
 /// 左右の音量。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct StereoRamp {

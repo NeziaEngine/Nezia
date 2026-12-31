@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::effect::{
-    EffectId, EffectKind, EffectPosition, EffectTarget, HpfParam, LpfParam, PeakingEqParam,
-    ReverbParam,
+    CompressorParam, EffectId, EffectKind, EffectParamId, EffectPosition, EffectTarget, HpfParam,
+    LimiterParam, LpfParam, PeakingEqParam, ReverbParam,
 };
 use crate::entity::EntityId;
 use crate::param::MAX_BUS_PARAMS;
@@ -374,48 +374,112 @@ fn measure_bus_param_cpu() {
     }
 }
 
-/// エフェクトのパラメータはコールバックごとに段で変わる。0.1 秒で端から端まで動かし、
-/// 16 フレームごとに細かく動かした場合との差 (2 kHz より上) を、元の音に対する dB で出す。
+/// 振幅 0.1 の直流を流し、`before` の設定で落ち着いてから `param` を変える。出力は 1 コールバック
+/// かけて動き、段差が出ない。
+#[track_caller]
+fn assert_smooth<P: EffectParamId>(before: &[(P, f32)], param: P, value: f32) {
+    let mut r = Rig::new();
+    let bus = r.core.create_bus(1.0).unwrap();
+    let fx = r.effect(bus, P::KIND);
+    for &(p, v) in before {
+        assert!(r.core.set_effect_param(fx, p, v));
+    }
+    r.play_into(bus, &[0.1; 4800]);
+    r.run(200);
+    let from = r.level();
+    assert!(r.core.set_effect_param(fx, param, value));
+    let out = r.block();
+    let to = r.level();
+    assert!((to - from).abs() > 0.01, "音量が変わる条件であること");
+    let mut last = from;
+    for v in &out {
+        assert!(
+            (v - last).abs() < 3.0 * (to - from).abs() / BLOCK as f32,
+            "段差: {last} → {v} (全体で {from} → {to})"
+        );
+        last = *v;
+    }
+    assert!((last - to).abs() < 1e-4, "{last} != {to}");
+}
+
+#[test]
+fn reverb_levels_move_smoothly() {
+    use ReverbParam::{Dry, Wet};
+    let base = [(Wet, 0.0), (Dry, 1.0)];
+    assert_smooth(&base, Dry, 0.0);
+    assert_smooth(&base, Wet, 1.0);
+    assert_smooth(&[(Wet, 1.0), (Dry, 0.0)], Wet, 0.5);
+}
+
+#[test]
+fn dynamics_levels_move_smoothly() {
+    use CompressorParam::{KneeDb, MakeupDb, Ratio, ThresholdDb};
+    assert_smooth(&[(ThresholdDb, 0.0)], MakeupDb, -12.0);
+    // 素材は -20 dB。threshold と ceiling は、そこから下げると最初から均等に効く。
+    let base = [(ThresholdDb, -20.0), (Ratio, 4.0), (KneeDb, 0.0)];
+    assert_smooth(&base, ThresholdDb, -30.0);
+    let base = [(ThresholdDb, -30.0), (Ratio, 1.0), (KneeDb, 0.0)];
+    assert_smooth(&base, Ratio, 4.0);
+    assert_smooth(&base, Ratio, f32::INFINITY);
+    let base = [(ThresholdDb, -20.0), (Ratio, 4.0), (KneeDb, 0.0)];
+    assert_smooth(&base, KneeDb, 20.0);
+    assert_smooth(
+        &[(LimiterParam::CeilingDb, -20.0)],
+        LimiterParam::CeilingDb,
+        -30.0,
+    );
+}
+
+/// `cargo test --release -p nezia --lib measure_bus_effect_cpu -- --ignored --nocapture`
+#[test]
+#[ignore = "計測用"]
+fn measure_bus_effect_cpu() {
+    for kind in [
+        EffectKind::Reverb,
+        EffectKind::Compressor,
+        EffectKind::Limiter,
+    ] {
+        let mut r = Rig::new();
+        for _ in 0..4 {
+            let bus = r.core.create_bus(1.0).unwrap();
+            r.effect(bus, kind);
+            r.play_into(bus, &sine(4800, 220.0));
+        }
+        r.run(20);
+        let t = time_blocks(&mut r, 6000);
+        println!("{kind:?} 4 個: {t:.2} us");
+    }
+}
+
+/// 端から端まで 0.1 秒で動かし、16 フレームごとに細かく動かした場合との差 (2 kHz より上) を、
+/// 元の音に対する dB で出す。
 #[test]
 #[ignore = "計測用"]
 fn measure_bus_effect_steps() {
-    let render = |kind: EffectKind, param: u8, points: &[f32], block: usize| {
-        let mut r = Rig::new();
-        let bus = r.core.create_bus(1.0).unwrap();
-        let fx = r.effect(bus, kind);
-        let p = r.param(0.0, 0.1);
-        let c = r.curve(GameParamTarget::EffectParam, points);
-        let id = match (kind, param) {
-            (EffectKind::Lpf, _) => r.core.bind_effect_param(fx, LpfParam::Cutoff, p, c),
-            (EffectKind::PeakingEq, _) => {
-                r.core.bind_effect_param(fx, PeakingEqParam::GainDb, p, c)
+    fn row<P: EffectParamId>(name: &str, param: P, points: &[f32]) {
+        let render = |block: usize| {
+            let mut r = Rig::new();
+            let bus = r.core.create_bus(1.0).unwrap();
+            let fx = r.effect(bus, P::KIND);
+            let p = r.param(0.0, 0.1);
+            let c = r.curve(GameParamTarget::EffectParam, points);
+            assert!(r.core.bind_effect_param(fx, param, p, c).is_some());
+            r.play_into(bus, &sine(48_000, 220.0));
+            let mut out = Vec::new();
+            let mut data = vec![0.0; block * 2];
+            while out.len() < 4096 + 4800 + 1024 {
+                if out.len() == 4096 {
+                    assert!(r.core.set_game_param(p, 1.0));
+                }
+                r.core.pump();
+                r.audio.process(&mut data);
+                out.extend(data.chunks(2).map(|f| f[0]));
             }
-            (_, 2) => r.core.bind_effect_param(fx, ReverbParam::Wet, p, c),
-            _ => r.core.bind_effect_param(fx, ReverbParam::Dry, p, c),
+            out
         };
-        assert!(id.is_some());
-        r.play_into(bus, &sine(48_000, 220.0));
-        let mut out = Vec::new();
-        let mut data = vec![0.0; block * 2];
-        while out.len() < 4096 + 4800 + 1024 {
-            if out.len() == 4096 {
-                assert!(r.core.set_game_param(p, 1.0));
-            }
-            r.core.pump();
-            r.audio.process(&mut data);
-            out.extend(data.chunks(2).map(|f| f[0]));
-        }
-        out
-    };
-    for (name, kind, param, points) in [
-        ("LPF 20k→200 Hz", EffectKind::Lpf, 0, &[20_000.0, 200.0][..]),
-        ("EQ 0→-24 dB", EffectKind::PeakingEq, 2, &[0.0, -24.0]),
-        ("Reverb wet 0→1", EffectKind::Reverb, 2, &[0.0, 1.0]),
-        ("Reverb dry 1→0", EffectKind::Reverb, 3, &[1.0, 0.0]),
-    ] {
-        let fine = render(kind, param, points, 16);
-        for block in [256, 512, 1024] {
-            let out = render(kind, param, points, block);
+        let fine = render(16);
+        let db = [256, 512, 1024].map(|block| {
+            let out = render(block);
             let a = 1.0 - (-std::f64::consts::TAU * 2000.0 / f64::from(RATE)).exp();
             let (mut low, mut noise, mut signal) = ([0f64; 2], 0f64, 0f64);
             for i in 4096..4096 + 4800 {
@@ -427,10 +491,28 @@ fn measure_bus_effect_steps() {
                 noise += e * e;
                 signal += f64::from(fine[i] * fine[i]);
             }
-            println!(
-                "{name} block {block}: {:.1} dB",
-                10.0 * (noise / signal).log10()
-            );
-        }
+            10.0 * (noise / signal).log10()
+        });
+        println!("{name}: {db:.1?} dB (256 / 512 / 1024)");
     }
+    row("LPF 20k→200 Hz", LpfParam::Cutoff, &[20_000.0, 200.0]);
+    row("EQ 0→-24 dB", PeakingEqParam::GainDb, &[0.0, -24.0]);
+    row("Reverb wet 0→1", ReverbParam::Wet, &[0.0, 1.0]);
+    row("Reverb dry 1→0", ReverbParam::Dry, &[1.0, 0.0]);
+    row("Reverb room 0→1", ReverbParam::RoomSize, &[0.0, 1.0]);
+    row(
+        "Compressor makeup 0→-24 dB",
+        CompressorParam::MakeupDb,
+        &[0.0, -24.0],
+    );
+    row(
+        "Compressor threshold 0→-40 dB",
+        CompressorParam::ThresholdDb,
+        &[0.0, -40.0],
+    );
+    row(
+        "Limiter ceiling 0→-24 dB",
+        LimiterParam::CeilingDb,
+        &[0.0, -24.0],
+    );
 }

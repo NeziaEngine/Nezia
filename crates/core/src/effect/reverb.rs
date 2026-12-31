@@ -10,6 +10,7 @@
 //! `EngineConfig::max_reverbs` 体ぶんを初期化時に確保する (sound thread alloc 0)。
 
 use super::EffectId;
+use crate::ramp::ramp_all;
 
 /// comb filter 数 (Freeverb 既定)。
 const N_COMBS: usize = 8;
@@ -73,6 +74,9 @@ pub struct ReverbState {
     // ── damping LPF 状態 (各 comb ごと) ──
     pub(super) comb_filter_store_l: [f32; N_COMBS],
     pub(super) comb_filter_store_r: [f32; N_COMBS],
+
+    /// 前のコールバックの終わりで掛けた音量 (wet の同じ側・反対側、dry)。
+    applied: [f32; 3],
 
     /// dirty フラグ。`set_*` で立て、`flush_dirty` で派生係数を再計算する。
     pub(super) dirty: bool,
@@ -184,6 +188,7 @@ impl ReverbWorld {
             allpass_pos_r: [0; N_ALLPASS],
             comb_filter_store_l: [0.0; N_COMBS],
             comb_filter_store_r: [0.0; N_COMBS],
+            applied: [f32::NAN; 3],
             dirty: true,
         });
         Some(dense)
@@ -294,6 +299,7 @@ impl ReverbWorld {
     ///
     /// `channels >= 2` を想定。Bus 専用 (Phase 2-3) のためモノラル経路は実装しない。
     /// `dry` を残しつつ `wet` をブレンドする (in-place で wet/dry mix)。
+    /// wet / dry / width を変えたときは、段差が出ないよう `buf` の長さをかけて直線で動かす。
     pub fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize) {
         let i = dense as usize;
         if i >= self.states.len() || channels < 2 {
@@ -303,7 +309,7 @@ impl ReverbWorld {
         let frames = buf.len() / channels;
         let wet1 = s.wet * (s.width * 0.5 + 0.5);
         let wet2 = s.wet * ((1.0 - s.width) * 0.5);
-        let dry = s.dry;
+        let [wet1, wet2, dry] = ramp_all(&mut s.applied, [wet1, wet2, s.dry], frames);
         let feedback = s.comb_feedback;
         let damp1 = s.comb_damp;
         let damp2 = 1.0 - damp1;
@@ -374,6 +380,7 @@ impl ReverbWorld {
                 s.allpass_pos_r[k] = if next_pos_r >= len_r { 0 } else { next_pos_r };
             }
 
+            let (wet1, wet2, dry) = (wet1.at(n), wet2.at(n), dry.at(n));
             // wet/dry mix (in-place)。Freeverb のクロスフィード式。
             let mixed_l = out_l * wet1 + out_r * wet2 + in_l * dry;
             let mixed_r = out_r * wet1 + out_l * wet2 + in_r * dry;

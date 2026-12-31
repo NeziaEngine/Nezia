@@ -12,6 +12,7 @@
 
 use super::EffectId;
 use crate::bus::MAX_MIX_BUFFER_SIZE;
+use crate::ramp::ramp_all;
 
 /// 1 体ぶんの状態 (AoS)。パラメータと envelope/係数キャッシュを同居。
 pub struct CompressorState {
@@ -34,6 +35,9 @@ pub struct CompressorState {
 
     // ── 検波器エンベロープ (linear amplitude) ──
     pub(super) envelope: f32,
+
+    /// 前のコールバックの終わりで使った threshold / 1÷ratio / knee / makeup。
+    applied: [f32; 4],
 
     /// 係数キャッシュ再計算フラグ。
     pub(super) dirty: bool,
@@ -97,6 +101,7 @@ impl CompressorWorld {
             attack_coeff: 0.0,
             release_coeff: 0.0,
             envelope: 0.0,
+            applied: [f32::NAN; 4],
             dirty: true,
         });
         // 当該 sidechain_buffer 領域をクリア (前回利用時の残留サンプルを消す)。
@@ -231,6 +236,8 @@ impl CompressorWorld {
     ///
     /// `channels >= 2` のステレオを想定。L/R 別検波ではなくステレオリンク (`max(|L|, |R|)`) で
     /// 同一 gain reduction を適用する。
+    /// threshold / ratio / knee / makeup を変えたときは、音量の段差が出ないよう `buf` の長さを
+    /// かけて直線で動かす。
     pub fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize) {
         let i = dense as usize;
         if i >= self.states.len() || channels < 2 {
@@ -240,16 +247,17 @@ impl CompressorWorld {
         let frames = buf.len() / channels;
         let attack = s.attack_coeff;
         let release = s.release_coeff;
-        let threshold_db = s.threshold_db;
-        let ratio = s.ratio;
-        let knee_db = s.knee_db;
-        let makeup_db = s.makeup_db;
+        let to = [s.threshold_db, 1.0 / s.ratio, s.knee_db, s.makeup_db];
+        let ramps = ramp_all(&mut s.applied, to, frames);
+        let moving = ramps.iter().any(|r| !r.is_flat());
         let use_sc = s.use_sidechain;
 
         let sc_start = i * MAX_MIX_BUFFER_SIZE;
 
         for n in 0..frames {
             let base = n * channels;
+            let [threshold_db, inv_ratio, knee_db, makeup_db] =
+                if moving { ramps.map(|r| r.at(n)) } else { to };
             let l = buf[base];
             let r = buf[base + 1];
 
@@ -273,9 +281,9 @@ impl CompressorWorld {
             // soft knee 付き gain reduction (dB)。
             let gr_db = if knee_db > 0.0 && over > -knee_db * 0.5 && over < knee_db * 0.5 {
                 let x = over + knee_db * 0.5;
-                -(1.0 - 1.0 / ratio) * x * x / (2.0 * knee_db)
+                -(1.0 - inv_ratio) * x * x / (2.0 * knee_db)
             } else if over >= knee_db * 0.5 {
-                -(1.0 - 1.0 / ratio) * over
+                -(1.0 - inv_ratio) * over
             } else {
                 0.0
             };
