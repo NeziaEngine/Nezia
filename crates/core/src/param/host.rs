@@ -51,6 +51,8 @@ pub(crate) struct ParamHost {
     install: ringbuf::HeapProd<Box<ParamWorld>>,
     curve_table: CurveTable,
     curves: CurveRegistry,
+    /// 返し始めるカーブ。64 本ぶんのビットごとにまとめ、`take_retiring_curves` で送る。
+    retiring_curves: Vec<(u16, u64)>,
     /// 最初の登録で確保する。
     shared: Option<Arc<ParamShared>>,
     world_bytes: usize,
@@ -80,6 +82,7 @@ impl ParamHost {
             install,
             curve_table,
             curves,
+            retiring_curves: Vec::new(),
             shared: None,
             world_bytes: 0,
             slots: Vec::new(),
@@ -94,6 +97,7 @@ impl ParamHost {
     pub(crate) fn memory_bytes(&self) -> usize {
         use crate::memory::{boxed_slice_bytes, vec_cap_bytes};
         self.curves.memory_bytes()
+            + vec_cap_bytes(&self.retiring_curves)
             + self.world_bytes
             + self.shared.as_ref().map_or(0, |s| s.memory_bytes())
             + vec_cap_bytes(&self.slots)
@@ -329,22 +333,43 @@ impl ParamHost {
             .create(super::curve::ParamCurve::new(target, points)?)
     }
 
-    pub(crate) fn destroy_curve(&mut self, id: GameParamCurveId) -> Option<Option<ParamCommand>> {
-        let unused = self.curves.destroy(id)?;
-        Some(self.retire_curve(unused, id.index as u16))
+    /// 無効な ID なら `false`。
+    pub(crate) fn destroy_curve(&mut self, id: GameParamCurveId) -> bool {
+        let Some(unused) = self.curves.destroy(id) else {
+            return false;
+        };
+        if unused {
+            self.retire_curve(id.index as u16);
+        }
+        true
     }
 
     /// 番号を返す手続きを始める。一式が無い (値を 1 つも登録していない) なら、使う音も無いので
     /// すぐ空ける。
-    fn retire_curve(&mut self, unused: bool, index: u16) -> Option<ParamCommand> {
-        if !unused {
-            return None;
-        }
+    fn retire_curve(&mut self, index: u16) {
         if self.shared.is_none() {
             self.curves.free(&[index]);
-            return None;
+            return;
         }
-        Some(ParamCommand::RetireCurve { index })
+        let (word, bit) = (index / 64, 1 << (index % 64));
+        // 続けて返す番号は近いことが多いので、後ろから探す (多くても 64 件)。
+        match self
+            .retiring_curves
+            .iter_mut()
+            .rev()
+            .find(|(w, _)| *w == word)
+        {
+            Some((_, mask)) => *mask |= bit,
+            None => self.retiring_curves.push((word, bit)),
+        }
+    }
+
+    /// 返し始めるカーブを取り出す。そのカーブを使う再生やつなぎの解除を、すべて送った後に送ること
+    /// (先に届くと、これから鳴る音のカーブの番号が使い回される)。
+    pub(crate) fn take_retiring_curves(&mut self) -> impl Iterator<Item = ParamCommand> + use<> {
+        std::mem::take(&mut self.retiring_curves)
+            .into_iter()
+            .map(|(word, mask)| ParamCommand::RetireCurves { word, mask })
     }
 
     // ── Clip のつなぎ ───────────────────────────────────────────
@@ -382,9 +407,8 @@ impl ParamHost {
             if s.refs == 0 && !s.live {
                 send(ParamCommand::RetireParam { index: l.value });
             }
-            let unused = self.curves.release(l.curve);
-            if let Some(c) = self.retire_curve(unused, l.curve) {
-                send(c);
+            if self.curves.release(l.curve) {
+                self.retire_curve(l.curve);
             }
         }
     }
@@ -461,7 +485,7 @@ impl ParamHost {
         }
     }
 
-    /// 外すコマンドは、値とカーブを返すコマンドより先に送る (サウンドスレッドが返却済みの番号を
+    /// 外すコマンドは、値を返すコマンドより先に送る (サウンドスレッドが返却済みの番号を
     /// 使わない)。番号は送った順に付け外しされるので、すぐ使い回してよい。
     fn unbind_slot(&mut self, i: usize, mut send: impl FnMut(ParamCommand)) -> bool {
         let slot = &mut self.bus_slots[i];

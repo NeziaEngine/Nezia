@@ -122,13 +122,7 @@ impl EngineCore {
 
     /// カーブを破棄する。使っている Clip・バスのつなぎと、鳴っている音には影響しない。
     pub fn destroy_game_param_curve(&mut self, id: GameParamCurveId) -> bool {
-        let Some(cmd) = self.params.destroy_curve(id) else {
-            return false;
-        };
-        if let Some(cmd) = cmd {
-            self.queue_command(Command::Param(cmd));
-        }
-        true
+        self.params.destroy_curve(id)
     }
 
     /// 値をバスの音量につなぐ。カーブ (`GameParamTarget::Volume`) の音量を、`set_bus_gain` や

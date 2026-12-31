@@ -177,8 +177,10 @@ pub(crate) enum ParamCommand {
     RetireParam {
         index: u16,
     },
-    RetireCurve {
-        index: u16,
+    /// カーブは数が多いので、64 本ぶんを 1 件にまとめる (`mask` のビット `i` が番号 `word * 64 + i`)。
+    RetireCurves {
+        word: u16,
+        mask: u64,
     },
     /// エミッターに上書きを付ける / 外す。`value` は値の番号。
     Attach {
