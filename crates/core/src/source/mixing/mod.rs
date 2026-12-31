@@ -38,6 +38,7 @@ use crate::audio::AudioBuffer;
 use crate::bus::{MAX_MIX_BUFFER_SIZE, SendDestKind};
 use crate::effect::{EffectWorld, EffectWorlds};
 use crate::emitter::EmitterResults;
+use crate::ramp::StereoRamp;
 use crate::spatial::{AttenuationCurve, SpatialSystem, SpatialWorld};
 
 use super::MAX_SENDS_PER_SOURCE;
@@ -80,12 +81,14 @@ mod stop_tests {
 
     #[test]
     fn fade_lowers_gain_linearly_and_finishes() {
-        // 停止 1000、フェード 1000 フレーム。中央 (1500 + 128) 付近で約 0.37。
+        // 停止 1000、フェード 1000 フレーム。コールバックの終わり (1756) で約 0.24。
         let w = stop_window(1000, 1000, 1500, 256);
-        assert!((w.gain - (1.0 - 628.0 / 1000.0)).abs() < 1e-6);
+        assert!((w.gain - (1.0 - 756.0 / 1000.0)).abs() < 1e-6);
         assert!(!w.done_after);
-        // フェードの終わり (2000) を含むコールバックの後で止まる。
-        assert!(stop_window(1000, 1000, 1900, 256).done_after);
+        // フェードの終わり (2000) を含むコールバックで下げ切ってから止まる。
+        let last = stop_window(1000, 1000, 1900, 256);
+        assert!(last.done_after);
+        assert_eq!(last.gain, 0.0);
         assert!(stop_window(1000, 1000, 2000, 256).done_before);
         // フェードの開始前は満額。
         assert_eq!(stop_window(5000, 1000, 1000, 256).gain, 1.0);
@@ -101,7 +104,7 @@ pub(crate) struct StopWindow {
     pub done_before: bool,
     /// このコールバックを鳴らしたあとで止める。
     pub done_after: bool,
-    /// フェードアウトのゲイン (コールバック内は一定)。
+    /// フェードアウトのゲイン (コールバックの終わりの値。途中は [`mix_voice`] が直線でつなぐ)。
     pub gain: f32,
     /// コールバックの先頭から数えて、鳴らしてよいフレーム数 (フェードなしの停止)。
     pub frame_limit: usize,
@@ -110,8 +113,7 @@ pub(crate) struct StopWindow {
 /// 停止フレーム `stop_frame` (`0` で停止予定なし) と フェード長から、
 /// `[clock, clock + frames)` のコールバックでの扱いを決める。
 ///
-/// フェードなしならサンプル単位で切る。フェードありは停止フレームから線形に下げ、
-/// ゲインはコールバックの中央の時刻で決めて一定にする (`set_source_volume` と同じ粒度)。
+/// フェードなしならサンプル単位で切る。フェードありは停止フレームから線形に下げる。
 fn stop_window(stop_frame: u64, fade_frames: u32, clock: u64, frames: u64) -> StopWindow {
     let mut w = StopWindow {
         done_before: false,
@@ -139,8 +141,7 @@ fn stop_window(stop_frame: u64, fade_frames: u32, clock: u64, frames: u64) -> St
         return w;
     }
     if stop_frame < end {
-        let mid = clock + frames / 2;
-        let elapsed = mid.saturating_sub(stop_frame) as f32;
+        let elapsed = (end - stop_frame) as f32;
         w.gain = (1.0 - elapsed / fade as f32).clamp(0.0, 1.0);
         w.done_after = fade_end <= end;
     }
@@ -437,8 +438,15 @@ pub(crate) fn mix_voice(
     let loudness = loudness(world, ctx.spatial, &ctx.adpcm.lod, source_i);
     let device_channels = ctx.device_channels.max(1);
     let src_channels = audio_buf.channels as usize;
-    let left_gain = ctx.spatial.left_gains[source_i] * gain;
-    let right_gain = ctx.spatial.right_gains[source_i] * gain;
+    // 前のコールバックの終わりの音量からつなぐ (境目で波形が跳ばないように)。
+    let target = (
+        ctx.spatial.left_gains[source_i] * gain,
+        ctx.spatial.right_gains[source_i] * gain,
+    );
+    let gains = match world.entity_at_dense(source_i) {
+        Some(id) => world.gains.next(id, target, total_frames),
+        None => StereoRamp::flat(target.0, target.1),
+    };
     let lpf = ctx.spatial.voice_lpf(source_i, src_channels);
 
     // Source 起点 Send 用の Compressor sidechain_buffer の raw ptr。
@@ -506,8 +514,7 @@ pub(crate) fn mix_voice(
         bus: bus_buf,
         device_channels,
         frames: total_frames,
-        left_gain,
-        right_gain,
+        gains,
         chain: &chain_copy[..pre_count],
         lpf,
         sends: &send_outputs[..active_sends],

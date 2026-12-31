@@ -72,6 +72,8 @@ BusSystem
   └── process_order[]  ── 処理順序（トポロジカル順）
 ```
 
+音量・ミュート・Send の量を変えると、1 コールバックかけて直線で動く ([source.md](source.md#音量を滑らかにつなぐ))。
+
 ### 定数
 
 ```rust

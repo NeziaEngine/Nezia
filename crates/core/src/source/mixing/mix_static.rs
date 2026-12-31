@@ -13,6 +13,8 @@
 
 use crate::audio::I16_TO_F32;
 
+use crate::ramp::StereoGain;
+
 use super::cursor::Cursor;
 use super::output::VoiceOutput;
 
@@ -54,7 +56,7 @@ pub(super) fn mix_static(
     (cursor.offset(), cursor.produced)
 }
 
-/// `end` の手前まで鳴らす。ループは入出力のチャンネル数で分け、中に分岐を置かない。
+/// `end` の手前まで鳴らす。ループは入出力のチャンネル数と、音量が動くかで分け、中に分岐を置かない。
 fn mix_run(
     samples: &[i16],
     src_channels: usize,
@@ -88,25 +90,41 @@ fn mix_run(
     }
 
     // 直書き経路: i16 → f32 の係数をゲインに畳み込む。
-    let (left, right) = (out.left_gain * I16_TO_F32, out.right_gain * I16_TO_F32);
+    let mut gains = out.gains.walk(done, I16_TO_F32);
+    if out.gains.is_flat() {
+        // 動かない値は、ループの外で取り出しておく。
+        let fixed = gains.next();
+        mix_direct(samples, src_channels, end, cursor, out, || fixed);
+    } else {
+        mix_direct(samples, src_channels, end, cursor, out, || gains.next());
+    }
+}
+
+/// バスへ直接書く。`gain` はフレームごとの [左, 右] の音量。
+#[inline(always)]
+fn mix_direct(
+    samples: &[i16],
+    src_channels: usize,
+    end: usize,
+    cursor: &mut Cursor,
+    out: &mut VoiceOutput<'_>,
+    mut gain: impl FnMut() -> StereoGain,
+) {
     let device_channels = out.device_channels;
-    let bus = &mut out.bus[done * device_channels..];
+    let bus = &mut out.bus[cursor.produced * device_channels..];
     match (src_channels, device_channels) {
         (1, 2) => {
             let frames = bus.as_chunks_mut::<2>().0.iter_mut();
-            cursor.walk(frames, 0, end, |[l, r], at, frac| {
+            cursor.walk(frames, 0, end, |frame, at, frac| {
                 let [s0, s1] = pair::<2>(samples, at);
-                let s = lerp(s0, s1, frac);
-                *l += s * left;
-                *r += s * right;
+                gain().add_mono_to(frame, lerp(s0, s1, frac));
             });
         }
         (2, 2) => {
             let frames = bus.as_chunks_mut::<2>().0.iter_mut();
-            cursor.walk(frames, 0, end, |[l, r], at, frac| {
+            cursor.walk(frames, 0, end, |frame, at, frac| {
                 let [l0, r0, l1, r1] = pair::<4>(samples, at * 2);
-                *l += lerp(l0, l1, frac) * left;
-                *r += lerp(r0, r1, frac) * right;
+                gain().add_to(frame, [lerp(l0, l1, frac), lerp(r0, r1, frac)]);
             });
         }
         _ => {
@@ -114,6 +132,7 @@ fn mix_run(
             cursor.walk(frames, 0, end, |frame, at, frac| {
                 let (f0, f1) =
                     samples[at * src_channels..][..src_channels * 2].split_at(src_channels);
+                let [left, right] = gain().get();
                 add_frame(frame, f0, f1, frac, left, right);
             });
         }
@@ -135,7 +154,7 @@ fn mix_last(
     if mono {
         out.mono[cursor.produced] = sum(f0, f1, frac) * (I16_TO_F32 / src_channels as f32);
     } else {
-        let (left, right) = (out.left_gain * I16_TO_F32, out.right_gain * I16_TO_F32);
+        let [left, right] = out.gains.walk(cursor.produced, I16_TO_F32).next().get();
         let frame = &mut out.bus[cursor.produced * out.device_channels..][..out.device_channels];
         add_frame(frame, f0, f1, frac, left, right);
     }
@@ -182,10 +201,11 @@ fn add_frame(frame: &mut [f32], f0: &[i16], f1: &[i16], frac: f32, left: f32, ri
 mod tests {
     use super::*;
     use crate::effect::{EffectWorld, EffectWorlds};
+    use crate::ramp::{Ramp, StereoRamp};
     use crate::source::mixing::send_route::SendOutput;
 
     /// pre-chain / send なしの直書き経路で、L=0.5 / R=0.25 のゲインでミックスする。
-    fn mix_direct(samples: &[i16], src_channels: usize) -> Vec<f32> {
+    fn render_direct(samples: &[i16], src_channels: usize) -> Vec<f32> {
         let frames = samples.len() / src_channels;
         let mut bus = vec![0.0f32; frames * 2];
         let mut mono = vec![0.0f32; frames];
@@ -195,8 +215,7 @@ mod tests {
             bus: &mut bus,
             device_channels: 2,
             frames,
-            left_gain: 0.5,
-            right_gain: 0.25,
+            gains: StereoRamp::flat(0.5, 0.25),
             chain: &[],
             lpf: None,
             sends: &[],
@@ -211,7 +230,7 @@ mod tests {
     #[test]
     fn direct_path_folds_i16_scale_into_gain() {
         // 16384 = 0.5、-32768 = -1.0。L ゲイン 0.5、R ゲイン 0.25。
-        let out = mix_direct(&[16384, 16384, -32768, -32768], 2);
+        let out = render_direct(&[16384, 16384, -32768, -32768], 2);
         assert_eq!(out, vec![0.25, 0.125, -0.5, -0.25]);
     }
 
@@ -274,9 +293,7 @@ mod tests {
             offset = local_offset;
         } else {
             // 直書き経路: i16 → f32 の係数をゲインに畳み込む (ソースごとに 1 回)。
-            let left_gain = out.left_gain * I16_TO_F32;
-            let right_gain = out.right_gain * I16_TO_F32;
-            let mid_gain = (left_gain + right_gain) * 0.5;
+            let mut gains = out.gains.walk(0, I16_TO_F32);
             for frame in out.bus.chunks_mut(out.device_channels) {
                 if looping && offset >= frame_count_f {
                     offset = if frame_count_f > 0.0 {
@@ -296,6 +313,8 @@ mod tests {
                 } else {
                     (idx0 + 1).min(src_frame_count - 1)
                 };
+                let [left_gain, right_gain] = gains.next().get();
+                let mid_gain = (left_gain + right_gain) * 0.5;
                 for (ch, out) in frame.iter_mut().enumerate() {
                     let src_ch = ch % src_channels;
                     let s0 = samples[idx0 * src_channels + src_ch] as f32;
@@ -318,6 +337,7 @@ mod tests {
 
     type Mix = fn(&[i16], usize, usize, f64, f32, bool, &mut VoiceOutput<'_>) -> (f64, usize);
 
+    #[allow(clippy::too_many_arguments)]
     /// 3 コールバック続けて鳴らし、出力と Send と位置をビット列で返す。
     fn render(
         mix: Mix,
@@ -327,6 +347,7 @@ mod tests {
         advance: f32,
         looping: bool,
         send: bool,
+        moving: bool,
     ) -> Vec<u32> {
         const FRAMES: usize = 100;
         let world = EffectWorld::new();
@@ -345,8 +366,11 @@ mod tests {
                 bus: &mut bus,
                 device_channels: device,
                 frames: FRAMES,
-                left_gain: 0.7,
-                right_gain: 0.3,
+                gains: if moving {
+                    StereoRamp::new(Ramp::new(0.2, 0.7, FRAMES), Ramp::new(0.9, 0.3, FRAMES))
+                } else {
+                    StereoRamp::flat(0.7, 0.3)
+                },
                 chain: &[],
                 lpf: None,
                 sends: if send { &sends } else { &[] },
@@ -386,8 +410,7 @@ mod tests {
                     bus: &mut bus,
                     device_channels: 2,
                     frames: 512,
-                    left_gain: 0.7,
-                    right_gain: 0.3,
+                    gains: StereoRamp::flat(0.7, 0.3),
                     chain: &[],
                     lpf: None,
                     sends: &[],
@@ -414,16 +437,17 @@ mod tests {
                     .collect();
                 for device in [1, 2, 6] {
                     for advance in [0.0, 0.3, 0.918_75, 1.0, 1.7, 2.0, 63.7, 1e6, -0.4] {
-                        for (looping, send) in
-                            [(false, false), (false, true), (true, false), (true, true)]
-                        {
+                        for bits in 0..8 {
+                            let [looping, send, moving] = [1, 2, 4].map(|b| bits & b != 0);
                             let run = |mix| {
-                                render(mix, &samples, channels, device, advance, looping, send)
+                                render(
+                                    mix, &samples, channels, device, advance, looping, send, moving,
+                                )
                             };
                             assert!(
                                 run(mix_static) == run(reference),
                                 "{frames} フレーム, {channels}ch → {device}ch, \
-                                 advance {advance}, ループ {looping}, Send {send}"
+                                 advance {advance}, ループ {looping}, Send {send}, 音量が動く {moving}"
                             );
                         }
                     }

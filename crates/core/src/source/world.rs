@@ -3,6 +3,7 @@ use crate::bus::{MAX_SENDS, SendDestKind, SendId, SendPosition, SendTable};
 use crate::core::sparse_set::SparseSet;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
 use crate::entity::EntityId;
+use crate::ramp::VoiceGains;
 
 use super::{MAX_SENDS_PER_SOURCE, VoiceLod};
 
@@ -194,6 +195,9 @@ pub struct SourceWorld {
     /// (`SendTable<CAP>`)。SendId プールは Bus / Source で共有なので、audio thread の
     /// dispatcher は両方を引いて dispatch する。
     pub(super) sends: SendTable<MAX_SENDS_PER_SOURCE>,
+
+    /// 前のコールバックで混ぜたボイスの音量。
+    pub(crate) gains: VoiceGains,
 }
 
 impl Default for SourceWorld {
@@ -234,7 +238,14 @@ impl SourceWorld {
             fence: Vec::with_capacity(max_sources),
             sequence: Vec::with_capacity(max_sources),
             sends: SendTable::new(max_sources, MAX_SENDS),
+            gains: VoiceGains::new(super::DEFAULT_MAX_PHYSICAL_VOICES.min(max_sources)),
         }
+    }
+
+    /// 同時に混ぜるボイスの数の上限を指定する (音量をつなぐために覚えておく数)。
+    pub(crate) fn with_max_mixed(mut self, max_mixed: usize) -> Self {
+        self.gains = VoiceGains::new(max_mixed);
+        self
     }
 
     /// 内部用: spawn 時に non-Send 系の dense 配列に初期値を push する。
@@ -376,6 +387,7 @@ impl SourceWorld {
             + vec_cap_bytes(&self.fence)
             + vec_cap_bytes(&self.sequence)
             + self.sends.memory_bytes()
+            + self.gains.memory_bytes()
     }
 
     /// バスの despawn (swap_remove) に合わせ、出力先と Send の宛先を更新する。

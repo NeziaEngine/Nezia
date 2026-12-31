@@ -764,6 +764,59 @@ fn measure_plain() {
     }
 }
 
+/// 音量が止まっているときと、毎コールバック動くときの `process` の時間 (実際に `count` 体を混ぜる)。
+#[test]
+#[ignore = "計測用"]
+fn measure_moving_gain() {
+    let x: Vec<i16> = sine(48_000, 220.0)
+        .iter()
+        .map(|v| (v * 300.0) as i16)
+        .collect();
+    let data = AdpcmData::encode(&x, 1, RATE as u32, AdpcmLayer::High).unwrap();
+    for count in [32, 128] {
+        for adpcm in [false, true] {
+            for moving in [false, true] {
+                let mut r = Rig::with(EngineConfig {
+                    max_physical_voices: count,
+                    ..EngineConfig::default()
+                });
+                let pcm: Vec<f32> = x.iter().map(|&v| f32::from(v) / 32768.0).collect();
+                for _ in 0..count {
+                    let buffer = if adpcm {
+                        r.core.load_from_memory(&data.to_bytes()).unwrap()
+                    } else {
+                        r.core.load_from_pcm(&pcm, 1, RATE as u32)
+                    };
+                    let c = r.clip_of(&[0.0], 1, &[], |p| {
+                        p.spatial = spatial(None);
+                        p.buffer = buffer;
+                    });
+                    r.play(c);
+                }
+                r.run(20);
+                let mut data = vec![0.0; BLOCK * 2];
+                let mut t: Vec<f32> = (0..6000)
+                    .map(|k| {
+                        if moving {
+                            let gain = 0.5 + 0.25 * (k % 2) as f32;
+                            r.core.set_emitter_gain(r.emitter, gain);
+                        }
+                        r.core.pump();
+                        let s = std::time::Instant::now();
+                        r.audio.process(&mut data);
+                        s.elapsed().as_secs_f32() * 1e6
+                    })
+                    .collect();
+                t.sort_by(f32::total_cmp);
+                println!(
+                    "混ぜる音 {count} ADPCM {adpcm} 動く {moving}: {:.2} us",
+                    t[t.len() / 2]
+                );
+            }
+        }
+    }
+}
+
 /// `cargo test --release -p nezia --lib measure_param -- --ignored --nocapture --test-threads=1`
 #[test]
 #[ignore = "計測用"]

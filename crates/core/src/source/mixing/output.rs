@@ -1,6 +1,7 @@
 //! ボイス 1 体の出力先。静的・ADPCM・ストリーミングのミックスで共通。
 
 use crate::effect::{EffectId, EffectSystem, EffectWorld, EffectWorlds};
+use crate::ramp::{StereoGain, StereoRamp};
 use crate::spatial::VoiceLpf;
 
 use super::send_route::{SendOutput, apply_send_outputs};
@@ -11,8 +12,7 @@ pub(super) struct VoiceOutput<'a> {
     pub bus: &'a mut [f32],
     pub device_channels: usize,
     pub frames: usize,
-    pub left_gain: f32,
-    pub right_gain: f32,
+    pub gains: StereoRamp,
     pub chain: &'a [EffectId],
     pub lpf: Option<VoiceLpf<'a>>,
     pub sends: &'a [SendOutput],
@@ -38,24 +38,41 @@ impl VoiceOutput<'_> {
         if let Some(lpf) = &mut self.lpf {
             lpf.process(mono);
         }
-        let (left, right) = (self.left_gain, self.right_gain);
-        for (frame, &s) in self.bus.chunks_mut(self.device_channels).zip(&*mono) {
-            for (ch, out) in frame.iter_mut().enumerate() {
-                let gain = match ch {
-                    0 => left,
-                    1 => right,
-                    _ => (left + right) * 0.5,
-                };
-                *out += s * gain;
-            }
+        let mut gains = self.gains.walk(0, 1.0);
+        if self.gains.is_flat() {
+            // ほとんどのボイスは音量が動いていない。
+            let fixed = gains.next();
+            add_mono(self.bus, mono, self.device_channels, || fixed);
+        } else {
+            add_mono(self.bus, mono, self.device_channels, || gains.next());
         }
         apply_send_outputs(
-            mono,
-            self.frames,
-            left,
-            right,
+            &self.mono[..self.frames],
+            &self.gains,
             self.device_channels,
             self.sends,
         );
+    }
+}
+
+/// モノラルの信号を、フレームごとの [左, 右] の音量で `dest` に足す。3 チャンネル目から先には
+/// 左右の平均を使う。
+#[inline(always)]
+pub(super) fn add_mono(
+    dest: &mut [f32],
+    mono: &[f32],
+    device_channels: usize,
+    mut gain: impl FnMut() -> StereoGain,
+) {
+    for (frame, &s) in dest.chunks_mut(device_channels).zip(mono) {
+        let [left, right] = gain().get();
+        for (ch, out) in frame.iter_mut().enumerate() {
+            let gain = match ch {
+                0 => left,
+                1 => right,
+                _ => (left + right) * 0.5,
+            };
+            *out += s * gain;
+        }
     }
 }

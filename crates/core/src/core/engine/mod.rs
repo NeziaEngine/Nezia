@@ -31,6 +31,8 @@ mod playing_api;
 mod profiler;
 mod profiler_api;
 #[cfg(test)]
+mod ramp_tests;
+#[cfg(test)]
 mod rt_alloc_tests;
 mod send_alloc;
 mod send_api;
@@ -358,7 +360,15 @@ impl EngineCore {
         let bus_world = BusWorld::with_capacity(config.max_buses);
         let master_bus_id = bus_world.master_entity();
 
-        let source_world = SourceWorld::with_capacity(config.max_sources);
+        let source_world = SourceWorld::with_capacity(config.max_sources)
+            // Sequence は、次の子を始めたコールバックだけ上限より 1 体多く混ぜる。
+            .with_max_mixed(
+                config.max_sources.min(
+                    config
+                        .max_physical_voices
+                        .saturating_add(config.max_sequences),
+                ),
+            );
         let mut spatial_world = SpatialWorld::with_filtered(
             config.max_sources,
             config.max_filtered_voices,

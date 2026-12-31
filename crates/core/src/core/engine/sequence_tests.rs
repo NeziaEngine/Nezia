@@ -250,7 +250,7 @@ fn crossfade_overlaps_with_equal_power() {
     // 同じ音どうしの等パワーなので、中央で √2 倍になる。
     let peak = out.iter().copied().fold(0.0, f32::max);
     assert!((peak - 0.25 * 2.0_f32.sqrt()).abs() < 1e-3, "{peak}");
-    // ゲインは 32 フレームごとに変わる。段差は端が一番大きい (√(32/1000))。
+    // ゲインは 32 フレームごとに決め、間は直線でつなぐ。傾きは端が一番大きい (√(32/1000) / 32)。
     let step = out
         .windows(2)
         .map(|w| (w[1] - w[0]).abs())
@@ -259,7 +259,7 @@ fn crossfade_overlaps_with_equal_power() {
     assert!(
         out[..5999]
             .windows(2)
-            .all(|w| (w[1] - w[0]).abs() < 0.25 * 0.2)
+            .all(|w| (w[1] - w[0]).abs() < 0.25 * 0.006)
     );
     r.assert_ended_once(p, EndReason::Finished);
 }

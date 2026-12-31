@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use crate::adpcm::{AdpcmData, BLOCK_FRAMES, Block, BlockRef, LayerRamps, decode_refs};
 use crate::audio::I16_TO_F32;
+use crate::ramp::StereoGain;
 use crate::source::world::SourceWorld;
 
 use super::cursor::Cursor;
@@ -366,7 +367,7 @@ pub(super) fn mix_adpcm(
     (cursor.offset(), cursor.produced)
 }
 
-/// 展開済みの範囲を鳴らす。ループは入出力のチャンネル数で分け、中に分岐を置かない。
+/// 展開済みの範囲を鳴らす。ループは入出力のチャンネル数と、音量が動くかで分け、中に分岐を置かない。
 fn mix_window(
     data: &AdpcmData,
     window: Window,
@@ -406,32 +407,51 @@ fn mix_window(
     }
 
     // i16 → f32 の係数はゲインに畳み込む。
-    let left = out.left_gain * I16_TO_F32;
-    let right = out.right_gain * I16_TO_F32;
-    let bus = &mut out.bus[done * out.device_channels..];
-    match (data.channels(), out.device_channels) {
+    let mut gains = out.gains.walk(done, I16_TO_F32);
+    if out.gains.is_flat() {
+        // 動かない値は、ループの外で取り出しておく。
+        let fixed = gains.next();
+        mix_direct(samples, per_channel, base, end, cursor, out, || fixed);
+    } else {
+        mix_direct(samples, per_channel, base, end, cursor, out, || {
+            gains.next()
+        });
+    }
+}
+
+/// バスへ直接書く。`gain` はフレームごとの [左, 右] の音量。
+#[inline(always)]
+fn mix_direct(
+    samples: &[i16],
+    per_channel: usize,
+    base: usize,
+    end: usize,
+    cursor: &mut Cursor,
+    out: &mut VoiceOutput<'_>,
+    mut gain: impl FnMut() -> StereoGain,
+) {
+    let bus = &mut out.bus[cursor.produced * out.device_channels..];
+    match (samples.len() / per_channel, out.device_channels) {
         (1, 2) => {
             let frames = bus.as_chunks_mut::<2>().0.iter_mut();
             cursor.walk(frames, base, end, |frame, at, frac| {
-                let s = lerp(samples, at, frac);
-                frame[0] += s * left;
-                frame[1] += s * right;
+                gain().add_mono_to(frame, lerp(samples, at, frac));
             });
         }
         (2, 2) => {
             let (l, r) = samples.split_at(per_channel);
             let frames = bus.as_chunks_mut::<2>().0.iter_mut();
             cursor.walk(frames, base, end, |frame, at, frac| {
-                frame[0] += lerp(l, at, frac) * left;
-                frame[1] += lerp(r, at, frac) * right;
+                gain().add_to(frame, [lerp(l, at, frac), lerp(r, at, frac)]);
             });
         }
         (channels, device_channels) => {
-            let mid = (left + right) * 0.5;
             let frames = bus.chunks_exact_mut(device_channels);
             cursor.walk(frames, base, end, |frame, at, frac| {
+                let [left, right] = gain().get();
+                let mid = (left + right) * 0.5;
                 for (ch, out) in frame.iter_mut().enumerate() {
-                    let src = ch % channels as usize;
+                    let src = ch % channels;
                     let gain = match ch {
                         0 => left,
                         1 => right,
@@ -450,6 +470,7 @@ mod tests {
     use super::*;
     use crate::adpcm::AdpcmLayer;
     use crate::effect::{EffectWorld, EffectWorlds};
+    use crate::ramp::{Ramp, StereoRamp};
     use crate::source::mixing::send_route::SendOutput;
 
     fn pcm(frames: usize, channels: usize) -> Vec<i16> {
@@ -467,6 +488,7 @@ mod tests {
     fn render(
         device_channels: usize,
         send: bool,
+        moving: bool,
         mut mix: impl FnMut(f64, &mut VoiceOutput<'_>) -> (f64, usize),
     ) -> (Vec<f32>, Vec<f32>, Vec<(u64, usize)>) {
         let world = EffectWorld::new();
@@ -485,8 +507,11 @@ mod tests {
                 bus: &mut part,
                 device_channels,
                 frames,
-                left_gain: 0.7,
-                right_gain: 0.3,
+                gains: if moving {
+                    StereoRamp::new(Ramp::new(0.2, 0.7, frames), Ramp::new(0.9, 0.3, frames))
+                } else {
+                    StereoRamp::flat(0.7, 0.3)
+                },
                 chain: &[],
                 lpf: None,
                 sends: if send { &sends } else { &[] },
@@ -522,13 +547,14 @@ mod tests {
                         // 出力のチャンネル数は位置の計算と関係ないので、1 つの速さだけで試す。
                         let devices: &[usize] = if advance == 0.5 { &[1, 2, 6] } else { &[2] };
                         for &device in devices {
-                            for send in [false, true] {
-                                let want = render(device, send, |offset, out| {
+                            for bits in 0..4 {
+                                let [send, moving] = [1, 2].map(|b| bits & b != 0);
+                                let want = render(device, send, moving, |offset, out| {
                                     mix_static(
                                         &full, channels, frames, offset, advance, looping, out,
                                     )
                                 });
-                                let got = render(device, send, |offset, out| {
+                                let got = render(device, send, moving, |offset, out| {
                                     mix_adpcm(
                                         &data,
                                         0,
@@ -544,7 +570,7 @@ mod tests {
                                 assert!(
                                     want == got,
                                     "{frames} フレーム, {channels}ch → {device}ch, ループ {looping}, \
-                                     advance {advance}, Send {send}"
+                                     advance {advance}, Send {send}, 音量が動く {moving}"
                                 );
                             }
                         }
@@ -559,7 +585,7 @@ mod tests {
         let data = AdpcmData::encode(&pcm(500, 1), 1, 48_000, AdpcmLayer::High).unwrap();
         let mut work = AdpcmWork::new(AudioLod::new(false, 0.0, 48_000.0));
         for advance in [-1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let (_, _, at) = render(2, false, |offset, out| {
+            let (_, _, at) = render(2, false, false, |offset, out| {
                 mix_adpcm(
                     &data,
                     0,
@@ -581,7 +607,7 @@ mod tests {
         let mut work = AdpcmWork::new(AudioLod::new(false, 0.0, 48_000.0));
         for frames in [0, 2] {
             let data = AdpcmData::encode(&pcm(frames, 1), 1, 48_000, AdpcmLayer::High).unwrap();
-            let (bus, _, at) = render(2, false, |offset, out| {
+            let (bus, _, at) = render(2, false, false, |offset, out| {
                 mix_adpcm(
                     &data,
                     0,

@@ -1,5 +1,7 @@
 use crate::effect::{CompressorWorld, EffectPosition, EffectSystem, EffectWorld, EffectWorlds};
 
+use crate::ramp::Ramp;
+
 use super::send::{SendDestKind, SendPosition};
 use super::{MAX_MIX_BUFFER_SIZE, MAX_SENDS_PER_BUS, world::BusWorld};
 
@@ -22,6 +24,7 @@ impl BusSystem {
         sample_count: usize,
     ) {
         let sample_count = sample_count.min(MAX_MIX_BUFFER_SIZE);
+        let channels = device_channels.max(1);
         let master_dense = world.resolve(world.master_entity()).unwrap_or(0);
 
         // 処理中に mix_buffer を書き換えるので、処理順は借用せず 1 件ずつ番号で読む
@@ -53,18 +56,25 @@ impl BusSystem {
                 d,
                 start,
                 sample_count,
+                channels,
                 SendPosition::Pre,
             );
 
             // Fader: mute / gain。
-            if world.muted[d] {
-                world.mix_buffer[start..start + sample_count].fill(0.0);
-            } else {
-                let g = world.gain[d];
-                if g != 1.0 {
-                    for s in &mut world.mix_buffer[start..start + sample_count] {
+            let fader = world.fader_ramp(d, sample_count / channels);
+            let buf = &mut world.mix_buffer[start..start + sample_count];
+            if !fader.is_flat() {
+                for (n, frame) in buf.chunks_mut(channels).enumerate() {
+                    let g = fader.at(n);
+                    for s in frame {
                         *s *= g;
                     }
+                }
+            } else if world.muted[d] {
+                buf.fill(0.0);
+            } else if fader.value() != 1.0 {
+                for s in buf {
+                    *s *= fader.value();
                 }
             }
 
@@ -90,6 +100,7 @@ impl BusSystem {
                 d,
                 start,
                 sample_count,
+                channels,
                 SendPosition::Post,
             );
 
@@ -132,6 +143,7 @@ fn apply_sends(
     src_dense: usize,
     src_start: usize,
     sample_count: usize,
+    channels: usize,
     position: SendPosition,
 ) {
     let count = world.send_count_at(src_dense);
@@ -140,11 +152,12 @@ fn apply_sends(
     }
 
     // 固定長配列で send 情報をキャプチャ (借用衝突を避ける)。
-    let mut destinations: [(u32, f32, u8); MAX_SENDS_PER_BUS] = [(0, 0.0, 0); MAX_SENDS_PER_BUS];
+    let mut destinations = [(0, Ramp::flat(0.0), 0); MAX_SENDS_PER_BUS];
     let mut active = 0usize;
     for slot in 0..count {
-        let (dest, gain, pos_u8, kind_u8) = world.send_at(src_dense, slot);
+        let (dest, _, pos_u8, kind_u8) = world.send_at(src_dense, slot);
         if pos_u8 == position as u8 {
+            let gain = world.send_ramp(src_dense, slot, sample_count / channels);
             destinations[active] = (dest, gain, kind_u8);
             active += 1;
         }
@@ -171,9 +184,7 @@ fn apply_sends(
                     let dst_ptr = world.mix_buffer.as_mut_ptr().add(dest_start);
                     let src = std::slice::from_raw_parts(src_ptr, sample_count);
                     let dst = std::slice::from_raw_parts_mut(dst_ptr, sample_count);
-                    for (d, s) in dst.iter_mut().zip(src.iter()) {
-                        *d += *s * gain;
-                    }
+                    add_scaled(dst, src, gain, channels);
                 }
             }
             Some(SendDestKind::CompressorSidechain) => {
@@ -189,12 +200,28 @@ fn apply_sends(
                     // `from_raw_parts` で slice 化して autovectorize を許す。
                     let src =
                         unsafe { std::slice::from_raw_parts(src_ptr.add(src_start), dst.len()) };
-                    for (d, s) in dst.iter_mut().zip(src.iter()) {
-                        *d += *s * gain;
-                    }
+                    add_scaled(dst, src, gain, channels);
                 }
             }
             None => {} // 未知 kind は無視 (将来 variant 追加への余地)。
+        }
+    }
+}
+
+/// `src × gain` を `dst` に足す。
+#[inline]
+fn add_scaled(dst: &mut [f32], src: &[f32], gain: Ramp, channels: usize) {
+    if gain.is_flat() {
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d += *s * gain.value();
+        }
+        return;
+    }
+    let frames = dst.chunks_mut(channels).zip(src.chunks(channels));
+    for (n, (dst, src)) in frames.enumerate() {
+        let g = gain.at(n);
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d += *s * g;
         }
     }
 }

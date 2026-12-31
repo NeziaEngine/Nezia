@@ -1,6 +1,7 @@
 use crate::core::sparse_set::SparseSet;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_BUS};
 use crate::entity::EntityId;
+use crate::ramp::Ramp;
 
 use super::send::{SendDestKind, SendId, SendPosition};
 use super::send_table::SendTable;
@@ -43,6 +44,12 @@ pub struct BusWorld {
     /// バス起点 Send の SoA + SendId 逆引き。`SourceWorld::sends` と同形 (`SendTable<CAP>`)。
     pub(super) sends: SendTable<MAX_SENDS_PER_BUS>,
 
+    // ── 前のコールバックの終わりで使っていた音量 (そこから直線でつなぐ) ──
+    /// Fader (ミュート中は 0)。NaN は「まだ処理していない」。
+    pub(super) applied_gain: Vec<f32>,
+    /// Send。どの Send の値かを一緒に持ち、枠が別の Send に変わったらつながない。
+    pub(super) applied_send: Vec<[(SendId, f32); MAX_SENDS_PER_BUS]>,
+
     // ── ミキシング ──
     /// フラットな中間ミキシングバッファ。
     /// レイアウト: `mix_buffer[dense_index * MAX_MIX_BUFFER_SIZE .. (dense_index + 1) * MAX_MIX_BUFFER_SIZE]`
@@ -80,6 +87,8 @@ impl BusWorld {
             post_chain: Vec::with_capacity(max_buses),
             post_count: Vec::with_capacity(max_buses),
             sends: SendTable::new(max_buses, MAX_SENDS),
+            applied_gain: Vec::with_capacity(max_buses),
+            applied_send: Vec::with_capacity(max_buses),
             mix_buffer: vec![0.0; max_buses * MAX_MIX_BUFFER_SIZE],
             process_order: Vec::with_capacity(max_buses),
             master_entity,
@@ -111,6 +120,8 @@ impl BusWorld {
             + vec_cap_bytes(&self.post_chain)
             + vec_cap_bytes(&self.post_count)
             + self.sends.memory_bytes()
+            + vec_cap_bytes(&self.applied_gain)
+            + vec_cap_bytes(&self.applied_send)
             + vec_cap_bytes(&self.mix_buffer)
             + vec_cap_bytes(&self.process_order)
     }
@@ -140,6 +151,9 @@ impl BusWorld {
         );
         self.post_count.push(0);
         self.sends.push_empty_row();
+        self.applied_gain.push(f32::NAN);
+        self.applied_send
+            .push([(SendId::INVALID, f32::NAN); MAX_SENDS_PER_BUS]);
     }
 
     /// alloc 失敗時に push 済みコンポーネントを巻き戻す（内部用）。
@@ -152,6 +166,8 @@ impl BusWorld {
         self.post_chain.pop();
         self.post_count.pop();
         self.sends.pop_row();
+        self.applied_gain.pop();
+        self.applied_send.pop();
     }
 
     /// 指定した EntityId でバスを生成する（サウンドスレッド用）。
@@ -214,6 +230,8 @@ impl BusWorld {
         self.post_chain.swap_remove(dense_index);
         self.post_count.swap_remove(dense_index);
         self.sends.swap_remove_row(dense_index);
+        self.applied_gain.swap_remove(dense_index);
+        self.applied_send.swap_remove(dense_index);
 
         // 4. output_bus_dense / send_dest_dense の再マップ:
         //    - dense_index を指していた参照はマスター (0) にフォールバック
@@ -512,6 +530,21 @@ impl BusWorld {
     /// SendId のタップ位置を変更する。
     pub fn set_send_position(&mut self, id: SendId, position: SendPosition) -> bool {
         self.sends.set_position(id, position as u8)
+    }
+
+    /// Fader の音量を、前のコールバックの終わりの値からつないで返す。
+    #[inline]
+    pub(super) fn fader_ramp(&mut self, d: usize, frames: usize) -> Ramp {
+        let to = if self.muted[d] { 0.0 } else { self.gain[d] };
+        Ramp::new(std::mem::replace(&mut self.applied_gain[d], to), to, frames)
+    }
+
+    /// Send の音量を、前のコールバックの終わりの値からつないで返す。
+    #[inline]
+    pub(super) fn send_ramp(&mut self, d: usize, slot: usize, frames: usize) -> Ramp {
+        let (id, to) = (self.sends.id[d][slot], self.sends.gain[d][slot]);
+        let (old, from) = std::mem::replace(&mut self.applied_send[d][slot], (id, to));
+        Ramp::new(if old == id { from } else { f32::NAN }, to, frames)
     }
 
     /// dense index 指定で send_gain を直接書き込む (Snapshot 補間で使用)。

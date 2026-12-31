@@ -342,11 +342,12 @@ impl AudioThread {
                 // 途中でピッチが変わっても、前の子は必ずバッファの終わりで 0 になる。
                 let left = self.remaining(other, block.buffers).unwrap_or(0.0);
                 // 前の子が終わるところで区切る (次のクロスフェードがすぐ始まることがある)。
-                let to_end = self
-                    .advance(other, block.buffers)
-                    .map_or(0, |adv| (left / adv).ceil() as usize);
+                let adv = self.advance(other, block.buffers);
+                let to_end = adv.map_or(0, |adv| (left / adv).ceil() as usize);
                 let to = limit.min(pos + FADE_STEP.min(to_end.max(1)));
-                let out_power = (left / st.fade_src).clamp(0.0, 1.0);
+                // 区間の終わりのゲイン (途中は直線でつながる)。
+                let left_at_end = left - adv.unwrap_or(0.0) * (to - pos) as f32;
+                let out_power = (left_at_end / st.fade_src).clamp(0.0, 1.0);
                 let faded = self
                     .mix(other, pos, to, stop.gain * out_power.sqrt(), a, block)
                     .end
@@ -581,6 +582,11 @@ impl AudioThread {
         st.cursor = child.index;
         st.fade_src = fade_src;
         self.load_child(st, to, &child);
+        if fade_src > 0.0
+            && let Some(id) = self.source_world.entity_at_dense(to)
+        {
+            self.source_world.gains.start_silent(id);
+        }
         SpatialSystem::compute_gain_at(
             &mut self.spatial_world,
             self.source_world.vols(),
@@ -658,6 +664,7 @@ impl AudioThread {
             return;
         };
         self.clear_templates(row);
+        self.source_world.gains.forget(id);
         // Playing の音量・ピッチ・3D の有無を設定していれば、子の値より優先する。
         let live = &self.live_params;
         let vol = live.load_volume(id).unwrap_or(def.volume * st.volume_scale);
