@@ -39,7 +39,7 @@
 | MP3 | ○ | **○** | 実装済 (symphonia 経由) |
 | Opus | △ | ✕ | 差別化候補 (BGM 圧縮率) |
 | ストリーミング再生 (BGM 用) | ○ | **○** | 実装済 |
-| 非同期ロード | ○ | ✕ | Parity gap |
+| 非同期ロード | ○ | ○ | 0.4.x で実装 ([設計](../design/core/async-load.md)) |
 | メモリ常駐圧縮 (ADPCM 等) | ○ | **○** | 実装済 ([設計](../design/core/adpcm.md)) |
 
 ## D. Mixer / ルーティング
