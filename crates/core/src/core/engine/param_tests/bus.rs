@@ -497,6 +497,7 @@ fn measure_bus_effect_steps() {
         println!("{name}: {db:.1?} dB (256 / 512 / 1024)");
     }
     row("LPF 20k→200 Hz", LpfParam::Cutoff, &[20_000.0, 200.0]);
+    row("HPF 20→2k Hz", HpfParam::Cutoff, &[20.0, 2000.0]);
     row("EQ 0→-24 dB", PeakingEqParam::GainDb, &[0.0, -24.0]);
     row("Reverb wet 0→1", ReverbParam::Wet, &[0.0, 1.0]);
     row("Reverb dry 1→0", ReverbParam::Dry, &[1.0, 0.0]);

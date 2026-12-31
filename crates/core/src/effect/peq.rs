@@ -4,7 +4,7 @@ use super::{EffectId, MAX_PEQ};
 
 /// Parametric / Peaking EQ ワールド (Biquad 1 段、2ch 対応、細粒度 SoA)。
 ///
-/// LPF/HPF と同じく `dirty[i] = true` で次回コールバック冒頭の `flush_dirty` 時に
+/// LPF/HPF と同じく `dirty[i] = true` で、次に処理するとき
 /// 係数を再計算する。1 エフェクト = 1 ピーキングバンドであり、複数バンド EQ は
 /// 同一バスに複数 PeakingEq を chain することで構成する (Unity ParameterEQ と同設計)。
 ///
@@ -21,6 +21,7 @@ pub struct PeakingEqWorld {
     pub(super) coeffs: Vec<BiquadCoeffs>,
     pub(super) state_l: Vec<BiquadState>,
     pub(super) state_r: Vec<BiquadState>,
+    sample_rate: f32,
 }
 
 impl Default for PeakingEqWorld {
@@ -40,6 +41,7 @@ impl PeakingEqWorld {
             coeffs: Vec::with_capacity(MAX_PEQ),
             state_l: Vec::with_capacity(MAX_PEQ),
             state_r: Vec::with_capacity(MAX_PEQ),
+            sample_rate: 48_000.0,
         }
     }
 
@@ -153,20 +155,21 @@ impl PeakingEqWorld {
         &self.gain_db
     }
 
-    /// dirty フラグが立っているエントリの係数を再計算する (コールバック冒頭で呼ぶ)。
-    /// 音を変えない設定へ移る間は前の係数のまま消していくので、使うときまで計算しない。
-    pub fn flush_dirty(&mut self, sample_rate: f32) {
-        for i in 0..self.dirty.len() {
-            if self.dirty[i] && !self.is_neutral(i as u32) {
-                self.coeffs[i] = BiquadCoeffs::peaking_eq(
-                    self.center_hz[i],
-                    self.q[i],
-                    self.gain_db[i],
-                    sample_rate,
-                );
-                self.dirty[i] = false;
-            }
-        }
+    /// 係数の計算に使うサンプルレートを渡す (コールバック冒頭で呼ぶ)。
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.sample_rate = sample_rate;
+    }
+
+    /// 設定が変わっていれば、新しい係数を返す。
+    fn take_next(&mut self, i: usize) -> Option<BiquadCoeffs> {
+        std::mem::take(&mut self.dirty[i]).then(|| {
+            BiquadCoeffs::peaking_eq(
+                self.center_hz[i],
+                self.q[i],
+                self.gain_db[i],
+                self.sample_rate,
+            )
+        })
     }
 
     /// いまの設定では音を変えないか。
@@ -181,7 +184,9 @@ impl PeakingEqWorld {
         if i >= self.coeffs.len() {
             return;
         }
-        let (left, right) = (&mut self.state_l[i], &mut self.state_r[i]);
-        process_buf(&self.coeffs[i], left, right, buf, channels, fade);
+        // 掛け終えるときは前の係数のまま消していき、新しい係数は次に使うときに計算する。
+        let next = (fade != Fade::Out).then(|| self.take_next(i)).flatten();
+        let state = [&mut self.state_l[i], &mut self.state_r[i]];
+        process_buf(&mut self.coeffs[i], next, state, buf, channels, fade);
     }
 }
