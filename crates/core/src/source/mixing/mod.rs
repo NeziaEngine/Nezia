@@ -461,8 +461,10 @@ pub(crate) fn mix_voice(
     };
     // 内蔵 LPF だけを使うボイスは、フィルタとバスへの加算をまとめて行う。エフェクトチェーンか
     // Send があるボイスは、ほかの処理と順番が絡むので 1 体ずつ処理する。
+    // ストリーミングは、供給が足りないと信号を書かないことがあるので載せない (前のボイスの信号が残る)。
     let mut batch = ctx.batch.as_deref_mut().filter(|b| {
         device_channels == 2
+            && !audio_buf.is_streaming()
             && world.pre_count[source_i] == 0
             && world.send_count_at(source_i) == 0
             && b.accepts(from, to)

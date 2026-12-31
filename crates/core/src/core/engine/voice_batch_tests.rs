@@ -56,7 +56,19 @@ impl Rig {
             let channels = if s.mixed && i % 5 == 1 { 2 } else { 1 };
             let frames = if s.looping { 20_000 } else { 1_500 } + i * 7;
             let samples = noise(frames * channels, i as u32 + 1);
-            let mut p = ClipParams::new(core.load_from_pcm(&samples, channels as u16, 44_100));
+            // 一部は、既定の保持形式の ADPCM にする。
+            let buffer = if s.mixed && i % 4 == 0 {
+                core.add_buffer(crate::audio::load_pcm_unless(
+                    &samples,
+                    channels as u16,
+                    44_100,
+                    crate::LoadOptions::default(),
+                    &std::sync::atomic::AtomicBool::new(false),
+                ))
+            } else {
+                core.load_from_pcm(&samples, channels as u16, 44_100)
+            };
+            let mut p = ClipParams::new(buffer);
             p.looping = s.looping;
             p.volume = 0.05;
             p.output_bus = buses.get(i % s.buses.max(1)).copied();
@@ -208,4 +220,65 @@ fn speed() {
             );
         }
     }
+}
+
+/// 供給が間に合わないストリーミングの音から、前に鳴っていた音が聞こえないこと。
+#[test]
+fn a_starved_stream_does_not_replay_another_voice() {
+    // 無音の 1 秒 (16bit、モノラル)。
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wav.extend(48_000_u32.to_le_bytes());
+    wav.extend(96_000_u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(96_000_u32.to_le_bytes());
+    wav.resize(wav.len() + 96_000, 0);
+    let riff = (wav.len() - 8) as u32;
+    wav[4..8].copy_from_slice(&riff.to_le_bytes());
+    let path = std::env::temp_dir().join(format!("nezia_starved_{}.wav", std::process::id()));
+    std::fs::write(&path, wav).unwrap();
+
+    let mut worst = 0.0_f32;
+    for _ in 0..20 {
+        let mut r = Rig::new(Setup {
+            voices: 1,
+            physical: 64,
+            batch: true,
+            cone: true,
+            buses: 0,
+            looping: true,
+            mixed: false,
+        });
+        assert!(r.render(512).iter().any(|v| v.abs() > 0.001));
+        assert!(r.core.stop_all());
+        r.render(512);
+        assert!(r.render(512).iter().all(|&v| v == 0.0));
+        let handle = crate::streaming::spawn_streaming_worker(
+            &path,
+            crate::streaming::StreamingOpts::default(),
+        )
+        .unwrap();
+        let mut p = ClipParams::new(r.core.add_streaming(handle));
+        p.spatial = Some(ClipSpatial {
+            model: AttenuationModel::None,
+            min_distance: 1.0,
+            max_distance: 500.0,
+            rolloff: 1.0,
+            doppler_level: 0.0,
+            curve: None,
+            cone: Some(ClipCone {
+                inner_angle: 30.0,
+                outer_angle: 270.0,
+                outer_gain: 0.8,
+                outer_lpf: 0.5,
+            }),
+        });
+        let sound = r.core.register_clip(&p).unwrap();
+        r.core.play_sound(sound, r.emitters[0], 1.0, 1.0).unwrap();
+        for v in r.render(512) {
+            worst = worst.max(v.abs());
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(worst, 0.0, "無音の曲から音が出た");
 }
