@@ -4,8 +4,13 @@
 //! 同じ要求の列を通る (「値を設定 → 再生」の順が守られる)。
 
 use crate::command::Command;
+use crate::effect::{EffectId, EffectParamId};
 use crate::emitter::EmitterId;
-use crate::param::{GameParamCurveId, GameParamDef, GameParamId, GameParamTarget, ParamLinks};
+use crate::entity::EntityId;
+use crate::param::{
+    BusTarget, GameParamBindingId, GameParamCurveId, GameParamDef, GameParamId, GameParamTarget,
+    ParamCommand, ParamLinks,
+};
 
 use super::EngineCore;
 
@@ -18,7 +23,7 @@ impl EngineCore {
         Some(id)
     }
 
-    /// 登録を解除する。鳴っている音は、そのときの値のまま鳴り続ける。
+    /// 登録を解除する。鳴っている音とバスのつなぎは、そのときの値のまま残る。
     pub fn unregister_game_param(&mut self, id: GameParamId) -> bool {
         let Some(cmd) = self.params.unregister(id) else {
             return false;
@@ -90,7 +95,7 @@ impl EngineCore {
         self.params.create_curve(target, points)
     }
 
-    /// カーブを破棄する。使っている Clip と鳴っている音には影響しない。
+    /// カーブを破棄する。使っている Clip・バスのつなぎと、鳴っている音には影響しない。
     pub fn destroy_game_param_curve(&mut self, id: GameParamCurveId) -> bool {
         let Some(cmd) = self.params.destroy_curve(id) else {
             return false;
@@ -101,11 +106,80 @@ impl EngineCore {
         true
     }
 
-    pub(super) fn release_param_links(&mut self, links: &ParamLinks) {
+    /// 値をバスの音量につなぐ。カーブ (`GameParamTarget::Volume`) の音量を、`set_bus_gain` や
+    /// Snapshot で決まる音量に掛ける。同じバスに複数つなぐと、すべて掛ける。
+    ///
+    /// バスは全体の値だけを使う (エミッターの値は効かない。自動の値は `default` になる)。
+    /// 無効な ID・カーブの種類違い・上限 (`MAX_BUS_PARAMS`、エフェクトと合計) なら `None`。
+    /// バスを削除すると外れる。
+    #[must_use]
+    pub fn bind_bus_gain(
+        &mut self,
+        bus: EntityId,
+        param: GameParamId,
+        curve: GameParamCurveId,
+    ) -> Option<GameParamBindingId> {
+        self.bus_routing.resolve_dense(bus)?;
+        self.bind_bus(BusTarget::Gain(bus), param, curve)
+    }
+
+    /// 値をバスのエフェクトのパラメータにつなぐ。つないでいる間は、カーブ
+    /// (`GameParamTarget::EffectParam`) の値が `set_effect_param` と Snapshot より優先する。
+    ///
+    /// 使う値と上限は [`Self::bind_bus_gain`] と同じ。バスに付いたエフェクトでない、種別が `P` と
+    /// 違う、そのパラメータにつなぎがあるときも `None`。エフェクトを削除すると外れる。
+    #[must_use]
+    pub fn bind_effect_param<P: EffectParamId>(
+        &mut self,
+        effect: EffectId,
+        effect_param: P,
+        param: GameParamId,
+        curve: GameParamCurveId,
+    ) -> Option<GameParamBindingId> {
+        self.bus_effects
+            .get(&effect)
+            .filter(|e| e.kind == P::KIND)?;
+        let target = BusTarget::Effect {
+            id: effect,
+            param: effect_param.as_u8(),
+        };
+        self.bind_bus(target, param, curve)
+    }
+
+    fn bind_bus(
+        &mut self,
+        target: BusTarget,
+        param: GameParamId,
+        curve: GameParamCurveId,
+    ) -> Option<GameParamBindingId> {
+        let (id, cmd) = self.params.bind_bus(target, param, curve)?;
+        self.queue_command(Command::Param(cmd));
+        Some(id)
+    }
+
+    /// バスのつなぎを外す。音量は元に戻り、エフェクトのパラメータは最後の値のまま残る。
+    pub fn unbind_game_param(&mut self, id: GameParamBindingId) -> bool {
         let mut cmds = Vec::new();
-        self.params.release_links(links, |c| cmds.push(c));
+        let ok = self.params.unbind_bus(id, |c| cmds.push(c));
+        self.queue_param_commands(cmds);
+        ok
+    }
+
+    pub(super) fn unbind_param_targets(&mut self, gone: impl Fn(BusTarget) -> bool) {
+        let mut cmds = Vec::new();
+        self.params.unbind_targets(gone, |c| cmds.push(c));
+        self.queue_param_commands(cmds);
+    }
+
+    fn queue_param_commands(&mut self, cmds: Vec<ParamCommand>) {
         for c in cmds {
             self.queue_command(Command::Param(c));
         }
+    }
+
+    pub(super) fn release_param_links(&mut self, links: &ParamLinks) {
+        let mut cmds = Vec::new();
+        self.params.release_links(links, |c| cmds.push(c));
+        self.queue_param_commands(cmds);
     }
 }

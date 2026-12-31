@@ -1,15 +1,16 @@
 //! サウンドスレッド側: いまの値の列と、つなぎを持つボイスの列。
 //!
-//! 処理はコールバックごとに 2 回:
+//! 処理はコールバックごとに 3 回:
 //! - [`ParamWorld::update_values`] — 値を目標へ近づける (値の数だけ)。
+//! - [`ParamWorld::apply_buses`] — バスの音量とエフェクトのパラメータを求める (つなぎの数だけ)。
 //! - [`ParamWorld::apply`] — つなぎを持つボイスの行だけを回し、音量・ピッチに掛ける。
 
 use std::sync::Arc;
 
 use super::shared::ReleaseBits;
 use super::{
-    CurveTable, GameParamSource, GameParamTarget, MAX_PARAM_CURVES, ParamCommand, ParamLinks,
-    ParamRule, ParamShared,
+    BusParam, BusTarget, CurveTable, GameParamSource, GameParamTarget, MAX_BUS_PARAMS,
+    MAX_PARAM_CURVES, ParamCommand, ParamLinks, ParamRule, ParamShared,
 };
 use crate::emitter::EmitterResults;
 
@@ -66,7 +67,7 @@ pub(crate) struct ParamWorld {
     // ── 値の列 ──
     /// いまの値 (0〜1)。全体の値の後ろに上書きが続く。
     current: Box<[f32]>,
-    /// 前のコールバックで、鳴っている音が使っていた値。使っていない値は追いかけずに目標へ
+    /// 前のコールバックで、鳴っている音かバスのつなぎが使っていた値。使っていない値は追いかけずに目標へ
     /// 飛ばす (鳴り始めに、前の値からの変化が聞こえないように)。
     used: Bits,
     rules: Vec<ParamRule>,
@@ -86,6 +87,10 @@ pub(crate) struct ParamWorld {
     links: Vec<ParamLinks>,
     max_voices: usize,
     overflow: u32,
+
+    // ── バスのつなぎ ──
+    /// つなぎの番号で引く。
+    buses: Vec<Option<BusParam>>,
 }
 
 impl ParamWorld {
@@ -117,6 +122,7 @@ impl ParamWorld {
             links: Vec::with_capacity(max_voices),
             max_voices,
             overflow: 0,
+            buses: Vec::with_capacity(MAX_BUS_PARAMS),
         }
     }
 
@@ -133,6 +139,7 @@ impl ParamWorld {
             + boxed_slice_bytes(&self.has_row.0)
             + vec_cap_bytes(&self.voices)
             + vec_cap_bytes(&self.links)
+            + vec_cap_bytes(&self.buses)
     }
 
     // ── コマンド ────────────────────────────────────────────────
@@ -175,6 +182,16 @@ impl ParamWorld {
                     self.override_param[row] |= LEAVING;
                 }
             }
+            ParamCommand::BindBus { index, bus } => {
+                let i = usize::from(index);
+                // 値の種類と同じく、足りないのは末尾の 1 つだけ。
+                if i == self.buses.len() {
+                    self.buses.push(Some(bus));
+                } else {
+                    self.buses[i] = Some(bus);
+                }
+            }
+            ParamCommand::UnbindBus { index } => self.buses[usize::from(index)] = None,
         }
     }
 
@@ -360,6 +377,9 @@ impl ParamWorld {
         for l in self.links.iter().flatten().filter(|l| !l.is_none()) {
             self.used.put(l.value.into(), true);
         }
+        for b in self.buses.iter().flatten() {
+            self.used.put(b.link.value.into(), true);
+        }
         if self.retiring > 0 {
             self.retire();
         }
@@ -417,6 +437,27 @@ impl ParamWorld {
     }
 
     // ── 適用 ────────────────────────────────────────────────────
+
+    /// バスのつなぎを 1 つでも付けたことがあるか。
+    pub(crate) fn has_buses(&self) -> bool {
+        !self.buses.is_empty()
+    }
+
+    /// バスの全つなぎについて `f(つなぎ先, カーブの値)` を呼ぶ。
+    pub(crate) fn apply_buses(&self, mut f: impl FnMut(BusTarget, f32)) {
+        let curves = self.curves.load();
+        for b in self.buses.iter().flatten() {
+            if let Some(curve) = curves
+                .get(usize::from(b.link.curve))
+                .and_then(Option::as_ref)
+            {
+                f(
+                    b.target,
+                    curve.sample(self.current[usize::from(b.link.value)]),
+                );
+            }
+        }
+    }
 
     /// つなぎを持つ全ボイスについて `f(ボイス, 掛ける量)` を呼ぶ。
     pub(crate) fn apply(
@@ -487,6 +528,8 @@ impl ParamWorld {
                 GameParamTarget::Volume => out.gain *= y,
                 GameParamTarget::Pitch => out.pitch *= y,
                 GameParamTarget::LowPass => out.low_pass = Some(out.low_pass.unwrap_or(0.0) + y),
+                // Clip には付かない (`ParamHost::resolve_links`)。
+                GameParamTarget::EffectParam => {}
             }
         }
         out

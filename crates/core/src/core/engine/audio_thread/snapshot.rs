@@ -8,11 +8,10 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 
 use crate::bus::BusWorld;
-use crate::effect::{
-    CompressorParam, CompressorWorld, EffectWorld, EffectWorlds, HpfParam, HpfWorld, LimiterParam,
-    LimiterWorld, LpfParam, LpfWorld, PeakingEqParam, PeakingEqWorld, ReverbParam, ReverbWorld,
-};
+use crate::effect::{EffectWorld, EffectWorlds};
 use crate::source::SourceWorld;
+
+use super::effect::apply_effect_param;
 
 /// `Command::ApplySnapshot` 処理本体。Snapshot を resolve + 全エントリを ID 解決 +
 /// 現在値キャプチャして `ActiveSnapshot` に展開する。
@@ -76,31 +75,14 @@ pub(super) fn apply_snapshot(
         };
         let kind = effect_world.kinds()[meta_dense];
         let state_index = effect_world.state_indices()[meta_dense];
-        // kind 不一致は no-op (ユーザー側の指定ミス)。
-        let from = match (kind, entry.kind) {
-            (crate::effect::EffectKind::Lpf, crate::snapshot::SnapshotEffectKind::Lpf) => {
-                read_lpf_param(&worlds.lpf, state_index, entry.param)
-            }
-            (crate::effect::EffectKind::Hpf, crate::snapshot::SnapshotEffectKind::Hpf) => {
-                read_hpf_param(&worlds.hpf, state_index, entry.param)
-            }
-            (crate::effect::EffectKind::Reverb, crate::snapshot::SnapshotEffectKind::Reverb) => {
-                read_reverb_param(&worlds.reverb, state_index, entry.param)
-            }
-            (
-                crate::effect::EffectKind::Compressor,
-                crate::snapshot::SnapshotEffectKind::Compressor,
-            ) => read_compressor_param(&worlds.compressor, state_index, entry.param),
-            (
-                crate::effect::EffectKind::PeakingEq,
-                crate::snapshot::SnapshotEffectKind::PeakingEq,
-            ) => read_peq_param(&worlds.peq, state_index, entry.param),
-            (crate::effect::EffectKind::Limiter, crate::snapshot::SnapshotEffectKind::Limiter) => {
-                read_limiter_param(&worlds.limiter, state_index, entry.param)
-            }
-            _ => continue,
+        // 種別の不一致・種別にない番号は no-op (ユーザー側の指定ミス)。
+        if entry.kind as u8 != kind as u8 {
+            continue;
+        }
+        let Some(from) = worlds.param(kind, state_index, entry.param) else {
+            continue;
         };
-        // 種別にないパラメータ番号を大量に指定されても、事前確保の範囲を超えない。
+        // 同じ対象を重ねて指定されても、事前確保の範囲を超えない。
         if active.effect_kind.len() == active.effect_kind.capacity() {
             break;
         }
@@ -181,74 +163,15 @@ pub(super) fn tick_snapshot_interpolation(
 
     // ── エフェクトパラメータ lerp ──
     for i in 0..active.effect_kind.len() {
-        let Some(meta_dense) = effect_world.resolve(active.effect_id[i]) else {
-            continue;
-        };
-        let state_dense = effect_world.state_indices()[meta_dense];
-        let param = active.effect_param[i];
         let from = active.effect_from[i];
         let to = active.effect_to[i];
-        let v = from + (to - from) * t;
-        match active.effect_kind[i] {
-            crate::snapshot::SnapshotEffectKind::Lpf => {
-                if param == LpfParam::Cutoff as u8 {
-                    worlds.lpf.set_cutoff(state_dense, v);
-                } else if param == LpfParam::Q as u8 {
-                    worlds.lpf.set_q(state_dense, v);
-                }
-            }
-            crate::snapshot::SnapshotEffectKind::Hpf => {
-                if param == HpfParam::Cutoff as u8 {
-                    worlds.hpf.set_cutoff(state_dense, v);
-                } else if param == HpfParam::Q as u8 {
-                    worlds.hpf.set_q(state_dense, v);
-                }
-            }
-            crate::snapshot::SnapshotEffectKind::Reverb => {
-                if param == ReverbParam::RoomSize as u8 {
-                    worlds.reverb.set_room_size(state_dense, v);
-                } else if param == ReverbParam::Damping as u8 {
-                    worlds.reverb.set_damping(state_dense, v);
-                } else if param == ReverbParam::Wet as u8 {
-                    worlds.reverb.set_wet(state_dense, v);
-                } else if param == ReverbParam::Dry as u8 {
-                    worlds.reverb.set_dry(state_dense, v);
-                } else if param == ReverbParam::Width as u8 {
-                    worlds.reverb.set_width(state_dense, v);
-                }
-            }
-            crate::snapshot::SnapshotEffectKind::Compressor => {
-                if param == CompressorParam::ThresholdDb as u8 {
-                    worlds.compressor.set_threshold_db(state_dense, v);
-                } else if param == CompressorParam::Ratio as u8 {
-                    worlds.compressor.set_ratio(state_dense, v);
-                } else if param == CompressorParam::AttackMs as u8 {
-                    worlds.compressor.set_attack_ms(state_dense, v);
-                } else if param == CompressorParam::ReleaseMs as u8 {
-                    worlds.compressor.set_release_ms(state_dense, v);
-                } else if param == CompressorParam::KneeDb as u8 {
-                    worlds.compressor.set_knee_db(state_dense, v);
-                } else if param == CompressorParam::MakeupDb as u8 {
-                    worlds.compressor.set_makeup_db(state_dense, v);
-                }
-            }
-            crate::snapshot::SnapshotEffectKind::PeakingEq => {
-                if param == PeakingEqParam::CenterHz as u8 {
-                    worlds.peq.set_center_hz(state_dense, v);
-                } else if param == PeakingEqParam::Q as u8 {
-                    worlds.peq.set_q(state_dense, v);
-                } else if param == PeakingEqParam::GainDb as u8 {
-                    worlds.peq.set_gain_db(state_dense, v);
-                }
-            }
-            crate::snapshot::SnapshotEffectKind::Limiter => {
-                if param == LimiterParam::CeilingDb as u8 {
-                    worlds.limiter.set_ceiling_db(state_dense, v);
-                } else if param == LimiterParam::ReleaseMs as u8 {
-                    worlds.limiter.set_release_ms(state_dense, v);
-                }
-            }
-        }
+        apply_effect_param(
+            active.effect_id[i],
+            active.effect_param[i],
+            from + (to - from) * t,
+            effect_world,
+            worlds,
+        );
     }
 
     // fade 完了で全 muted を確実に適用 + clear。
@@ -289,98 +212,6 @@ fn lerp_db_gain(from: f32, to: f32, t: f32) -> f32 {
     let to_db = 20.0 * to.max(MIN_LIN).log10();
     let v_db = from_db + (to_db - from_db) * t;
     10.0_f32.powf(v_db / 20.0)
-}
-
-#[inline]
-fn read_lpf_param(world: &LpfWorld, state_dense: u32, param: u8) -> f32 {
-    if param == LpfParam::Cutoff as u8 {
-        world.cutoffs()[state_dense as usize]
-    } else if param == LpfParam::Q as u8 {
-        world.qs()[state_dense as usize]
-    } else {
-        0.0
-    }
-}
-
-#[inline]
-fn read_hpf_param(world: &HpfWorld, state_dense: u32, param: u8) -> f32 {
-    if param == HpfParam::Cutoff as u8 {
-        world.cutoffs()[state_dense as usize]
-    } else if param == HpfParam::Q as u8 {
-        world.qs()[state_dense as usize]
-    } else {
-        0.0
-    }
-}
-
-#[inline]
-fn read_compressor_param(world: &CompressorWorld, state_dense: u32, param: u8) -> f32 {
-    let Some((th, ratio, atk, rel, knee, makeup)) = world.params_at(state_dense) else {
-        return 0.0;
-    };
-    if param == CompressorParam::ThresholdDb as u8 {
-        th
-    } else if param == CompressorParam::Ratio as u8 {
-        ratio
-    } else if param == CompressorParam::AttackMs as u8 {
-        atk
-    } else if param == CompressorParam::ReleaseMs as u8 {
-        rel
-    } else if param == CompressorParam::KneeDb as u8 {
-        knee
-    } else if param == CompressorParam::MakeupDb as u8 {
-        makeup
-    } else {
-        0.0
-    }
-}
-
-#[inline]
-fn read_limiter_param(world: &LimiterWorld, state_dense: u32, param: u8) -> f32 {
-    let Some((ceiling, release)) = world.params_at(state_dense) else {
-        return 0.0;
-    };
-    if param == LimiterParam::CeilingDb as u8 {
-        ceiling
-    } else if param == LimiterParam::ReleaseMs as u8 {
-        release
-    } else {
-        0.0
-    }
-}
-
-#[inline]
-fn read_peq_param(world: &PeakingEqWorld, state_dense: u32, param: u8) -> f32 {
-    let i = state_dense as usize;
-    if param == PeakingEqParam::CenterHz as u8 {
-        world.center_hzs().get(i).copied().unwrap_or(0.0)
-    } else if param == PeakingEqParam::Q as u8 {
-        world.qs().get(i).copied().unwrap_or(0.0)
-    } else if param == PeakingEqParam::GainDb as u8 {
-        world.gain_dbs().get(i).copied().unwrap_or(0.0)
-    } else {
-        0.0
-    }
-}
-
-#[inline]
-fn read_reverb_param(world: &ReverbWorld, state_dense: u32, param: u8) -> f32 {
-    let Some((rs, dp, wet, dry, width)) = world.params_at(state_dense) else {
-        return 0.0;
-    };
-    if param == ReverbParam::RoomSize as u8 {
-        rs
-    } else if param == ReverbParam::Damping as u8 {
-        dp
-    } else if param == ReverbParam::Wet as u8 {
-        wet
-    } else if param == ReverbParam::Dry as u8 {
-        dry
-    } else if param == ReverbParam::Width as u8 {
-        width
-    } else {
-        0.0
-    }
 }
 
 #[cfg(test)]

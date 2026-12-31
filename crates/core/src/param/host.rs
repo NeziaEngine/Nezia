@@ -6,9 +6,9 @@ use ringbuf::traits::Producer;
 
 use super::curve::CurveRegistry;
 use super::{
-    ClipParam, CurveTable, GameParamCurveId, GameParamDef, GameParamId, GameParamSource,
-    GameParamTarget, NO_LINKS, ParamCommand, ParamLink, ParamLinks, ParamRule, ParamShared,
-    ParamWorld,
+    BusParam, BusTarget, ClipParam, CurveTable, GameParamBindingId, GameParamCurveId, GameParamDef,
+    GameParamId, GameParamSource, GameParamTarget, MAX_BUS_PARAMS, NO_LINKS, ParamCommand,
+    ParamLink, ParamLinks, ParamRule, ParamShared, ParamWorld,
 };
 use crate::config::EngineConfig;
 
@@ -18,7 +18,7 @@ struct Slot {
     generation: u32,
     live: bool,
     source: GameParamSource,
-    /// この値を使う Clip の数。
+    /// この値を使う Clip とバスのつなぎの数。
     refs: u32,
     min: f32,
     inv_range: f32,
@@ -29,6 +29,12 @@ struct Slot {
 struct Override {
     param: u16,
     next: u16,
+}
+
+/// バスのつなぎの枠。
+struct BusSlot {
+    generation: u32,
+    bus: Option<BusParam>,
 }
 
 pub(crate) struct ParamHost {
@@ -50,6 +56,7 @@ pub(crate) struct ParamHost {
     heads: Box<[u16]>,
     overrides: Vec<Override>,
     free_override: u16,
+    bus_slots: Vec<BusSlot>,
 }
 
 impl ParamHost {
@@ -76,6 +83,7 @@ impl ParamHost {
             heads: Box::default(),
             overrides: Vec::new(),
             free_override: NONE,
+            bus_slots: Vec::new(),
         }
     }
 
@@ -88,6 +96,7 @@ impl ParamHost {
             + vec_cap_bytes(&self.free_params)
             + boxed_slice_bytes(&self.heads)
             + vec_cap_bytes(&self.overrides)
+            + vec_cap_bytes(&self.bus_slots)
     }
 
     /// 上限から決まる量をすべて確保し、サウンドスレッドへ渡す。2 回目からは何もしない。
@@ -122,6 +131,7 @@ impl ParamHost {
             })
             .collect();
         self.free_override = if self.max_overrides > 0 { 0 } else { NONE };
+        self.bus_slots.reserve_exact(MAX_BUS_PARAMS);
         self.shared = Some(shared);
     }
 
@@ -328,21 +338,27 @@ impl ParamHost {
         for (link, p) in links.iter_mut().zip(params.iter().flatten()) {
             *link = ParamLink {
                 value: self.resolve(p.param)?,
-                curve: self.curves.resolve(p.curve)?,
+                curve: self
+                    .curves
+                    .resolve_for(p.curve, |t| t != GameParamTarget::EffectParam)?,
             };
         }
         Some(links)
     }
 
-    pub(crate) fn retain_links(&mut self, links: &ParamLinks) {
+    pub(crate) fn retain_links(&mut self, links: &[ParamLink]) {
         for l in links.iter().filter(|l| !l.is_none()) {
             self.slots[usize::from(l.value)].refs += 1;
             self.curves.retain(l.curve);
         }
     }
 
-    /// Clip の解除。使う Clip がなくなった、解除済みの値とカーブを返し始める。
-    pub(crate) fn release_links(&mut self, links: &ParamLinks, mut send: impl FnMut(ParamCommand)) {
+    /// Clip・バスのつなぎの解除。使うものがなくなった、解除済みの値とカーブを返し始める。
+    pub(crate) fn release_links(
+        &mut self,
+        links: &[ParamLink],
+        mut send: impl FnMut(ParamCommand),
+    ) {
         for l in links.iter().filter(|l| !l.is_none()) {
             let s = &mut self.slots[usize::from(l.value)];
             s.refs -= 1;
@@ -354,6 +370,91 @@ impl ParamHost {
                 send(c);
             }
         }
+    }
+
+    // ── バスのつなぎ ────────────────────────────────────────────
+
+    /// バスの音量か、エフェクトのパラメータにつなぐ。値・カーブが無効、カーブの種類が違う、
+    /// 上限、またはそのパラメータにつなぎがあれば `None`。
+    pub(crate) fn bind_bus(
+        &mut self,
+        target: BusTarget,
+        param: GameParamId,
+        curve: GameParamCurveId,
+    ) -> Option<(GameParamBindingId, ParamCommand)> {
+        let want = match target {
+            BusTarget::Gain(_) => GameParamTarget::Volume,
+            BusTarget::Effect { .. } => GameParamTarget::EffectParam,
+        };
+        let link = ParamLink {
+            value: self.resolve(param)?,
+            curve: self.curves.resolve_for(curve, |t| t == want)?,
+        };
+        let taken = |s: &BusSlot| s.bus.is_some_and(|b| b.target == target);
+        if want == GameParamTarget::EffectParam && self.bus_slots.iter().any(taken) {
+            return None;
+        }
+        let i = match self.bus_slots.iter().position(|s| s.bus.is_none()) {
+            Some(i) => i,
+            None if self.bus_slots.len() < MAX_BUS_PARAMS => {
+                self.bus_slots.push(BusSlot {
+                    generation: 0,
+                    bus: None,
+                });
+                self.bus_slots.len() - 1
+            }
+            None => return None,
+        };
+        self.retain_links(&[link]);
+        let bus = BusParam { target, link };
+        let slot = &mut self.bus_slots[i];
+        slot.bus = Some(bus);
+        let id = GameParamBindingId {
+            index: i as u32,
+            generation: slot.generation,
+        };
+        let index = i as u16;
+        Some((id, ParamCommand::BindBus { index, bus }))
+    }
+
+    /// つなぎを外す。無効な ID なら `false`。
+    pub(crate) fn unbind_bus(
+        &mut self,
+        id: GameParamBindingId,
+        send: impl FnMut(ParamCommand),
+    ) -> bool {
+        let i = id.index as usize;
+        let valid = self
+            .bus_slots
+            .get(i)
+            .is_some_and(|s| s.generation == id.generation);
+        valid && self.unbind_slot(i, send)
+    }
+
+    /// `gone` に当たるつなぎをすべて外す (バス・エフェクトの削除の直前に呼ぶ)。
+    pub(crate) fn unbind_targets(
+        &mut self,
+        gone: impl Fn(BusTarget) -> bool,
+        mut send: impl FnMut(ParamCommand),
+    ) {
+        for i in 0..self.bus_slots.len() {
+            if self.bus_slots[i].bus.is_some_and(|b| gone(b.target)) {
+                self.unbind_slot(i, &mut send);
+            }
+        }
+    }
+
+    /// 外すコマンドは、値とカーブを返すコマンドより先に送る (サウンドスレッドが返却済みの番号を
+    /// 使わない)。番号は送った順に付け外しされるので、すぐ使い回してよい。
+    fn unbind_slot(&mut self, i: usize, mut send: impl FnMut(ParamCommand)) -> bool {
+        let slot = &mut self.bus_slots[i];
+        let Some(bus) = slot.bus.take() else {
+            return false;
+        };
+        slot.generation = slot.generation.wrapping_add(1);
+        send(ParamCommand::UnbindBus { index: i as u16 });
+        self.release_links(&[bus.link], send);
+        true
     }
 
     // ── 回収 ────────────────────────────────────────────────────

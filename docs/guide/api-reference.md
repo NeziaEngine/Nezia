@@ -16,7 +16,8 @@
 | `ClipSpatial` | Clip の 3D 設定（`model` / `min_distance` / `max_distance` / `rolloff` / `doppler_level` / `curve` / `cone`）|
 | `ClipCone` | サウンドコーン（`inner_angle` / `outer_angle` は全体の角度（度）、`outer_gain` は外側の音量、`outer_lpf` は外側のこもり 0〜1）。同時に使えるのは `EngineConfig::max_filtered_voices`（既定 512）ボイスまで。超えた分はコーンなしで鳴り、`FilteredVoiceOverflow` が届く |
 | `GameParamId` / `GameParamDef` | ゲームパラメータ（ゲームの値で、鳴っている音を連続的に変える）のハンドルと定義。`GameParamDef::new(min, max, default)` は 0.1 秒で追いかける値。`source` を `Distance` / `Direction` にすると、距離・向きがそのまま値になる |
-| `ClipParam` / `GameParamCurveId` / `GameParamTarget` | Clip のつなぎ（どの値を、どのカーブで）。カーブが動かすのは `Volume`（dB）/ `Pitch`（半音）/ `LowPass`（こもり 0〜1、素材はモノラルになる）|
+| `ClipParam` / `GameParamCurveId` / `GameParamTarget` | Clip のつなぎ（どの値を、どのカーブで）。カーブが動かすのは `Volume`（dB）/ `Pitch`（半音）/ `LowPass`（こもり 0〜1、素材はモノラルになる）。バスのエフェクト用は `EffectParam`（パラメータの値そのもの）|
+| `GameParamBindingId` | バスの音量・エフェクトのパラメータへのつなぎのハンドル |
 | `EmitterId` | エミッター（音を出す主体）のハンドル |
 | `EmitterOverride` | エミッター単位で Clip の値を上書きする設定 |
 | `Notification` / `EndReason` / `PlayFailReason` | `poll_notifications` で届く通知と、ボイスの終了理由・発音に失敗した理由 |
@@ -42,20 +43,25 @@
 
 ### ゲームパラメータ
 
-`ClipParams::add_param(ClipParam)` で Clip につなぐ（4 件まで）。使わなければメモリは 0、最初の登録で約 23 KB
+`ClipParams::add_param(ClipParam)` で Clip につなぐ（4 件まで）。使わなければメモリは 0、最初の登録で約 25 KB
 （既定の上限のとき）。同時にカーブを使えるのは `EngineConfig::max_param_voices`（既定 256）ボイスまでで、超えた分は
 カーブなしで鳴り、`ParamVoiceOverflow` が届く。
+
+バスの音量とエフェクトのパラメータにもつなげる（合計 `MAX_BUS_PARAMS` = 64 件まで）。バスは全体の値だけを使う。
 
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
 | `register_game_param(&GameParamDef)` | `Option<GameParamId>` | 値の種類を登録（`EngineConfig::max_game_params`、既定 128 まで） |
-| `unregister_game_param(id)` | `bool` | 登録を解除。鳴っている音はそのときの値のまま |
+| `unregister_game_param(id)` | `bool` | 登録を解除。鳴っている音とバスのつなぎは、そのときの値のまま |
 | `set_game_param(id, 値)` | `bool` | 全体の値を書く。範囲外は丸める |
 | `set_emitter_game_param(emitter, id, 値)` | `bool` | エミッターの値を書く（全体の値より優先）。全エミッターの合計で `EngineConfig::max_param_overrides`（既定 512）件まで |
 | `batch_set_emitter_game_param(id, &[(EmitterId, f32)])` | `usize` | 多数のエミッターの値をまとめて書く。書けた数を返す |
 | `clear_emitter_game_param(emitter, id)` | `bool` | エミッターの値を外し、全体の値に戻す |
 | `create_game_param_curve(target, &[f32])` | `Option<GameParamCurveId>` | 値の範囲に等間隔で並べた縦軸の値から、カーブを作る |
-| `destroy_game_param_curve(id)` | `bool` | カーブを破棄。使っている Clip と鳴っている音には影響しない |
+| `destroy_game_param_curve(id)` | `bool` | カーブを破棄。使っている Clip・バスのつなぎと、鳴っている音には影響しない |
+| `bind_bus_gain(bus, id, curve)` | `Option<GameParamBindingId>` | バスの音量につなぐ（`Volume` のカーブ）。`set_bus_gain` や Snapshot の音量に掛ける |
+| `bind_effect_param(effect, LpfParam::Cutoff など, id, curve)` | `Option<GameParamBindingId>` | バスのエフェクトのパラメータにつなぐ（`EffectParam` のカーブ）。つないでいる間は `set_effect_param` と Snapshot より優先 |
+| `unbind_game_param(binding)` | `bool` | つなぎを外す。音量は元に戻り、エフェクトのパラメータは最後の値のまま残る |
 
 ### バッファ
 

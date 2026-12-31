@@ -237,6 +237,54 @@ mod tests {
         );
     }
 
+    /// どのパラメータも、書いた値が読める。同じ値を書いても係数を計算し直さない。
+    #[test]
+    fn params_read_back_and_equal_writes_are_ignored() {
+        let mut w = EffectWorlds::new();
+        let id = EntityId {
+            index: 0,
+            generation: 0,
+        };
+        w.lpf.spawn(id, 1000.0, 0.7).unwrap();
+        w.hpf.spawn(id, 1000.0, 0.7).unwrap();
+        w.peq.spawn(id, 1000.0, 1.0, 0.0).unwrap();
+        w.reverb.spawn(id).unwrap();
+        w.compressor.spawn(id).unwrap();
+        w.limiter.spawn(id).unwrap();
+        for (kind, count) in [
+            (EffectKind::Lpf, 2),
+            (EffectKind::Hpf, 2),
+            (EffectKind::Reverb, 5),
+            (EffectKind::Compressor, 6),
+            (EffectKind::PeakingEq, 3),
+            (EffectKind::Limiter, 2),
+        ] {
+            // 先に全部書いてから読む (別のパラメータに書いていないこと)。Ratio は 1 以上。
+            let value = |p: u8| {
+                if kind == EffectKind::Reverb {
+                    0.1 * f32::from(p + 1)
+                } else {
+                    f32::from(p + 2)
+                }
+            };
+            for p in 0..count {
+                w.set_param(kind, 0, p, value(p));
+            }
+            for p in 0..count {
+                assert_eq!(w.param(kind, 0, p), Some(value(p)), "{kind:?} {p}");
+            }
+            assert_eq!(w.param(kind, 0, count), None);
+            assert_eq!(w.param(kind, 1, 0), None);
+            w.set_param(kind, 0, count, 9.0);
+            w.set_param(kind, 1, 0, 9.0);
+        }
+        w.flush_dirty(48_000.0);
+        w.set_param(EffectKind::Lpf, 0, 0, 2.0);
+        assert!(!w.lpf.dirty[0]);
+        w.set_param(EffectKind::Lpf, 0, 0, 300.0);
+        assert!(w.lpf.dirty[0]);
+    }
+
     #[test]
     fn disabled_effect_passes_through() {
         let mut meta = EffectWorld::new();

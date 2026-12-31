@@ -27,6 +27,8 @@ pub enum GameParamTarget {
     /// こもりの量 (`0.0..=1.0`、1 で約 200 Hz まで落とす)。コーンのこもりに足す。
     /// つないだ Clip は、ステレオの素材をモノラルにして鳴らす。
     LowPass = 2,
+    /// エフェクトのパラメータの値そのもの (単位はパラメータごと)。`bind_effect_param` 専用。
+    EffectParam = 3,
 }
 
 /// カーブのハンドル。
@@ -65,6 +67,9 @@ impl ParamCurve {
         let min = values.iter().copied().fold(f32::INFINITY, f32::min);
         let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let step = (max - min) / f32::from(u16::MAX);
+        if !step.is_finite() {
+            return None;
+        }
         let quantize = |v: f32| {
             if step > 0.0 {
                 ((v - min) / step).round() as u16
@@ -96,6 +101,7 @@ fn convert(target: GameParamTarget, v: f32) -> f32 {
         GameParamTarget::Volume => 10f32.powf(v.min(MAX_DB) / 20.0),
         GameParamTarget::Pitch => 2f32.powf(v.clamp(-MAX_SEMITONES, MAX_SEMITONES) / 12.0),
         GameParamTarget::LowPass => v.clamp(0.0, 1.0),
+        GameParamTarget::EffectParam => v,
     }
 }
 
@@ -107,7 +113,7 @@ pub(crate) type CurveTable = Arc<ArcSwap<Table>>;
 struct Slot {
     generation: u32,
     live: bool,
-    /// このカーブを使う Clip の数。
+    /// このカーブを使う Clip とバスのつなぎの数。
     refs: u32,
 }
 
@@ -180,6 +186,17 @@ impl CurveRegistry {
             .map(|_| id.index as u16)
     }
 
+    /// 有効なカーブの番号を、動かすものが条件に合うときだけ返す。
+    pub(super) fn resolve_for(
+        &self,
+        id: GameParamCurveId,
+        ok: impl FnOnce(GameParamTarget) -> bool,
+    ) -> Option<u16> {
+        let index = self.resolve(id)?;
+        let curve = self.curves[usize::from(index)].as_ref()?;
+        ok(curve.target).then_some(index)
+    }
+
     pub(super) fn retain(&mut self, index: u16) {
         self.slots[usize::from(index)].refs += 1;
     }
@@ -243,6 +260,9 @@ mod tests {
         near(l.sample(0.0), 0.0);
         near(l.sample(0.5), 0.5);
         near(l.sample(1.0), 1.0);
+        let e = curve(GameParamTarget::EffectParam, &[20_000.0, 200.0]);
+        near(e.sample(0.0), 20_000.0);
+        near(e.sample(1.0), 200.0);
     }
 
     #[test]
@@ -253,5 +273,6 @@ mod tests {
         }
         assert!(ParamCurve::new(GameParamTarget::Volume, &[]).is_none());
         assert!(ParamCurve::new(GameParamTarget::Pitch, &[0.0, f32::NAN]).is_none());
+        assert!(ParamCurve::new(GameParamTarget::EffectParam, &[f32::MIN, f32::MAX]).is_none());
     }
 }

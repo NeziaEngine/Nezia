@@ -19,6 +19,8 @@ use crate::spatial::AttenuationModel;
 use super::EngineCore;
 use super::audio_thread::AudioThread;
 
+mod bus;
+
 const RATE: f32 = 48_000.0;
 const BLOCK: usize = 480; // 10 ms
 const CENTER: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -659,7 +661,7 @@ fn memory_is_allocated_on_first_use() {
     let before = r.core.memory_stats().breakdown_total();
     let budget = config.memory_budget(RATE as u32, 2).unwrap();
     assert!(
-        budget.game_param_bytes <= 24 * 1024,
+        budget.game_param_bytes <= 26 * 1024,
         "{}",
         budget.game_param_bytes
     );

@@ -27,6 +27,8 @@ pub struct BusWorld {
     // ── 密配列（dense arrays / コンポーネント）──
     /// 音量倍率（0.0〜）。
     pub(super) gain: Vec<f32>,
+    /// ゲームパラメータが `gain` に掛ける音量 (つないでいなければ 1)。
+    pub(super) param_gain: Vec<f32>,
     /// ミュート状態。BusComponent とは独立した SoA フィールド（タグコンポーネント相当）。
     pub(super) muted: Vec<bool>,
     /// 出力先バスの密配列インデックス。ホットループでの EntityId 解決を避けるため密配列インデックスで保持。
@@ -80,6 +82,7 @@ impl BusWorld {
         let mut world = Self {
             entities: SparseSet::new(max_buses),
             gain: Vec::with_capacity(max_buses),
+            param_gain: Vec::with_capacity(max_buses),
             muted: Vec::with_capacity(max_buses),
             output_bus_dense: Vec::with_capacity(max_buses),
             pre_chain: Vec::with_capacity(max_buses),
@@ -113,6 +116,7 @@ impl BusWorld {
         use crate::memory::vec_cap_bytes;
         self.entities.memory_bytes()
             + vec_cap_bytes(&self.gain)
+            + vec_cap_bytes(&self.param_gain)
             + vec_cap_bytes(&self.muted)
             + vec_cap_bytes(&self.output_bus_dense)
             + vec_cap_bytes(&self.pre_chain)
@@ -134,6 +138,7 @@ impl BusWorld {
     /// コンポーネント密配列にデータを追加する（内部用）。
     fn insert_components(&mut self, gain: f32, output_bus_dense_val: u32) {
         self.gain.push(gain);
+        self.param_gain.push(1.0);
         self.muted.push(false);
         self.output_bus_dense.push(output_bus_dense_val);
         self.pre_chain.push(
@@ -159,6 +164,7 @@ impl BusWorld {
     /// alloc 失敗時に push 済みコンポーネントを巻き戻す（内部用）。
     fn pop_components(&mut self) {
         self.gain.pop();
+        self.param_gain.pop();
         self.muted.pop();
         self.output_bus_dense.pop();
         self.pre_chain.pop();
@@ -223,6 +229,7 @@ impl BusWorld {
 
         // 3. SoA 列を swap_remove (Send 部分は SendTable に委譲)。
         self.gain.swap_remove(dense_index);
+        self.param_gain.swap_remove(dense_index);
         self.muted.swap_remove(dense_index);
         self.output_bus_dense.swap_remove(dense_index);
         self.pre_chain.swap_remove(dense_index);
@@ -328,13 +335,30 @@ impl BusWorld {
             let fader = if self.muted[bus] {
                 0.0
             } else {
-                self.gain[bus].abs()
+                self.fader(bus).abs()
             };
             out[bus] = pre.max(fader * post);
         }
     }
 
-    /// dense 配列のゲインスライス (Phase 3-2 Snapshot 補間で使用)。
+    /// Fader の音量 (ゲームパラメータの分を掛けたもの。ミュートは含まない)。
+    #[inline]
+    pub(crate) fn fader(&self, dense: usize) -> f32 {
+        self.gain[dense] * self.param_gain[dense]
+    }
+
+    /// ゲームパラメータの分を 1 に戻す (コールバックごとに掛け直す)。
+    pub(crate) fn reset_param_gains(&mut self) {
+        self.param_gain.fill(1.0);
+    }
+
+    pub(crate) fn mul_param_gain(&mut self, id: EntityId, gain: f32) {
+        if let Some(d) = self.resolve(id) {
+            self.param_gain[d] *= gain;
+        }
+    }
+
+    /// dense 配列のゲインスライス (Phase 3-2 Snapshot 補間で使用)。ゲームパラメータの分は含まない。
     #[inline]
     #[must_use]
     pub fn gains(&self) -> &[f32] {
@@ -535,7 +559,7 @@ impl BusWorld {
     /// Fader の音量を、前のコールバックの終わりの値からつないで返す。
     #[inline]
     pub(super) fn fader_ramp(&mut self, d: usize, frames: usize) -> Ramp {
-        let to = if self.muted[d] { 0.0 } else { self.gain[d] };
+        let to = if self.muted[d] { 0.0 } else { self.fader(d) };
         Ramp::new(std::mem::replace(&mut self.applied_gain[d], to), to, frames)
     }
 

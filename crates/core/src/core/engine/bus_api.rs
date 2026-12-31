@@ -1,6 +1,7 @@
 use crate::bus::MAX_BUSES;
 use crate::command::Command;
 use crate::entity::EntityId;
+use crate::param::BusTarget;
 
 use super::EngineCore;
 
@@ -67,6 +68,7 @@ impl EngineCore {
         }
         // エフェクトの枠も返す (バスの番号が変わる前に外す)。
         self.remove_bus_effects(id);
+        self.unbind_param_targets(|t| t == BusTarget::Gain(id));
 
         let order = self.bus_routing.compute_process_order();
 

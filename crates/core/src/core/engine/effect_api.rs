@@ -4,6 +4,7 @@ use crate::effect::{
     MAX_EFFECTS_PER_BUS, MAX_LIMITERS,
 };
 use crate::entity::EntityId;
+use crate::param::BusTarget;
 
 use super::EngineCore;
 use super::control::PlayingOp;
@@ -148,6 +149,7 @@ impl EngineCore {
     /// エフェクトを削除する。
     #[must_use]
     pub fn remove_effect(&mut self, id: EffectId) -> bool {
+        self.unbind_param_targets(|t| matches!(t, BusTarget::Effect { id: e, .. } if e == id));
         self.queue_command(Command::DespawnEffect { id });
         self.bus_effects.remove(&id);
         // メインスレッド側 slot を即時解放 (audio thread からの delete 通知は出さない)。

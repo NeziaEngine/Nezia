@@ -1,7 +1,8 @@
 # ゲームパラメータ (Game Parameter)
 
-> **0.4.x** (2026-12-31 決定)。[実装の手順](#実装の手順) の 1 (core: 値・上書き・自動の値・Clip のつなぎ) まで済み。
-> 設計から変えた点と計測の結果は [手順 1 の実装メモ](#手順-1-の実装メモ)。
+> **0.4.x** (2026-12-31 決定)。[実装の手順](#実装の手順) の 1 (値・上書き・自動の値・Clip のつなぎ) と
+> 2 (バスの音量・エフェクトのつなぎ) まで済み。
+> 設計から変えた点と計測の結果は [手順 1](#手順-1-の実装メモ) / [手順 2](#手順-2-の実装メモ) の実装メモ。
 
 速度・体力・エンジン回転数のような **ゲームの値** で、鳴っている音の音量・ピッチ・こもりを連続的に変える。
 Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
@@ -45,7 +46,7 @@ Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
 値の列                                         つなぎ (値の番号 → カーブ → つなぎ先)
 ┌────────────────────────────┐        ┌──────────────────────────────────┐
 │ 全体の値 │ エミッターの上書き │──番号──▶│ ボイスのつなぎ (任意コンポーネント) │─▶ 音量・ピッチ・こもりの列
-├────────────────────────────┤        │ バス・エフェクトのつなぎ (手順 2)   │─▶ バスの音量・エフェクトの列
+├────────────────────────────┤        │ バス・エフェクトのつなぎ           │─▶ バスの音量・エフェクトの列
 │ 自動の値: 距離・向き         │──番号──▶└──────────────────────────────────┘        │
 │ (pass 1 の結果の列を読むだけ) │                                              仮想化 → LOD → ミックス
 └────────────────────────────┘
@@ -135,9 +136,15 @@ Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
 エフェクトのパラメータは周波数や比率など単位がまちまちで、掛け算では意味が決まらないため、優先する側を 1 つに決める。
 つなぎを外したときは、最後の値のまま残る。
 
+- バスの音量には、いくつでもつなげる (すべて掛ける)。エフェクトの 1 つのパラメータにつなげるのは 1 件だけ。
+- 両方の合計で 64 件まで (`MAX_BUS_PARAMS`)。バスかエフェクトを削除すると、つなぎも外れて枠が返る。
+- つなげるのはバスに付いたエフェクトだけ。再生 (Playing) に付けたエフェクトには使えない。
+
 ### カーブ
 
 - 64 点の表 (`u16` + 範囲で 136 B)。横軸は値の範囲を 0〜1 にしたもの。
+- エフェクトのパラメータ用 (`EffectParam`) は、縦軸がパラメータの値そのもの (Hz、dB など)。範囲を 65,535 等分した
+  細かさなので、20 Hz〜20 kHz なら 0.3 Hz 刻み。
 - 音量は倍率、ピッチは再生速度の倍率に **登録時に直しておく**。サウンドスレッドで `powf` を呼ばない。
 - 動かすもの (音量・ピッチ・ローパス) はカーブが持つ。つなぎは (値の番号, カーブの番号) の 4 B で済む。
 - 件数は登録した分だけ (上限 4,096 本)。同じ内容の共有は統合層が行う。
@@ -159,10 +166,11 @@ Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
 | エミッター → 最初の上書き (制御側) | u16 | `max_emitters` × 2 B | 2.0 KB |
 | つなぎを持つボイスの印 | 1 bit | `max_sources` / 8 | 0.5 KB |
 | ボイスの行 | ボイス 4 + つなぎ 4 件 × 4 | `max_param_voices` (256) × 20 B | 5.0 KB |
+| バスのつなぎ | サウンド側 (つなぎ先 12 + 値とカーブの番号 4) + 制御側の控え 20 | 64 × 36 B | 2.3 KB |
 | 使い終わった番号の返却ビットなど | カーブ 4,096 本ぶんのビット × 2 ほか | — | 1.4 KB |
-| **合計** | | | **23.2 KB** |
+| **合計** | | | **25.4 KB** |
 
-手順 2 で、バスのつなぎ (64 件 × 約 16 B = 約 1 KB) が加わる。
+このほか、バスに掛ける音量の列 (`max_buses` × 4 B = 128 B) は、使わなくても確保する。
 
 登録した分だけ増えるもの: カーブ 1 本 136 B、エフェクト・Send・つなぎのどれかを持つ Clip 1 件につき `ChainDef` に 16 B。
 
@@ -206,7 +214,7 @@ CPU を増やすのは、どれも連続したメモリを読む処理に限る
 ```
 1. コマンドの取り込み → 直接経路 → 時刻付きアクション → Snapshot の補間
 2. ★ 値の更新 (`ParamWorld::update_values`): 全体の値とエミッターの上書きを目標へ近づける
-   ★ (手順 2) バスのつなぎを評価 (音量の列 / エフェクトのパラメータ)
+   ★ バスのつなぎを評価 (`ParamWorld::apply_buses`): 音量の列 / エフェクトのパラメータ
 3. エフェクトの係数の再計算 (既存の flush_dirty)
 4. 空間計算 pass 1 → pass 2
      ★ つなぎの適用 (`ParamWorld::apply`): pass 2 の最後に、つなぎを持つボイスの行だけを回す
@@ -224,7 +232,7 @@ CPU を増やすのは、どれも連続したメモリを読む処理に限る
 
 ## 公開 API
 
-バスとエフェクトのつなぎ (手順 2) と Unity (手順 4) は案。
+Unity (手順 4) は案。
 
 ```rust
 impl SoundEngine {
@@ -243,9 +251,12 @@ impl SoundEngine {
     pub fn create_game_param_curve(&mut self, target: GameParamTarget, points: &[f32]) -> Option<GameParamCurveId>;
     pub fn destroy_game_param_curve(&mut self, id: GameParamCurveId) -> bool;
 
-    // 手順 2 (案)
-    pub fn bind_bus_gain(&mut self, bus: EntityId, binding: &GameParamBinding) -> Option<BusBindingId>;
-    pub fn bind_effect_param(&mut self, effect: EffectId, param: u8, binding: &GameParamBinding) -> Option<BusBindingId>;
+    // バスのつなぎ
+    pub fn bind_bus_gain(&mut self, bus: EntityId, param: GameParamId, curve: GameParamCurveId)
+        -> Option<GameParamBindingId>;
+    pub fn bind_effect_param<P: EffectParamId>(&mut self, effect: EffectId, effect_param: P,
+        param: GameParamId, curve: GameParamCurveId) -> Option<GameParamBindingId>;
+    pub fn unbind_game_param(&mut self, id: GameParamBindingId) -> bool;
 }
 
 impl ClipParams {
@@ -289,7 +300,7 @@ NeziaEngine.SetParameter("rpm", 3500f, car);    // 名前でも呼べる
 | 順 | 内容 | 完了の条件 |
 |---|---|---|
 | 1 **(済)** | core: 値・上書き・自動の値・Clip のつなぎ | 下のテストとベンチ。ゲインの段差の測定 |
-| 2 | core: バスの音量・エフェクトのつなぎ | Snapshot と同時に使うテスト |
+| 2 **(済)** | core: バスの音量・エフェクトのつなぎ | Snapshot と同時に使うテスト |
 | 3 | FFI + 名前での指定 | — |
 | 4 | Unity: アセット・Inspector・`SetParameter` | Play Mode のテスト |
 | 5 | daemon / Editor の試聴で値を動かす | — |
@@ -340,6 +351,40 @@ M4 Max、1 コールバック 480 フレーム (10 ms) あたりの `AudioThread
 | 0.1 秒 | -38 → -77 dB | -36 → -67 dB | -36 → -62 dB |
 | 0.5 秒 | -53 → -89 dB | -50 → -88 dB | -47 → -79 dB |
 | 2 秒 | -65 → -90 dB | -62 → -90 dB | -59 → -90 dB |
+
+### 手順 2 の実装メモ
+
+- **バスのつなぎが使う値は、音が鳴っていなくても「使っている」と数える**。決めた速さで追いかけるので、
+  値を変えた直後に鳴らした音も、バスの音量は動いている途中から聞こえる。
+- **パラメータの読み書きを `EffectWorlds::param` / `set_param` の 1 か所にまとめた**。`set_effect_param`・Snapshot・
+  つなぎが同じものを使う。今と同じ値なら書かないので、値が止まっていれば係数を計算し直さない。
+- **値やカーブを解除しても、つなぎが残っている間は番号を返さない**。バスはそのときの値のまま残る。
+- Audio LOD とプロファイラが見るバスの音量にも、つなぎの分を掛ける。
+
+### 計測 (手順 2)
+
+M4 Max、480 フレーム、バス 31 本に LPF を 2 個ずつ (62 個)、音は鳴らしていない状態の `AudioThread::process`。
+`cargo test --release -p nezia --lib measure_bus -- --ignored --nocapture --test-threads=1` で測り直せる。
+
+| つなぎ | 値が止まっている | 毎回動く |
+|---|---:|---:|
+| なし | 223.9 µs | — |
+| 8 件 (音量 2、カットオフ 6) | 224.8 µs | 226.1 µs |
+| 64 件 (音量 16、カットオフ 48) | 225.8 µs | 237.1 µs |
+
+**エフェクトのパラメータを動かしたときのノイズ**: 音量と違い、エフェクトのパラメータはコールバックごとに段で変わる
+(`set_effect_param` と Snapshot も同じ)。端から端まで 0.1 秒で動かし、16 フレームごとに動かした場合との差の、
+2 kHz より上の成分を、元の音 (220 Hz) に対する大きさで示す。
+
+| つなぎ先 | 256 フレーム | 512 | 1024 |
+|---|---:|---:|---:|
+| LPF のカットオフ 20 kHz → 200 Hz | -57 dB | -56 dB | -49 dB |
+| Peaking EQ 0 → -24 dB | -67 dB | -63 dB | -59 dB |
+| Reverb の wet 0 → 1 | -60 dB | -57 dB | -54 dB |
+| Reverb の dry 1 → 0 | -47 dB | -44 dB | -41 dB |
+
+Reverb の wet / dry は中身が音量なので、直す前のボイスの音量と同じ段差が出る。バスの音量と同じように直線でつなげば
+消せる (未対応)。
 
 ## 関連ドキュメント
 

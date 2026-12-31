@@ -5,13 +5,16 @@
 //! |---|---|---|
 //! | 制御 | [`ParamHost`] | 値の種類・カーブ・エミッターの上書きの登録簿 |
 //! | 共有 | [`ParamShared`] | 目標の値 (atomic) と、使い終わった番号の返却ビット |
-//! | サウンド | [`ParamWorld`] | いまの値の列と、つなぎを持つボイスだけの列 |
+//! | サウンド | [`ParamWorld`] | いまの値の列と、つなぎを持つボイスだけの列、バスのつなぎの列 |
 //!
 //! **最初の値を登録するまで何も確保しない。** 登録した時点で制御側が一式を確保し、サウンド
 //! スレッドへ渡す ([`param_channel`])。
 //!
 //! 値の番号は 1 つの空間にまとめる: `0..max_params` が全体の値、その後ろがエミッターの上書き。
 //! つなぎは番号だけを持つので、全体の値か上書きかを区別せずに引ける。
+
+use crate::effect::EffectId;
+use crate::entity::EntityId;
 
 mod curve;
 mod host;
@@ -30,10 +33,21 @@ pub const MAX_CLIP_PARAMS: usize = 4;
 /// 登録できるカーブの数の上限。
 pub const MAX_PARAM_CURVES: usize = 4096;
 
+/// バスの音量とエフェクトのパラメータへのつなぎの、合計の上限。
+pub const MAX_BUS_PARAMS: usize = 64;
+
 /// ゲームパラメータのハンドル。
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GameParamId {
+    pub index: u32,
+    pub generation: u32,
+}
+
+/// バスの音量・エフェクトのパラメータへのつなぎのハンドル。
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GameParamBindingId {
     pub index: u32,
     pub generation: u32,
 }
@@ -45,9 +59,9 @@ pub enum GameParamSource {
     /// ゲームが `set_game_param` / `set_emitter_game_param` で書く。
     #[default]
     Game = 0,
-    /// リスナーまでの距離 (フォーカス補正込み)。2D のボイスでは `default` を使う。
+    /// リスナーまでの距離 (フォーカス補正込み)。2D のボイスとバスでは `default` を使う。
     Distance = 1,
-    /// 音源の正面とリスナーの方向のなす角 (`0..=180` 度)。2D のボイスでは `default` を使う。
+    /// 音源の正面とリスナーの方向のなす角 (`0..=180` 度)。2D のボイスとバスでは `default` を使う。
     Direction = 2,
 }
 
@@ -120,6 +134,22 @@ impl ParamLink {
 pub(crate) type ParamLinks = [ParamLink; MAX_CLIP_PARAMS];
 pub(crate) const NO_LINKS: ParamLinks = [ParamLink::NONE; MAX_CLIP_PARAMS];
 
+/// バス側のつなぎ先。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum BusTarget {
+    Gain(EntityId),
+    Effect { id: EffectId, param: u8 },
+}
+
+/// バス側のつなぎの 1 件。バスは全体の値だけを使うので、値の番号は変わらない。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BusParam {
+    pub target: BusTarget,
+    pub link: ParamLink,
+}
+
+const _: () = assert!(std::mem::size_of::<BusParam>() == 16);
+
 /// サウンドスレッドが値を求めるための定義。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ParamRule {
@@ -153,5 +183,13 @@ pub(crate) enum ParamCommand {
     },
     Detach {
         value: u16,
+    },
+    /// バスのつなぎを付ける / 外す。`index` はつなぎの番号。
+    BindBus {
+        index: u16,
+        bus: BusParam,
+    },
+    UnbindBus {
+        index: u16,
     },
 }

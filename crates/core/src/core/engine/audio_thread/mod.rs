@@ -32,6 +32,7 @@ use crate::entity::EntityId;
 use crate::limiter::apply_soft_clip;
 use crate::metrics::{EngineMetrics, update_peak};
 use crate::notification::{Notification, NotificationKind, VoiceEndState};
+use crate::param::BusTarget;
 use crate::source::{AdpcmWork, MIX_PLAYED, SourceState};
 use crate::source::{SourceLifecycleSystem, SourceMixingSystem, SourceWorld, VoiceVirtualizer};
 use crate::spatial::{AttenuationCurve, ListenerState, SpatialWorld};
@@ -257,6 +258,20 @@ impl AudioThread {
             .map_or(0, |p| p.voice_count())
     }
 
+    #[cfg(test)]
+    pub(in crate::core::engine) fn effect_param<P: crate::effect::EffectParamId>(
+        &self,
+        id: crate::effect::EffectId,
+        param: P,
+    ) -> Option<f32> {
+        let d = self.effect_world.resolve(id)?;
+        self.effect_worlds.param(
+            self.effect_world.kinds()[d],
+            self.effect_world.state_indices()[d],
+            param.as_u8(),
+        )
+    }
+
     /// cpal のコールバック 1 回分の処理。
     pub(in crate::core::engine) fn process(&mut self, data: &mut [f32]) {
         // 以下で確保・解放をしたらテストを失敗させる。`arc-swap` だけは、スレッドごとに最初の
@@ -471,6 +486,25 @@ impl AudioThread {
             );
         }
 
+        // ゲームパラメータの値を目標へ近づけ、バスのつなぎに反映する。Snapshot より後なので、
+        // エフェクトのパラメータはつなぎの値が勝つ。
+        self.spatial_world.update_param_values(frames_in_callback);
+        if let Some(p) = self.spatial_world.params_mut()
+            && p.has_buses()
+        {
+            self.bus_world.reset_param_gains();
+            p.apply_buses(|target, v| match target {
+                BusTarget::Gain(bus) => self.bus_world.mul_param_gain(bus, v),
+                BusTarget::Effect { id, param } => effect::apply_effect_param(
+                    id,
+                    param,
+                    v,
+                    &self.effect_world,
+                    &mut self.effect_worlds,
+                ),
+            });
+        }
+
         // DSP パラメータ変更で立った dirty フラグをフラッシュして係数を再計算する。
         self.effect_worlds.flush_dirty(self.device_sample_rate);
 
@@ -506,9 +540,6 @@ impl AudioThread {
 
         // Phase 3-1: Custom Attenuation Curve のレジストリも snapshot 取得。
         let curves = self.shared_curves.load();
-
-        // ゲームパラメータの値を目標へ近づける。
-        self.spatial_world.update_param_values(frames_in_callback);
 
         // 空間計算 pass 1: 鳴っているエミッターの幾何計算をエミッター単位で 1 回だけ行う。
         EmitterSpatialSystem::update(
