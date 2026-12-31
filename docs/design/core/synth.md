@@ -167,9 +167,9 @@ biquad は線形で色を付けない。シンセらしい太さや攻撃性は�
 - 変調先は各段のパラメータ (Osc の pitch / pulse width / level、Drive 量、フィルタの共通 4 本、
   VCA の gain、Spread)。
 
-### 依存: ゲームパラメータ (RTPC)
+### 依存: ゲームパラメータ
 
-0.3.x ではエミッター単位の連続パラメータ (RTPC) を入れていない ([event.md](event.md))。0.4.x の最初の項目として予定している。
+0.3.x ではエミッター単位の連続パラメータ ([ゲームパラメータ](game-parameter.md)) を入れていない ([event.md](event.md))。0.4.x の最初の項目として予定している。
 Synth の価値の大半は「ゲームの状態で音が連続的に変わる」ことにあるので、
 **ゲームパラメータの導入が Synth の前提条件** になる。共有の atomic SoA (エミッターの位置と同じ方式、
 [emitter.md](emitter.md)) が第一候補。
@@ -296,7 +296,7 @@ Comb を使わなければ全体で数百 KB。同数のボイスでサンプル
 
 1. **PoC — 大量ボイスのベンチ**: Ladder / SVF を含む `Subtractive` を 1,000 ボイス同時に鳴らし、
    同数のサンプル再生と CPU 時間・メモリを比較する。stage-major と voice-major の比較もここで行う。
-2. **ゲームパラメータ (RTPC)** の導入 (Synth の前提条件)。
+2. **[ゲームパラメータ](game-parameter.md)** の導入 (Synth の前提条件)。
 3. `SynthDef` の登録・`VoiceSource::Synth`・初期フィルタ 4 種・モジュレーション行列。
 4. Osc の `Buffer / Wavetable` モード (録音素材との混成)。
 5. Unison / Spread、Formant / Korg35、オーバーサンプリングの品質設定。
@@ -306,7 +306,6 @@ Comb を使わなければ全体で数百 KB。同数のボイスでサンプル
 
 - feature mask ごとに束ねるか、段ごとのインデックス配列か (PoC で決める)。
 - `SynthDef` のサイズとレイアウト (`ClipDef` の 64 B に倣うか、Clip とは別の表か)。
-- ゲームパラメータの置き場 (エミッター単位 / グローバル / 両方) と上限数。
 - Unity 統合での見え方 (ドロップイン互換の `NeziaAudioSource` からパッチをどう指定するか)。
 - Unison 時のステレオ出力と Spatial の関係 (2D 扱いで割り切るか、2 点音源にするか)。
 
