@@ -50,6 +50,10 @@ service PreviewDaemon {
   // エンジン (再生系) には触れず、ハンドラ内のブロッキングタスクで完結する。
   rpc ComputePeaks(ComputePeaksRequest) returns (ComputePeaksResponse);
 
+  // ゲームパラメータの値を書く。鳴っている音とミキサーにすぐ効く。
+  // 値は名前ごとに 1 つで、LoadMixer や Play より先に書いてもよい (定義が届いたときに使う)。
+  rpc SetGameParams(SetGameParamsRequest) returns (SetGameParamsResponse);
+
   // エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
   // push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
   // 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
@@ -121,6 +125,33 @@ message ClipParams {
   repeated EffectDef effects = 3;
   // Source 起点の Aux Send。ソース despawn 時に core 側で自動解放される。
   repeated SourceSendDef sends = 4;
+  // ゲームパラメータで動かすもの。4 件まで。
+  repeated GameParamLink params = 5;
+}
+
+// ゲームパラメータの定義。使うところに毎回書く。同じ名前 (大文字小文字は区別しない) なら 1 つの値を共有し、
+// 最後に届いた定義が有効になる。前の定義でつないだ音とミキサーは、そのときの値で止まる。
+message GameParamDef {
+  string name = 1;
+  float min = 2;
+  float max = 3;
+  float default_value = 4;  // SetGameParams で書くまでの値
+  // 範囲の端から端まで動くのにかかる秒数。0 = すぐに変わる。
+  float rise_seconds = 5;
+  float fall_seconds = 6;
+}
+
+enum GameParamTarget {
+  GAME_PARAM_TARGET_VOLUME = 0;    // dB。0 で変わらず、-96 以下は無音
+  GAME_PARAM_TARGET_PITCH = 1;     // 半音。0 で変わらない
+  GAME_PARAM_TARGET_LOW_PASS = 2;  // こもりの量 0..1。0 で変わらない
+}
+
+message GameParamLink {
+  GameParamDef param = 1;
+  GameParamTarget target = 2;
+  // 縦軸の値。パラメータの範囲 (min..max) に等間隔で並べる。1 点以上。
+  repeated float curve = 3;
 }
 
 message SpatialParams {
@@ -167,6 +198,18 @@ message StopResponse {
 message StopAllRequest {}
 message StopAllResponse {
   bool accepted = 1;
+}
+
+message SetGameParamsRequest {
+  repeated GameParamValue values = 1;
+}
+message GameParamValue {
+  string name = 1;
+  float value = 2;  // 範囲の外は丸める。NaN は INVALID_ARGUMENT
+}
+message SetGameParamsResponse {
+  // まだどの Clip・ミキサーでも定義されていない名前。値は覚えておき、定義が届いたときに使う。
+  repeated string undefined = 1;
 }
 
 message ComputePeaksRequest {
@@ -393,6 +436,8 @@ message BusDef {
   float gain = 3;  // 線形ゲイン (1.0 = 0 dB)
   bool muted = 4;
   repeated EffectDef effects = 5;
+  // 音量を動かすゲームパラメータ。target は VOLUME だけ。gain に掛かる。
+  repeated GameParamLink params = 6;
 }
 
 enum ChainPosition {
@@ -410,6 +455,16 @@ message EffectDef {
     ReverbParams reverb = 5;
     CompressorParams compressor = 6;
   }
+  // ゲームパラメータで動かす項目 (バスのエフェクトだけ。Clip のエフェクトでは INVALID_ARGUMENT)。
+  repeated EffectParamLink links = 7;
+}
+
+message EffectParamLink {
+  GameParamDef param = 1;
+  // 動かす項目。上の *Params のフィールドの順で、0 から数える (LowPass なら 0 = cutoff、1 = q)。
+  uint32 effect_param = 2;
+  // 縦軸は項目の値そのもの (Hz、dB など)。設定した値の代わりになる。並べ方は GameParamLink と同じ。
+  repeated float curve = 3;
 }
 
 message LowPassParams {
@@ -465,6 +520,9 @@ message CompressorTarget {
 message CreateContainerRequest {
   // 子バッファ (LoadBuffer 済み)。空は INVALID_ARGUMENT。
   repeated BufferId children = 1;
+  // すべての子に使う鳴り方。sends の送り先は、作った時点のミキサーから引く
+  // (ミキサーをロードし直したら、作り直す)。省略 = 2D 素通し。
+  ClipParams clip = 2;
 }
 message CreateContainerResponse {
   ContainerHandle container = 1;
@@ -476,7 +534,6 @@ message PlayContainerRequest {
   float pitch = 3;   // 再生レート倍率 (1.0 = 原音)
   bool looping = 4;
   // 出力先バスの論理名 (LoadMixer 参照)。空 = Master 直結。
-  // ClipParams 適用は core 側 API の拡張後に追加する (未対応)。
   string bus = 5;
 }
 

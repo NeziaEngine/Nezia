@@ -20,7 +20,8 @@ use nezia_core::{
 use tokio::sync::{broadcast, oneshot};
 
 use crate::mixer::{self, MixerState};
-use crate::proto::v1::{ClipParams, MixerDef};
+use crate::param::Params;
+use crate::proto::v1::{ClipParams, GameParamValue, MixerDef};
 
 /// preview ボイスの発音優先度。単発試聴なので中庸の固定値で十分。
 const PREVIEW_PRIORITY: u8 = 128;
@@ -71,7 +72,12 @@ enum EngineRequest {
     },
     CreateContainer {
         children: Vec<BufferId>,
-        reply: oneshot::Sender<Option<SoundId>>,
+        clip: Option<ClipParams>,
+        reply: oneshot::Sender<Result<Option<SoundId>, String>>,
+    },
+    SetGameParams {
+        values: Vec<GameParamValue>,
+        reply: oneshot::Sender<Vec<String>>,
     },
     PlayContainer {
         container: SoundId,
@@ -204,14 +210,34 @@ impl EngineHandle {
         }
     }
 
-    /// Random Container を生成する。`None` = 子が無効 or 容量上限。
+    /// Random Container を生成する。`None` = 子が無効 or 容量上限。`clip` の誤りは
+    /// `EngineError::Invalid` で返る。
     pub async fn create_container(
         &self,
         children: Vec<BufferId>,
+        clip: Option<ClipParams>,
     ) -> Result<Option<SoundId>, EngineError> {
         let (reply, rx) = oneshot::channel();
         self.tx
-            .send(EngineRequest::CreateContainer { children, reply })
+            .send(EngineRequest::CreateContainer {
+                children,
+                clip,
+                reply,
+            })
+            .map_err(|_| EngineError::Disconnected)?;
+        rx.await
+            .map_err(|_| EngineError::Disconnected)?
+            .map_err(EngineError::Invalid)
+    }
+
+    /// ゲームパラメータの値を書く。まだ定義されていない名前を返す。
+    pub async fn set_game_params(
+        &self,
+        values: Vec<GameParamValue>,
+    ) -> Result<Vec<String>, EngineError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(EngineRequest::SetGameParams { values, reply })
             .map_err(|_| EngineError::Disconnected)?;
         rx.await.map_err(|_| EngineError::Disconnected)
     }
@@ -268,12 +294,14 @@ impl EngineHandle {
 }
 
 /// オーサリング用の設定。どのプロジェクトのミキサーも試聴できるよう、バスとエフェクトの上限は
-/// ゲーム向けの既定より大きくする。
+/// ゲーム向けの既定より大きくする。ゲームパラメータは、一度使うとエディタを閉じるまで登録が残るので
+/// 多めにする (1 種類 46 B)。
 fn authoring_config() -> EngineConfig {
     EngineConfig {
         max_buses: 64,
         max_reverbs: 16,
         max_compressors: 16,
+        max_game_params: 1024,
         ..EngineConfig::default()
     }
 }
@@ -362,11 +390,12 @@ fn run_loop(
 struct Resources {
     /// Play が 1 回ごとに登録した Clip (と Custom Curve)。ボイスの終了で解除する。
     play_clips: HashMap<PlayingId, (SoundId, Option<AttenuationCurveId>)>,
-    /// CreateContainer が登録した Random Container と、その子の Clip。
-    containers: HashMap<SoundId, Vec<SoundId>>,
+    /// CreateContainer が登録した Random Container と、その子の Clip (と Custom Curve)。
+    containers: HashMap<SoundId, (Vec<SoundId>, Option<AttenuationCurveId>)>,
     /// streaming としてロードした BufferId の集合。Play 時に先頭シークと
     /// ループフラグ設定 (worker 責務のため source looping と別系統) を行う。
     streaming_buffers: HashSet<BufferId>,
+    params: Params,
 }
 
 /// Play の要求から core の Clip 定義を組み立てる。カスタムカーブを作った場合はそれも返す
@@ -432,6 +461,48 @@ fn clip_params(
     (p, curve)
 }
 
+/// 1 つの鳴り方で、バッファごとに Clip を登録する (入力と同じ順。無効なバッファは `None`)。
+/// `clip` に誤りがあれば何も登録しない。
+fn register_clips(
+    engine: &mut SoundEngine,
+    params: &mut Params,
+    mixer: Option<&MixerState>,
+    buffers: &[BufferId],
+    looping: bool,
+    bus: EntityId,
+    clip: Option<&ClipParams>,
+) -> Result<(Vec<Option<SoundId>>, Option<AttenuationCurveId>), String> {
+    let Some(&first) = buffers.first() else {
+        return Ok((Vec::new(), None));
+    };
+    let (mut p, curve) = clip_params(engine, first, looping, bus, clip);
+    let mut param_curves = Vec::new();
+    let chain = clip.map_or(Ok(()), |c| {
+        mixer::clip_chain(c, mixer, &mut p)?;
+        params.clip_links(engine, c, &mut p, &mut param_curves)
+    });
+    let sounds = chain.map(|()| {
+        let mut all = vec![p; buffers.len()];
+        for (p, &b) in all.iter_mut().zip(buffers) {
+            p.buffer = b;
+        }
+        engine.register_clips(&all)
+    });
+    // Clip が使っている間は残る。
+    for c in param_curves {
+        let _ = engine.destroy_game_param_curve(c);
+    }
+    match sounds {
+        Ok(sounds) => Ok((sounds, curve)),
+        Err(msg) => {
+            if let Some(c) = curve {
+                let _ = engine.destroy_attenuation_curve(c);
+            }
+            Err(msg)
+        }
+    }
+}
+
 /// 終了したボイスのために登録した Clip とカーブを解除する。
 ///
 /// 通知 → broadcast 経由で `EventEnded` を受け取る。broadcast が Lagged した場合
@@ -446,7 +517,7 @@ fn reap_clip_resources(
         match despawn_rx.try_recv() {
             Ok(Notification::EventEnded { playing }) => {
                 if let Some((sound, curve)) = res.play_clips.remove(&playing) {
-                    release_clip(engine, sound, curve);
+                    release_clips(engine, [sound], curve);
                 }
             }
             Ok(_) => {}
@@ -456,8 +527,14 @@ fn reap_clip_resources(
     }
 }
 
-fn release_clip(engine: &mut SoundEngine, sound: SoundId, curve: Option<AttenuationCurveId>) {
-    let _ = engine.unregister_sound(sound);
+fn release_clips(
+    engine: &mut SoundEngine,
+    sounds: impl IntoIterator<Item = SoundId>,
+    curve: Option<AttenuationCurveId>,
+) {
+    for s in sounds {
+        let _ = engine.unregister_sound(s);
+    }
     if let Some(c) = curve {
         let _ = engine.destroy_attenuation_curve(c);
     }
@@ -528,18 +605,22 @@ fn handle(
             }
             // 要求ごとに Clip を登録して鳴らし、ボイスの終了で解除する (preview は再生のたびに
             // 鳴り方が違うので、使い回しはしない)。
-            let (mut params, curve) =
-                clip_params(engine, buffer, looping, target_bus, clip.as_ref());
-            if let Some(clip) = clip.as_ref()
-                && let Err(msg) = mixer::clip_chain(clip, mixer_state.as_ref(), &mut params)
-            {
-                if let Some(c) = curve {
-                    let _ = engine.destroy_attenuation_curve(c);
+            let (sounds, curve) = match register_clips(
+                engine,
+                &mut res.params,
+                mixer_state.as_ref(),
+                &[buffer],
+                looping,
+                target_bus,
+                clip.as_ref(),
+            ) {
+                Ok(r) => r,
+                Err(msg) => {
+                    let _ = reply.send(PlayReply::ClipInvalid(msg));
+                    return;
                 }
-                let _ = reply.send(PlayReply::ClipInvalid(msg));
-                return;
-            }
-            let Some(sound) = engine.register_clip(&params) else {
+            };
+            let Some(&Some(sound)) = sounds.first() else {
                 if let Some(c) = curve {
                     let _ = engine.destroy_attenuation_curve(c);
                 }
@@ -552,7 +633,7 @@ fn handle(
                 Some(voice) => {
                     res.play_clips.insert(voice, (sound, curve));
                 }
-                None => release_clip(engine, sound, curve),
+                None => release_clips(engine, [sound], curve),
             }
             let _ = reply.send(PlayReply::Source(handle));
         }
@@ -562,24 +643,43 @@ fn handle(
         EngineRequest::StopAll { reply } => {
             let _ = reply.send(engine.stop_all());
         }
-        EngineRequest::CreateContainer { children, reply } => {
-            // 子のバッファごとに既定の Clip を登録し、それを子に持つ Random Container を作る。
-            let params: Vec<_> = children
-                .iter()
-                .map(|&b| nezia_core::ClipParams::new(b))
-                .collect();
-            let clips: Option<Vec<SoundId>> = engine.register_clips(&params).into_iter().collect();
-            let container = clips.as_ref().and_then(|c| {
-                let id = engine.register_random(c)?;
-                res.containers.insert(id, c.clone());
-                Some(id)
-            });
-            if container.is_none() {
-                for c in clips.into_iter().flatten() {
-                    let _ = engine.unregister_sound(c);
+        EngineRequest::CreateContainer {
+            children,
+            clip,
+            reply,
+        } => {
+            // 子のバッファごとに Clip を登録し、それを子に持つ Random Container を作る。
+            // ループと出力バスは、再生のたびに上書きする。
+            let registered = register_clips(
+                engine,
+                &mut res.params,
+                mixer_state.as_ref(),
+                &children,
+                false,
+                master,
+                clip.as_ref(),
+            );
+            let _ = reply.send(registered.map(|(sounds, curve)| {
+                let clips: Vec<SoundId> = sounds.iter().flatten().copied().collect();
+                let container = (clips.len() == sounds.len())
+                    .then(|| engine.register_random(&clips))
+                    .flatten();
+                match container {
+                    Some(id) => {
+                        res.containers.insert(id, (clips, curve));
+                    }
+                    None => release_clips(engine, clips, curve),
                 }
-            }
-            let _ = reply.send(container);
+                container
+            }));
+        }
+        EngineRequest::SetGameParams { values, reply } => {
+            let undefined = values
+                .into_iter()
+                .filter(|v| !res.params.set(engine, &v.name, v.value))
+                .map(|v| v.name)
+                .collect();
+            let _ = reply.send(undefined);
         }
         EngineRequest::PlayContainer {
             container,
@@ -618,11 +718,9 @@ fn handle(
         }
         EngineRequest::DestroyContainer { container, reply } => {
             let ok = match res.containers.remove(&container) {
-                Some(children) => {
+                Some((children, curve)) => {
                     let ok = engine.unregister_sound(container);
-                    for c in children {
-                        let _ = engine.unregister_sound(c);
-                    }
+                    release_clips(engine, children, curve);
                     ok
                 }
                 None => false,
@@ -634,7 +732,7 @@ fn handle(
             if let Some(prev) = mixer_state.take() {
                 mixer::destroy_mixer(engine, prev);
             }
-            let result = match mixer::build_mixer(engine, &def) {
+            let result = match mixer::build_mixer(engine, &mut res.params, &def) {
                 Ok(state) => {
                     let buses = state.named_buses().to_vec();
                     *mixer_state = Some(state);
@@ -643,6 +741,255 @@ fn handle(
                 Err(msg) => Err(msg),
             };
             let _ = reply.send(result);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! 出力を録って確かめる。オーディオデバイスが無ければ飛ばす。
+
+    use super::*;
+    use crate::proto::v1::{
+        BusDef, EffectDef, EffectParamLink, GameParamDef, GameParamLink, GameParamTarget,
+        LowPassParams, effect_def,
+    };
+
+    struct Rig {
+        engine: SoundEngine,
+        master: EntityId,
+        mixer: Option<MixerState>,
+        res: Resources,
+        capture: nezia_core::CaptureReader,
+        buffer: BufferId,
+    }
+
+    impl Rig {
+        fn new() -> Option<Self> {
+            let Ok(mut engine) = SoundEngine::with_config(authoring_config()) else {
+                eprintln!("no audio device available; skipping");
+                return None;
+            };
+            let capture = engine.enable_master_capture().unwrap();
+            // 振幅 0.1 の 1 kHz。
+            let rate = capture.sample_rate();
+            let sine: Vec<f32> = (0..rate)
+                .map(|i| (i as f32 * 1000.0 * std::f32::consts::TAU / rate as f32).sin() * 0.1)
+                .collect();
+            let buffer = engine.load_from_pcm(&sine, 1, rate);
+            Some(Self {
+                master: engine.master_bus(),
+                engine,
+                mixer: None,
+                res: Resources::default(),
+                capture,
+                buffer,
+            })
+        }
+
+        fn request<T>(&mut self, req: impl FnOnce(oneshot::Sender<T>) -> EngineRequest) -> T {
+            let (reply, mut rx) = oneshot::channel();
+            handle(
+                &mut self.engine,
+                self.master,
+                &mut self.mixer,
+                &mut self.res,
+                req(reply),
+            );
+            rx.try_recv().unwrap()
+        }
+
+        fn play(&mut self, bus: Option<&str>, clip: Option<ClipParams>) -> PlayReply {
+            let (buffer, bus) = (self.buffer, bus.map(Into::into));
+            self.request(|reply| EngineRequest::Play {
+                buffer,
+                volume: 1.0,
+                pitch: 1.0,
+                looping: true,
+                bus,
+                clip,
+                reply,
+            })
+        }
+
+        fn set(&mut self, name: &str, value: f32) -> Vec<String> {
+            let values = vec![GameParamValue {
+                name: name.into(),
+                value,
+            }];
+            self.request(|reply| EngineRequest::SetGameParams { values, reply })
+        }
+
+        fn load(&mut self, buses: Vec<BusDef>) -> Result<(), String> {
+            let def = MixerDef {
+                buses,
+                sends: vec![],
+            };
+            self.request(|reply| EngineRequest::LoadMixer { def, reply })
+                .map(|_| ())
+        }
+
+        fn stop(&mut self) {
+            assert!(self.request(|reply| EngineRequest::StopAll { reply }));
+        }
+
+        /// 変更が出力に届くのを待ってから、0.1 秒のピークを測る。
+        fn peak(&mut self) -> f32 {
+            let mut data = vec![0.0; 1 << 16];
+            let mut last = 0.0;
+            for ms in [250, 100] {
+                for _ in 0..ms / 10 {
+                    self.engine.poll_notifications(|_| {});
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let n = self.capture.read_interleaved(&mut data);
+                last = data[..n].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            }
+            last
+        }
+
+        #[track_caller]
+        fn expect(&mut self, want: f32) {
+            let got = self.peak();
+            assert!((got - want).abs() < want * 0.1, "{got} != {want}");
+        }
+    }
+
+    fn def(name: &str, max: f32) -> Option<GameParamDef> {
+        Some(GameParamDef {
+            name: name.into(),
+            max,
+            ..Default::default()
+        })
+    }
+
+    /// 0 で -20 dB、`max` で 0 dB。
+    fn fade(name: &str, max: f32) -> GameParamLink {
+        GameParamLink {
+            param: def(name, max),
+            target: GameParamTarget::Volume as i32,
+            curve: vec![-20.0, 0.0],
+        }
+    }
+
+    fn clip(params: Vec<GameParamLink>) -> Option<ClipParams> {
+        Some(ClipParams {
+            params,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn clip_and_container_follow_the_value() {
+        let Some(mut r) = Rig::new() else { return };
+        assert_eq!(r.set("rpm", 50.0), ["rpm"], "まだ定義されていない");
+        assert!(matches!(
+            r.play(None, clip(vec![fade("RPM", 100.0)])),
+            PlayReply::Source(Some(_))
+        ));
+        let half = r.peak(); // 先に書いた値 (50) から鳴り始める
+        assert!(half > 0.01);
+        assert!(r.set("Rpm", 0.0).is_empty(), "大文字小文字は区別しない");
+        r.expect(half * 0.316);
+        assert!(r.set("rpm", 100.0).is_empty());
+        r.expect(half / 0.316);
+
+        // 範囲を変えても、書いた値は残る。
+        r.stop();
+        let _ = r.play(None, clip(vec![fade("rpm", 200.0)]));
+        r.expect(half);
+
+        r.stop();
+        let (children, bus) = (vec![r.buffer; 2], None);
+        let container = r
+            .request(|reply| EngineRequest::CreateContainer {
+                children,
+                clip: clip(vec![fade("rpm", 200.0)]),
+                reply,
+            })
+            .unwrap()
+            .unwrap();
+        let _ = r.request(|reply| EngineRequest::PlayContainer {
+            container,
+            volume: 1.0,
+            pitch: 1.0,
+            looping: true,
+            bus,
+            reply,
+        });
+        r.expect(half);
+        assert!(r.set("rpm", 200.0).is_empty());
+        r.expect(half / 0.316);
+        assert!(r.request(|reply| EngineRequest::DestroyContainer { container, reply }));
+    }
+
+    #[test]
+    fn mixer_follows_the_value() {
+        let Some(mut r) = Rig::new() else { return };
+        let bus = |gain_link, cutoff: Vec<f32>| BusDef {
+            name: "BGM".into(),
+            gain: 1.0,
+            params: vec![gain_link],
+            effects: vec![EffectDef {
+                enabled: true,
+                params: Some(effect_def::Params::LowPass(LowPassParams {
+                    cutoff: 20_000.0,
+                    q: 0.7,
+                })),
+                links: vec![EffectParamLink {
+                    param: def("muffle", 1.0),
+                    effect_param: 0,
+                    curve: cutoff,
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        // 何度ロードし直しても、つなぎ (全体で 64 件まで) がたまらない。
+        for _ in 0..70 {
+            r.load(vec![bus(fade("danger", 1.0), vec![20_000.0, 20.0])])
+                .unwrap();
+        }
+        let _ = r.play(Some("BGM"), None);
+        let low = r.peak();
+        assert!(low > 0.001);
+        assert!(r.set("danger", 1.0).is_empty());
+        r.expect(low * 10.0);
+        assert!(r.set("muffle", 1.0).is_empty());
+        assert!(r.peak() < low);
+
+        let mut pitch = fade("danger", 1.0);
+        pitch.target = GameParamTarget::Pitch as i32;
+        let mut twice = bus(fade("danger", 1.0), vec![0.0]);
+        let link = twice.effects[0].links[0].clone();
+        twice.effects[0].links.push(link);
+        for bad in [
+            bus(pitch, vec![0.0]),
+            bus(fade("danger", 1.0), vec![]),
+            twice,
+        ] {
+            assert!(r.load(vec![bad]).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_clip_params_are_rejected() {
+        let Some(mut r) = Rig::new() else { return };
+        let mut no_def = fade("a", 1.0);
+        no_def.param = None;
+        let mut no_curve = fade("a", 1.0);
+        no_curve.curve.clear();
+        let mut bad_target = fade("a", 1.0);
+        bad_target.target = 9;
+        for bad in [
+            vec![no_def],
+            vec![no_curve],
+            vec![bad_target],
+            vec![fade("", 1.0)],
+            vec![fade("a", 0.0)],
+            vec![fade("a", 1.0); 5],
+        ] {
+            assert!(matches!(r.play(None, clip(bad)), PlayReply::ClipInvalid(_)));
         }
     }
 }

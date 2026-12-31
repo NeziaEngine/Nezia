@@ -21,8 +21,8 @@ use crate::proto::v1::{
     ContainerHandle as ProtoContainerHandle, CreateContainerRequest, CreateContainerResponse,
     DestroyContainerRequest, DestroyContainerResponse, LoadBufferRequest, LoadBufferResponse,
     LoadMixerRequest, LoadMixerResponse, NamedBus, PingRequest, PingResponse, PlayContainerRequest,
-    PlayRequest, PlayResponse, PlayingHandle, StopAllRequest, StopAllResponse, StopRequest,
-    StopResponse, SubscribeNotificationsRequest,
+    PlayRequest, PlayResponse, PlayingHandle, SetGameParamsRequest, SetGameParamsResponse,
+    StopAllRequest, StopAllResponse, StopRequest, StopResponse, SubscribeNotificationsRequest,
 };
 
 pub struct PreviewService {
@@ -361,7 +361,7 @@ impl PreviewDaemon for PreviewService {
             req.children.iter().map(from_proto_buffer).collect();
         match self
             .engine
-            .create_container(children)
+            .create_container(children, req.clip)
             .await
             .map_err(map_engine_error)?
         {
@@ -430,6 +430,24 @@ impl PreviewDaemon for PreviewService {
             .await
             .map_err(map_engine_error)?;
         Ok(Response::new(DestroyContainerResponse { destroyed }))
+    }
+
+    async fn set_game_params(
+        &self,
+        request: Request<SetGameParamsRequest>,
+    ) -> Result<Response<SetGameParamsResponse>, Status> {
+        let values = request.into_inner().values;
+        if values.iter().any(|v| v.name.is_empty() || v.value.is_nan()) {
+            return Err(Status::invalid_argument(
+                "each value needs a name and a number",
+            ));
+        }
+        let undefined = self
+            .engine
+            .set_game_params(values)
+            .await
+            .map_err(map_engine_error)?;
+        Ok(Response::new(SetGameParamsResponse { undefined }))
     }
 
     type SubscribeNotificationsStream =

@@ -17,6 +17,7 @@ type mixerDaemon struct {
 	fakeDaemon
 	lastMixer         *neziav1.MixerDef
 	lastChildren      []*neziav1.BufferId
+	lastContainerClip *neziav1.ClipParams
 	lastContainerPlay *neziav1.PlayContainerRequest
 }
 
@@ -104,7 +105,9 @@ const clipJSON = `{
               "rolloff": 1.0, "dopplerLevel": 0.5},
   "effects": [{"position": "CHAIN_POSITION_PRE", "enabled": true,
                "highPass": {"cutoff": 300, "q": 0.7}}],
-  "sends": [{"targetBus": "ReverbBus", "position": "CHAIN_POSITION_POST", "gain": 0.4}]
+  "sends": [{"targetBus": "ReverbBus", "position": "CHAIN_POSITION_POST", "gain": 0.4}],
+  "params": [{"param": {"name": "rpm", "min": 0, "max": 8000, "riseSeconds": 0.1},
+              "target": "GAME_PARAM_TARGET_PITCH", "curve": [-5, 7]}]
 }`
 
 func TestPlayForwardsClipParams(t *testing.T) {
@@ -128,6 +131,10 @@ func TestPlayForwardsClipParams(t *testing.T) {
 	if clip.GetEffects()[0].GetHighPass().GetCutoff() != 300 {
 		t.Errorf("effects=%v", clip.GetEffects())
 	}
+	if p := clip.GetParams()[0]; p.GetParam().GetName() != "rpm" || p.GetParam().GetMax() != 8000 ||
+		p.GetTarget() != neziav1.GameParamTarget_GAME_PARAM_TARGET_PITCH || len(p.GetCurve()) != 2 {
+		t.Errorf("params=%v", clip.GetParams())
+	}
 	if clip.GetSends()[0].GetTargetBus() != "ReverbBus" {
 		t.Errorf("sends=%v", clip.GetSends())
 	}
@@ -138,6 +145,7 @@ func (m *mixerDaemon) CreateContainer(
 	req *neziav1.CreateContainerRequest,
 ) (*neziav1.CreateContainerResponse, error) {
 	m.lastChildren = req.GetChildren()
+	m.lastContainerClip = req.GetClip()
 	return &neziav1.CreateContainerResponse{
 		Container: &neziav1.ContainerHandle{Index: 7, Generation: 2},
 	}, nil

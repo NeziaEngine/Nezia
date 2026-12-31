@@ -128,6 +128,7 @@ nezia-cli batch                                 # stdin 常駐モード
 nezia-cli schema                                # 全コマンド仕様の機械可読出力
 nezia-cli subscribe [--kinds a,b]               # (Tier 2) 通知 JSONL ストリーム
 nezia-cli mixer load <path> / bus list          # (Tier 2)
+nezia-cli param set <name> <value> [...]        # ゲームパラメータの値 (鳴っている音にすぐ効く)
 ```
 
 - RPC への写像は薄く保ち、cli 独自のロジック (リトライ・キャッシュ等) は持たない。

@@ -39,6 +39,7 @@ const (
 	PreviewDaemon_PlayContainer_FullMethodName          = "/nezia.v1.PreviewDaemon/PlayContainer"
 	PreviewDaemon_DestroyContainer_FullMethodName       = "/nezia.v1.PreviewDaemon/DestroyContainer"
 	PreviewDaemon_ComputePeaks_FullMethodName           = "/nezia.v1.PreviewDaemon/ComputePeaks"
+	PreviewDaemon_SetGameParams_FullMethodName          = "/nezia.v1.PreviewDaemon/SetGameParams"
 	PreviewDaemon_SubscribeNotifications_FullMethodName = "/nezia.v1.PreviewDaemon/SubscribeNotifications"
 )
 
@@ -73,6 +74,9 @@ type PreviewDaemonClient interface {
 	// bins 個の等幅ビンごとの max |sample| (全 ch 混合、[0,1]) を返す。
 	// エンジン (再生系) には触れず、ハンドラ内のブロッキングタスクで完結する。
 	ComputePeaks(ctx context.Context, in *ComputePeaksRequest, opts ...grpc.CallOption) (*ComputePeaksResponse, error)
+	// ゲームパラメータの値を書く。鳴っている音とミキサーにすぐ効く。
+	// 値は名前ごとに 1 つで、LoadMixer や Play より先に書いてもよい (定義が届いたときに使う)。
+	SetGameParams(ctx context.Context, in *SetGameParamsRequest, opts ...grpc.CallOption) (*SetGameParamsResponse, error)
 	// エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
 	// push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
 	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
@@ -188,6 +192,16 @@ func (c *previewDaemonClient) ComputePeaks(ctx context.Context, in *ComputePeaks
 	return out, nil
 }
 
+func (c *previewDaemonClient) SetGameParams(ctx context.Context, in *SetGameParamsRequest, opts ...grpc.CallOption) (*SetGameParamsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetGameParamsResponse)
+	err := c.cc.Invoke(ctx, PreviewDaemon_SetGameParams_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *previewDaemonClient) SubscribeNotifications(ctx context.Context, in *SubscribeNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Notification], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &PreviewDaemon_ServiceDesc.Streams[0], PreviewDaemon_SubscribeNotifications_FullMethodName, cOpts...)
@@ -238,6 +252,9 @@ type PreviewDaemonServer interface {
 	// bins 個の等幅ビンごとの max |sample| (全 ch 混合、[0,1]) を返す。
 	// エンジン (再生系) には触れず、ハンドラ内のブロッキングタスクで完結する。
 	ComputePeaks(context.Context, *ComputePeaksRequest) (*ComputePeaksResponse, error)
+	// ゲームパラメータの値を書く。鳴っている音とミキサーにすぐ効く。
+	// 値は名前ごとに 1 つで、LoadMixer や Play より先に書いてもよい (定義が届いたときに使う)。
+	SetGameParams(context.Context, *SetGameParamsRequest) (*SetGameParamsResponse, error)
 	// エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
 	// push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
 	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
@@ -282,6 +299,9 @@ func (UnimplementedPreviewDaemonServer) DestroyContainer(context.Context, *Destr
 }
 func (UnimplementedPreviewDaemonServer) ComputePeaks(context.Context, *ComputePeaksRequest) (*ComputePeaksResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ComputePeaks not implemented")
+}
+func (UnimplementedPreviewDaemonServer) SetGameParams(context.Context, *SetGameParamsRequest) (*SetGameParamsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetGameParams not implemented")
 }
 func (UnimplementedPreviewDaemonServer) SubscribeNotifications(*SubscribeNotificationsRequest, grpc.ServerStreamingServer[Notification]) error {
 	return status.Errorf(codes.Unimplemented, "method SubscribeNotifications not implemented")
@@ -487,6 +507,24 @@ func _PreviewDaemon_ComputePeaks_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PreviewDaemon_SetGameParams_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetGameParamsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PreviewDaemonServer).SetGameParams(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PreviewDaemon_SetGameParams_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PreviewDaemonServer).SetGameParams(ctx, req.(*SetGameParamsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PreviewDaemon_SubscribeNotifications_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(SubscribeNotificationsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -544,6 +582,10 @@ var PreviewDaemon_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ComputePeaks",
 			Handler:    _PreviewDaemon_ComputePeaks_Handler,
+		},
+		{
+			MethodName: "SetGameParams",
+			Handler:    _PreviewDaemon_SetGameParams_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
