@@ -374,6 +374,8 @@ pub fn encode_adpcm(bytes: &[u8], max_layer: AdpcmLayer) -> Result<Vec<u8>, _>  
 - **2 重持ちはしない。** import したバイト列は、クリップに付属する隠れた `TextAsset` で持ち、ビルドでは
   ネイティブ側へコピーした時点で `Resources.UnloadAsset` で解放する。Editor ではプレイのたびに
   エンジンを作り直すので残す。`TextAsset` をバイト列から作れる Unity 6 (6000.0) 以降が必要。
+  `CreateFromBytes` で渡された `byte[]` も、ビルドでは読み込んだ後に参照を手放す。空いた分は C# のヒープで
+  使い回されるが、下の表のとおり、広がったヒープは OS に戻らない。
 
   比べた方式 (ダミーデータ 26 個・計 22.2 MB、IL2CPP / macOS、読み込みによる増分)。
 
