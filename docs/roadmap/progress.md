@@ -178,8 +178,8 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
    手順 3 (C ABI と名前での指定)、手順 4 (Unity)、手順 5 (試聴) まで済み。
    音量や、音量を決めるエフェクトのパラメータを動かしたときの段差のノイズも直した。
 16. **意図マクロ** (柱2、M3 の最後の項目、[設計](../design/authoring/intent-macro.md)) — 編集のときに、意図と強さから
-   エフェクトの設定を作る。手順 1 (`authoring-core`、daemon、`nezia-cli macro`) まで済み。
-   残りは数値の調整と Unity の画面。
+   エフェクトの設定を作る。`authoring-core`、`nezia-cli macro`、Unity の Macros 欄まで済み。
+   残りは、聴いて数値を決めること。
 17. **非同期ロード** (M2 の残り) — 音声の読み込みでメインスレッドを止めない。
 
 **優先度の低い候補**: ADPCM の層の自動ロード (2026-12-30 に 0.4.x の必須から外した。
