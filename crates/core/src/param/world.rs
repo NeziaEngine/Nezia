@@ -162,9 +162,9 @@ impl ParamWorld {
                 self.retiring_params.put(index.into(), true);
                 self.retiring += 1;
             }
-            ParamCommand::RetireCurve { index } => {
-                self.retiring_curves.put(index.into(), true);
-                self.retiring += 1;
+            ParamCommand::RetireCurves { word, mask } => {
+                self.retiring_curves.0[usize::from(word)] |= mask;
+                self.retiring += mask.count_ones() as usize;
             }
             ParamCommand::Attach {
                 value,
@@ -387,24 +387,19 @@ impl ParamWorld {
 
     /// 返す途中の番号のうち、鳴っている音が使い終わったものを返す。
     fn retire(&mut self) {
-        // 使っているものを消して、残りを返す。
+        // 使っているものを残して、ほかを返す。一度に大量に届くので、つなぎを見るのは 1 回にする。
+        let mut in_use = [0u64; MAX_PARAM_CURVES.div_ceil(64)];
+        for l in self.links.iter().flatten().filter(|l| !l.is_none()) {
+            in_use[usize::from(l.curve) / 64] |= 1 << (l.curve % 64);
+        }
         let mut curves_left = 0;
-        for w in 0..self.retiring_curves.0.len() {
-            let mut m = self.retiring_curves.0[w];
-            if m == 0 {
+        for (w, (m, used)) in self.retiring_curves.0.iter_mut().zip(in_use).enumerate() {
+            if *m == 0 {
                 continue;
             }
-            let in_word = self
-                .links
-                .iter()
-                .flatten()
-                .filter(|l| !l.is_none() && usize::from(l.curve) / 64 == w)
-                .fold(0, |acc, l| acc | 1u64 << (l.curve % 64));
-            let done = m & !in_word;
-            self.retiring_curves.0[w] = m & in_word;
-            curves_left += (m & in_word).count_ones() as usize;
-            m = done;
-            mark_all(&self.shared.released_curves, w, m);
+            mark_all(&self.shared.released_curves, w, *m & !used);
+            *m &= used;
+            curves_left += m.count_ones() as usize;
         }
         let mut params_left = 0;
         for p in 0..self.rules.len() {

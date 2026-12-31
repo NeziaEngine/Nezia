@@ -596,6 +596,38 @@ fn numbers_are_reused_only_after_the_last_use() {
     }
 }
 
+/// つなぎを持つ Clip を一度に大量に外しても、直後の再生は次のコールバックで始まる。
+#[test]
+fn retiring_many_curves_does_not_delay_the_next_sound() {
+    let mut r = Rig::new();
+    let p = r.param(1.0, 0.0);
+    let next = r.clip(&[]);
+    let buf = r.core.load_from_pcm(&[0.5], 1, RATE as u32);
+    for _ in 0..2 {
+        let clips: Vec<_> = (0..1000)
+            .map(|_| {
+                let l = r.link(p, GameParamTarget::Volume, &FADE);
+                let mut c = ClipParams::new(buf);
+                assert!(c.add_param(l));
+                let c = r.core.register_clip(&c).unwrap();
+                assert!(r.core.destroy_game_param_curve(l.curve));
+                c
+            })
+            .collect();
+        r.run(2);
+        for c in clips {
+            assert!(r.core.unregister_sound(c));
+        }
+        r.play(next);
+        near(r.level(), 0.5);
+        r.stop();
+    }
+    // 番号はすべて返っている (2 周目も同じ番号で足りる)。
+    for _ in 0..1000 {
+        assert!(r.curve(GameParamTarget::Volume, &FADE).index < 1000);
+    }
+}
+
 /// 名前は登録中の値だけを指す。解除すれば、鳴っている音が残っていても別の値に付け直せる。
 #[test]
 fn names_point_to_registered_values() {

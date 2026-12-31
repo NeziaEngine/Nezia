@@ -211,6 +211,10 @@ impl EngineCore {
         drop(next_command);
         self.control.frame = frame;
         self.control.commands = commands;
+        // 3. 使い終わったカーブを返す。この前に積まれた再生とつなぎの解除を、すべて送った後にする。
+        for cmd in self.params.take_retiring_curves() {
+            self.emit(Command::Param(cmd));
+        }
     }
 
     fn resolve(&mut self, req: Request) {
