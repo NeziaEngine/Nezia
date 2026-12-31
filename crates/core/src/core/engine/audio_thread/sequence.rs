@@ -424,6 +424,7 @@ impl AudioThread {
             effect_worlds: &mut self.effect_worlds,
             mono_scratch: &mut self.mono_scratch,
             adpcm: &mut self.adpcm,
+            batch: None,
             bus_mix_buffer: self.bus_world.mix_buffer_mut(),
             bus_stride: crate::bus::MAX_MIX_BUFFER_SIZE,
             device_channels: self.device_channels,

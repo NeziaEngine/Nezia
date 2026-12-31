@@ -86,6 +86,13 @@ pub(crate) struct VoiceLpf<'a> {
 }
 
 impl VoiceLpf<'_> {
+    /// ボイスをまたいでまとめて処理するときに渡す。(状態, `frames` フレームの間の係数)。
+    /// 処理したあとの状態は `FilteredVoiceWorld::store_lpf` で戻す。
+    pub(crate) fn hand_over(self, frames: usize) -> (f32, Ramp) {
+        let from = std::mem::replace(self.applied, self.coef);
+        (*self.state, Ramp::new(from, self.coef, frames))
+    }
+
     /// モノラルの信号にかける。係数を急に変えると波形が跳ねるので、前のコールバックの終わりの値から
     /// 直線で動かす。
     pub(crate) fn process(&mut self, samples: &mut [f32]) {
@@ -118,9 +125,15 @@ impl VoiceLpf<'_> {
                 *s = y;
             }
         }
-        // 無音が続くと非正規化数まで減り続けて遅くなるので、聞こえない値は 0 にする。
-        *self.state = if y.abs() < 1e-15 { 0.0 } else { y };
+        *self.state = settle(y);
     }
+}
+
+/// 次のコールバックへ持ち越す状態。無音が続くと非正規化数まで減り続けて遅くなるので、聞こえない
+/// 値は 0 にする。
+#[inline]
+pub(crate) fn settle(y: f32) -> f32 {
+    if y.abs() < 1e-15 { 0.0 } else { y }
 }
 
 /// `FilteredVoiceWorld::voices` の印: ゲームパラメータのカーブでもこもる。
@@ -325,6 +338,14 @@ impl FilteredVoiceWorld {
             applied,
             coef,
         })
+    }
+
+    /// まとめて処理したあとの LPF の状態を戻す。
+    #[inline]
+    pub(super) fn store_lpf(&mut self, dense: usize, state: f32) {
+        if let Some(row) = self.row_of(dense) {
+            self.states[row] = state;
+        }
     }
 
     /// 鳴らさなかった (仮想化された) ボイスの LPF を、最初の状態に戻す。

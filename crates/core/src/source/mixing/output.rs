@@ -15,6 +15,8 @@ pub(super) struct VoiceOutput<'a> {
     pub gains: StereoRamp,
     pub chain: &'a [EffectId],
     pub lpf: Option<VoiceLpf<'a>>,
+    /// `mono` に書くところまでにする。LPF とバスへの加算は、あとでまとめて行う (`VoiceBatch`)。
+    pub deferred: bool,
     pub sends: &'a [SendOutput],
     pub mono: &'a mut [f32],
     pub effect_world: &'a mut EffectWorld,
@@ -25,12 +27,15 @@ impl VoiceOutput<'_> {
     /// エフェクト・Send・内蔵 LPF のどれかがあれば、モノラルにしてから通す。
     /// どれも無い最速経路では、バスへ直接書く。
     pub(super) fn needs_mono(&self) -> bool {
-        (!self.chain.is_empty() || !self.sends.is_empty() || self.lpf.is_some())
+        (self.deferred || !self.chain.is_empty() || !self.sends.is_empty() || self.lpf.is_some())
             && self.frames <= self.mono.len()
     }
 
     /// `mono[..frames]` にエフェクトと LPF を適用し、バスと Send に足す。
     pub(super) fn finish_mono(&mut self) {
+        if self.deferred {
+            return;
+        }
         let mono = &mut self.mono[..self.frames];
         if !self.chain.is_empty() {
             EffectSystem::apply_chain(self.effect_world, self.effect_worlds, self.chain, mono, 1);

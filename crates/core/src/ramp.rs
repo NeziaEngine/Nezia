@@ -46,6 +46,12 @@ impl Ramp {
         self.start + self.step * (n as f32 + 1.0)
     }
 
+    /// (始まりの値, 1 フレームで動く量)。`n` 番目のフレームの値は `始まり + 動く量 * (n + 1)`。
+    #[inline]
+    pub(crate) fn parts(self) -> (f32, f32) {
+        (self.start, self.step)
+    }
+
     /// 動かないときの値。
     #[inline]
     pub(crate) fn value(self) -> f32 {
@@ -84,6 +90,15 @@ impl StereoRamp {
     #[inline]
     pub(crate) fn flat(left: f32, right: f32) -> Self {
         Self::new(Ramp::flat(left), Ramp::flat(right))
+    }
+
+    /// [左, 右]。
+    #[inline]
+    pub(crate) fn channels(&self) -> [Ramp; 2] {
+        std::array::from_fn(|i| Ramp {
+            start: self.start[i],
+            step: self.step[i],
+        })
     }
 
     #[inline]

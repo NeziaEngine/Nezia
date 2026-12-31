@@ -513,6 +513,7 @@ mod tests {
                 },
                 chain: &[],
                 lpf: None,
+                deferred: false,
                 sends: if send { &sends } else { &[] },
                 mono: &mut vec![9.0; frames],
                 effect_world: &mut world,
