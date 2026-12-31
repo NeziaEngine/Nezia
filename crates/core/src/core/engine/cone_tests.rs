@@ -135,10 +135,12 @@ fn gain_follows_the_facing_direction() {
     r.play(c);
     assert_level(&r.render(BLOCK), 0.5 * CENTER);
     r.face(AWAY);
+    r.render(BLOCK); // 動いている途中
     assert_level(&r.render(BLOCK), 0.5 * CENTER * 0.2);
     // cos が内角 (30 度) と外角 (90 度) の中間なら、音量も中間。
     let cos = 30f32.to_radians().cos() * 0.5;
     r.face([(1.0 - cos * cos).sqrt(), 0.0, -cos]);
+    r.render(BLOCK);
     assert_level(&r.render(BLOCK), 0.5 * CENTER * 0.6);
 
     // 2D に切り替えると、コーンも効かない。

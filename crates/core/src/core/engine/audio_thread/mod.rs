@@ -556,6 +556,8 @@ impl AudioThread {
             );
         }
 
+        self.source_world.gains.finish();
+
         // ボイスの状態 (鳴り始め・仮想化・ループ回数) を公開する。despawn より前に行う
         // (このコールバックで鳴って終わったボイスも、鳴り始めとループ回数を残す)。
         self.publish_voice_state();

@@ -18,6 +18,7 @@ mod metrics;
 mod notification;
 mod param;
 mod published;
+mod ramp;
 #[cfg(test)]
 mod rt_check;
 mod sequence;

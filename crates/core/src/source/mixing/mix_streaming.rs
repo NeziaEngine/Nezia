@@ -154,13 +154,14 @@ pub(super) fn mix_streaming(
     }
 
     // 最速経路 (Pre-Spatial chain なし)。
-    let (left_gain, right_gain) = (out.left_gain, out.right_gain);
+    let mut gains = out.gains.walk(0, 1.0);
     let frames = out.bus.chunks_mut(out.device_channels).take(produced);
     for (n, frame) in frames.enumerate() {
         let position = reader.position(n);
         let idx0 = position as usize;
         let frac = position - idx0 as f32;
         let idx1 = (idx0 + 1).min(win_frames - 1);
+        let [left_gain, right_gain] = gains.next().get();
         for (ch, out) in frame.iter_mut().enumerate() {
             let src_ch = ch % src_channels;
             let s0 = window[idx0 * src_channels + src_ch];
