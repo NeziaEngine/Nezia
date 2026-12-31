@@ -5,7 +5,7 @@
 use crate::config::EngineConfig;
 use crate::event::{EventAction, PlayingId};
 use crate::notification::Notification;
-use crate::sound_object::{ClipParams, SoundId};
+use crate::sound_object::{ClipParams, SequenceJoin, SequenceParams, SoundId};
 
 use super::EngineCore;
 use super::audio_thread::AudioThread;
@@ -116,4 +116,115 @@ fn late_stop_does_not_cancel_timed_actions_of_the_next_playing() {
         "{:?}",
         r.notes
     );
+}
+
+/// 音源を解放された音が残らないこと。Addressables などで、鳴っているまま外されるとこうなる。
+#[test]
+fn unloading_a_buffer_ends_every_voice_that_uses_it() {
+    let mut r = Rig::new();
+    let g = r.core.global_emitter();
+    let buf = r.core.load_from_pcm(&[0.5; 48_000], 1, 48_000);
+    let mut p = ClipParams::new(buf);
+    let once = r.core.register_clip(&p).unwrap();
+    p.looping = true;
+    let looping = r.core.register_clip(&p).unwrap();
+    let sequence = r
+        .core
+        .register_sequence_continuous(
+            &[once, once],
+            &SequenceParams {
+                join: SequenceJoin::Gap(0.0),
+                looping: true,
+            },
+        )
+        .unwrap();
+    let mut all = Vec::new();
+    for sound in [once, looping, sequence] {
+        all.push(r.play(sound));
+        let paused = r.play(sound);
+        r.poll();
+        r.process();
+        assert!(r.core.pause_playing(paused));
+        all.push(paused);
+        // 予約したまま、まだ始まっていない音。
+        all.push(
+            r.core
+                .play_sound_at_frame(sound, g, 1 << 40, 1.0, 1.0)
+                .unwrap(),
+        );
+    }
+    r.poll();
+    r.process();
+    r.poll();
+    assert!(all.iter().all(|&p| r.core.is_playing_alive(p)));
+
+    assert!(r.core.unload(buf));
+    for _ in 0..3 {
+        r.process();
+        r.poll();
+    }
+    let left: Vec<_> = all.iter().map(|&p| r.core.is_playing_alive(p)).collect();
+    assert_eq!(left, vec![false; all.len()], "残った再生がある");
+    assert_eq!(r.core.active_source_count(), 0);
+}
+
+/// 空いた場所に次の音源が入っても、前の音源を使っていた音がそれを鳴らさないこと。
+#[test]
+fn a_voice_never_plays_the_buffer_that_reused_its_slot() {
+    let mut r = Rig::new();
+    let old = r.core.load_from_pcm(&[0.25; 48_000], 1, 48_000);
+    let mut p = ClipParams::new(old);
+    p.looping = true;
+    let sound = r.core.register_clip(&p).unwrap();
+    let playing = r.play(sound);
+    let paused = r.play(sound);
+    r.poll();
+    assert!(r.process() != 0.0);
+    assert!(r.core.pause_playing(paused));
+    r.poll();
+    r.process();
+
+    // サウンドスレッドが動く前に、同じ場所へ別の音源を読み込む。
+    assert!(r.core.unload(old));
+    let new = r.core.load_from_pcm(&[0.75; 48_000], 1, 48_000);
+    assert_eq!(new.index, old.index, "同じ場所が使い回される");
+    r.poll();
+    assert_eq!(r.process(), 0.0, "別の音源を鳴らしている");
+    r.poll();
+    assert!(!r.core.is_playing_alive(playing));
+    assert!(!r.core.is_playing_alive(paused));
+
+    // 新しい音源は、普通に鳴る。
+    let sound = r.core.register_clip(&ClipParams::new(new)).unwrap();
+    r.play(sound);
+    r.poll();
+    assert!(r.process() != 0.0);
+}
+
+/// 解放した音源を指したままの Clip を子に持つ Sequence も、別の音源を鳴らさないこと。
+#[test]
+fn a_sequence_skips_a_child_whose_slot_was_reused() {
+    let mut r = Rig::new();
+    let kept = r.core.load_from_pcm(&[0.25; 256], 1, 48_000);
+    let gone = r.core.load_from_pcm(&[0.5; 256], 1, 48_000);
+    let children = [kept, gone].map(|b| r.core.register_clip(&ClipParams::new(b)).unwrap());
+    let sequence = r
+        .core
+        .register_sequence_continuous(
+            &children,
+            &SequenceParams {
+                join: SequenceJoin::Gap(0.0),
+                looping: true,
+            },
+        )
+        .unwrap();
+    r.play(sequence);
+    r.poll();
+    assert!(r.core.unload(gone));
+    let new = r.core.load_from_pcm(&[-0.75; 256], 1, 48_000);
+    assert_eq!(new.index, gone.index);
+    for _ in 0..4 {
+        r.poll();
+        assert!(r.process() > 0.0, "別の音源を鳴らしている");
+    }
 }

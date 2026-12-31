@@ -234,12 +234,11 @@ pub(super) fn prepare(
     let mut used = 0;
     let mut row = start;
     while row < world.vol.len() {
-        let buffer_index = world.audio_buffer_index[row];
+        let key = world.audio_buffer[row];
         if !world.is_virtual[row]
             && let Some(span) = span(row)
             && !span.is_empty()
-            && let Some(buffer) = ctx.buffers.get(buffer_index as usize)
-            && let Some(buffer) = buffer.as_ref()
+            && let Some(buffer) = key.get(ctx.buffers)
             && let Some(data) = buffer.adpcm()
         {
             let advance = advance_of(world, ctx.spatial, row, buffer, ctx.device_sample_rate);
@@ -265,7 +264,7 @@ pub(super) fn prepare(
                 work.batch_voice[used..used + len].fill(work.prepared_len as u16);
                 work.prepared[work.prepared_len] = Prepared {
                     row,
-                    buffer: buffer_index,
+                    buffer: key.index(),
                     window,
                     at: used,
                     layers,

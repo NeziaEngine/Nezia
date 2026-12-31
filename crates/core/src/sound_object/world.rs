@@ -625,7 +625,7 @@ mod tests {
         let id = reg(&mut w, &[p])[0];
         let def = r.get(id.index).unwrap();
         assert_eq!(def.generation, id.generation);
-        assert_eq!(def.buffer_index, 5);
+        assert_eq!(def.buffer.index(), 5);
         assert_eq!(def.volume, 0.5);
         assert!(def.looping());
         assert_eq!(w.resolve(id).unwrap().buffer, buf(5));

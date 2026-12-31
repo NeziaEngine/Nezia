@@ -373,8 +373,7 @@ pub(crate) fn mix_voice(
     to: usize,
     gain: f32,
 ) -> MixOutcome {
-    let buf_idx = world.audio_buffer_index[source_i] as usize;
-    let Some(audio_buf) = ctx.buffers.get(buf_idx).and_then(|b| b.as_ref()) else {
+    let Some(audio_buf) = world.audio_buffer[source_i].get(ctx.buffers) else {
         // バッファが解放された。ボイスはここで終わり。
         return MixOutcome {
             end: Some(VoiceEnd {

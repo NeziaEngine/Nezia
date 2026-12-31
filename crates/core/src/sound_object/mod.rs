@@ -16,7 +16,7 @@ pub(crate) use table::{ChainTable, ChunkTableReader, ClipTable};
 pub(crate) use world::{Resolved, ResolvedClip, SoundObjectWorld};
 
 use crate::adpcm::AdpcmLayer;
-use crate::buffer_pool::BufferId;
+use crate::buffer_pool::{BufferId, BufferKey};
 use crate::bus::SendPosition;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
 use crate::entity::EntityId;
@@ -293,7 +293,7 @@ pub(crate) struct ClipDef {
     pub flags: u8,
     pub priority: u8,
     pub model: u8,
-    pub buffer_index: u32,
+    pub buffer: BufferKey,
     pub volume: f32,
     pub pitch: f32,
     pub output_bus: EntityId,
@@ -327,7 +327,7 @@ impl ClipDef {
         flags: 0,
         priority: 128,
         model: 0,
-        buffer_index: 0,
+        buffer: BufferKey::NONE,
         volume: 1.0,
         pitch: 1.0,
         output_bus: EntityId {
@@ -369,7 +369,7 @@ impl ClipDef {
             kind: CLIP_KIND_CLIP,
             flags,
             priority: p.priority,
-            buffer_index: p.buffer.index,
+            buffer: BufferKey::new(p.buffer),
             volume: p.volume,
             pitch: p.pitch,
             output_bus: p.output_bus.unwrap_or(master),

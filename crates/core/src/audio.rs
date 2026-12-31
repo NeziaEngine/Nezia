@@ -13,6 +13,7 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
 use crate::adpcm::{AdpcmData, AdpcmLayer, NZAD_MAGIC, NzadHeader};
+use crate::buffer_pool::BufferKey;
 use crate::streaming::StreamingState;
 
 /// メモリでの持ち方。
@@ -56,6 +57,8 @@ pub struct AudioBuffer {
     pub channels: u16,
     /// サンプルレート (Hz)。
     pub sample_rate: u32,
+    /// 置かれている場所と世代 (`buffer_pool::BufferKey`)。プールに置くときに書く。
+    pub(crate) key: BufferKey,
     inner: AudioBufferInner,
 }
 
@@ -151,6 +154,7 @@ impl AudioBuffer {
         Self {
             channels: data.channels(),
             sample_rate: data.sample_rate(),
+            key: BufferKey::default(),
             inner: AudioBufferInner::Adpcm(data),
         }
     }
@@ -207,6 +211,7 @@ impl AudioBuffer {
         Self {
             channels,
             sample_rate,
+            key: BufferKey::default(),
             inner: AudioBufferInner::Static(samples),
         }
     }
@@ -220,6 +225,7 @@ impl AudioBuffer {
         Self {
             channels,
             sample_rate,
+            key: BufferKey::default(),
             inner: AudioBufferInner::Streaming(state),
         }
     }

@@ -31,9 +31,13 @@ impl SourceLifecycleSystem {
         mut before_despawn: impl FnMut(&SourceWorld, usize),
     ) {
         for source_i in (0..world.vol.len()).rev() {
+            // 音源が解放されたボイスは、一時停止中・予約中でも残さない。Sequence は `run_sequences` が見る。
+            let buffer = world.audio_buffer[source_i].get(buffers);
+            let unloaded = buffer.is_none() && world.sequence[source_i].is_none();
             let natural_finish = match world.state[source_i] {
                 SourceState::Stopped => false,
                 SourceState::Finished => true,
+                _ if unloaded => true,
                 // Sequence の子の終わりは `run_sequences` が見る (次の子へつなぐ)。
                 SourceState::Playing if !world.sequence[source_i].is_none() => false,
                 // Phase 3-4: 予約再生中は発音前なので natural finish しない。
@@ -43,8 +47,7 @@ impl SourceLifecycleSystem {
                     if world.looping[source_i] {
                         false
                     } else {
-                        let buf_idx = world.audio_buffer_index[source_i] as usize;
-                        match buffers.get(buf_idx).and_then(|b| b.as_ref()) {
+                        match buffer {
                             Some(ab) => {
                                 if ab.is_streaming() {
                                     // streaming: worker の EOF + ring 空 (= read_available_frames == 0

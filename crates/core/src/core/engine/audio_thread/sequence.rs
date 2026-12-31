@@ -303,7 +303,14 @@ impl AudioThread {
             return Some(SourceState::Stopped);
         }
         if self.source_world.states()[cur] != SourceState::Playing {
-            return None; // 予約の開始前か、一時停止中。
+            // 予約の開始前か、一時停止中。鳴らせる子がもう無ければ、再開を待たずに終わる。
+            let playable = self
+                .source_world
+                .audio_buffer_at(cur)
+                .get(block.buffers)
+                .is_some()
+                || self.next_child(slot, st, block.buffers, false).is_some();
+            return (!playable).then_some(SourceState::Finished);
         }
         let stop = SourceMixingSystem::stop_at(&self.source_world, cur, block.clock, block.frames);
         if stop.done_before {
@@ -432,14 +439,14 @@ impl AudioThread {
 
     /// 静的バッファの行の、終わりまでの残り (バッファのフレーム数)。
     fn remaining(&self, row: usize, buffers: &[Option<Arc<AudioBuffer>>]) -> Option<f32> {
-        let b = buffer_of(buffers, self.source_world.audio_buffer_index_at(row))?;
+        let b = self.source_world.audio_buffer_at(row).get(buffers)?;
         (!b.is_streaming())
             .then(|| (b.frame_count() as f64 - self.source_world.sample_offsets()[row]) as f32)
     }
 
     /// 行が 1 出力フレームで進むバッファのフレーム数 (正のときだけ)。
     fn advance(&self, row: usize, buffers: &[Option<Arc<AudioBuffer>>]) -> Option<f32> {
-        let b = buffer_of(buffers, self.source_world.audio_buffer_index_at(row))?;
+        let b = self.source_world.audio_buffer_at(row).get(buffers)?;
         let adv = advance_of(
             &self.source_world,
             &self.spatial_world,
@@ -457,7 +464,10 @@ impl AudioThread {
 
     /// 終わったストリーミングの子を先頭へ戻しておく (次に鳴らすときのため)。
     fn rewind_stream(&self, row: usize, buffers: &[Option<Arc<AudioBuffer>>]) {
-        if let Some(s) = buffer_of(buffers, self.source_world.audio_buffer_index_at(row))
+        if let Some(s) = self
+            .source_world
+            .audio_buffer_at(row)
+            .get(buffers)
             .and_then(|b| b.streaming_state())
         {
             s.rewind.store(true, Ordering::Release);
@@ -478,7 +488,7 @@ impl AudioThread {
             return None;
         }
         let left = self.remaining(cur, block.buffers)?;
-        let buf = buffer_of(block.buffers, self.source_world.audio_buffer_index_at(cur))?;
+        let buf = self.source_world.audio_buffer_at(cur).get(block.buffers)?;
         let adv = self.advance(cur, block.buffers)?;
         if left <= 0.0 {
             return None;
@@ -489,7 +499,7 @@ impl AudioThread {
             return None;
         }
         let next = self.next_child(slot, st, block.buffers, false)?;
-        let next_buf = buffer_of(block.buffers, next.def.buffer_index)?;
+        let next_buf = next.def.buffer.get(block.buffers)?;
         if next_buf.is_streaming() {
             return None;
         }
@@ -537,7 +547,7 @@ impl AudioThread {
                 .clips
                 .get(child.slot())
                 .filter(|d| d.kind == CLIP_KIND_CLIP && child.matches(d.generation))?;
-            let buf = buffer_of(buffers, def.buffer_index)?;
+            let buf = def.buffer.get(buffers)?;
             if !buf.is_streaming() && buf.frame_count() == 0 {
                 return None;
             }
@@ -676,7 +686,7 @@ impl AudioThread {
             row,
             vol,
             pitch,
-            def.buffer_index,
+            def.buffer,
             bus,
             def.looping(),
             def.priority,
@@ -721,10 +731,6 @@ impl AudioThread {
             self.effect_worlds.flush_dirty(self.device_sample_rate);
         }
     }
-}
-
-fn buffer_of(buffers: &[Option<Arc<AudioBuffer>>], index: u32) -> Option<&AudioBuffer> {
-    buffers.get(index as usize)?.as_deref()
 }
 
 /// Playing の操作で変えた値 (優先度・距離減衰・Doppler・カーブ) を、次の子の定義にも当てる。

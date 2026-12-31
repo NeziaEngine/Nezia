@@ -86,9 +86,9 @@ pub(super) fn run_action(
                 {
                     continue;
                 }
-                let buf = ctx.source_world.audio_buffer_index_at(d) as usize;
+                let buf = ctx.source_world.audio_buffer_at(d);
                 // ストリーミングは再生位置をワーカが持つので、ここでは動かせない。
-                if let Some(b) = ctx.buffers.get(buf).and_then(|b| b.as_ref())
+                if let Some(b) = buf.get(ctx.buffers)
                     && !b.is_streaming()
                 {
                     let pos =

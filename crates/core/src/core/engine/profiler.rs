@@ -320,7 +320,7 @@ pub(crate) fn publish_profiler_frame(
     let virtuals = source_world.is_virtuals();
     let buses = source_world.output_buses();
     let offsets = source_world.sample_offsets();
-    let buffer_indices = source_world.audio_buffer_indices();
+    let buffer_indices = source_world.audio_buffers();
     // SpatialWorld は SourceWorld と dense index を共有する (同時に push / swap_remove)。
     // 位置はボイスではなくエミッターが持つので、ボイスのエミッタースロットから引く。
     let emitter_slots = spatial_world.emitter_slots();
@@ -344,7 +344,7 @@ pub(crate) fn publish_profiler_frame(
             generation: id.generation,
             bus_index,
             bus_generation,
-            buffer_index: buffer_indices[dense],
+            buffer_index: buffer_indices[dense].index(),
             volume: vols[dense],
             pitch: pitches[dense],
             sample_offset: offsets[dense] as f32,
