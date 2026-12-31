@@ -277,6 +277,7 @@ Phase 4-α / Phase 4-3 を参照。0.2.0 の到達目標は **Unity IP-6 Asset P
 - [x] Bus tree / Mixer asset ロード (`LoadMixer` — バス木 + エフェクト 4 種 + Send/Sidechain、再ロードは破棄再構築)
 - [x] Clip-centric パラメータ反映 (`PlayRequest.clip` — priority / spatial / source effect chain / source send。custom attenuation curve も #62 で対応)
 - [x] Random Container プレビュー (`CreateContainer` / `PlayContainer` / `DestroyContainer`)
+- [x] ゲームパラメータ (0.4.x。`SetGameParams`、[設計](../core/game-parameter.md#手順-5-の実装メモ))
 - [x] `SubscribeEvents` (SourceStopped / PlayFailed / StreamingUnderrun / CaptureOverflow)
   → 0.3.x (項目 10-3) で `SubscribeNotifications` に改名し、core の `Notification` 15 種類を
   1:1 で配信する。購読者は `kinds` で種類を選ぶ (空 = 既定の種類)。daemon のエンジンは全種類を

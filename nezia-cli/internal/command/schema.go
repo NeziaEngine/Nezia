@@ -95,8 +95,21 @@ func cmdSchema(env *Env) int {
 				Output: map[string]string{"buses": "object (name -> bus handle)"},
 			},
 			{
-				Name:   "container create",
-				Args:   []schemaArg{{Name: "buffer...", Type: "string", Positional: true}},
+				Name: "param set",
+				Args: []schemaArg{
+					{Name: "name", Type: "string", Positional: true},
+					{Name: "value", Type: "float (name と value の組を繰り返せる)", Positional: true},
+				},
+				Output: map[string]string{
+					"undefined": "string[]? (まだ clip / mixer で定義されていない名前。値は定義が届いたときに使う)",
+				},
+			},
+			{
+				Name: "container create",
+				Args: []schemaArg{
+					{Name: "buffer...", Type: "string", Positional: true},
+					{Name: "--clip", Type: "string", Optional: true},
+				},
 				Output: map[string]string{"container": "string"},
 			},
 			{

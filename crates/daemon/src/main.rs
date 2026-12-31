@@ -17,6 +17,7 @@
 mod engine;
 mod lifecycle;
 mod mixer;
+mod param;
 mod proto;
 mod service;
 

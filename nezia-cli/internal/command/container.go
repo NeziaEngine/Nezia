@@ -34,10 +34,17 @@ func cmdContainer(env *Env, args []string) int {
 }
 
 func cmdContainerCreate(env *Env, args []string) int {
+	fs := flag.NewFlagSet("container create", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	clipPath := fs.String("clip", "", "clip params JSON file (ClipParams) for all children")
+	args, err := parseAnywhere(fs, args)
+	if err != nil {
+		return client.ExitAppErr
+	}
 	if len(args) == 0 {
 		return env.fail(&client.CodedError{
 			Code: "INVALID_ARGUMENT",
-			Msg:  "usage: container create <buffer> [<buffer>...]",
+			Msg:  "usage: container create <buffer> [<buffer>...] [--clip file.json]",
 			Exit: client.ExitAppErr,
 		})
 	}
@@ -49,6 +56,13 @@ func cmdContainerCreate(env *Env, args []string) int {
 		}
 		children = append(children, &neziav1.BufferId{Index: h.Index, Generation: h.Generation})
 	}
+	var clip *neziav1.ClipParams
+	if *clipPath != "" {
+		clip = &neziav1.ClipParams{}
+		if cerr := readProtoJSON(*clipPath, clip); cerr != nil {
+			return env.fail(cerr)
+		}
+	}
 	c, err := env.dial()
 	if err != nil {
 		return env.fail(err)
@@ -56,7 +70,7 @@ func cmdContainerCreate(env *Env, args []string) int {
 	defer c.Close()
 	ctx, cancel := env.Opts.Context()
 	defer cancel()
-	resp, err := c.PD.CreateContainer(ctx, &neziav1.CreateContainerRequest{Children: children})
+	resp, err := c.PD.CreateContainer(ctx, &neziav1.CreateContainerRequest{Children: children, Clip: clip})
 	if err != nil {
 		return env.fail(client.MapRPCError(err))
 	}

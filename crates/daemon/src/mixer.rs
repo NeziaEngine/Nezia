@@ -9,10 +9,11 @@ use std::collections::HashMap;
 
 use nezia_core::{
     ClipEffect, ClipParams, ClipSend, ClipSendTarget, CompressorParam, EffectId, EffectKind,
-    EffectPosition, EffectTarget, EntityId, HpfParam, LpfParam, ReverbParam, SendId, SendPosition,
-    SoundEngine,
+    EffectPosition, EffectTarget, EntityId, GameParamTarget, HpfParam, LpfParam, ReverbParam,
+    SendId, SendPosition, SoundEngine,
 };
 
+use crate::param::Params;
 use crate::proto::v1::{ChainPosition, MixerDef, effect_def};
 
 /// ロード済みミキサーの状態。再ロード時の破棄と、Play のバス名解決に使う。
@@ -38,6 +39,7 @@ impl MixerState {
 
 /// 既存ミキサーを破棄する。再生中ソースは全停止する。
 ///
+/// ゲームパラメータのつなぎは、バスとエフェクトを消すと一緒に外れる。
 /// 破棄順: send → effect → bus (子 → 親)。バスにぶら下がる資源を先に
 /// 解放してから、生成の逆順でバスを畳む。
 pub fn destroy_mixer(engine: &mut SoundEngine, state: MixerState) {
@@ -58,7 +60,11 @@ pub fn destroy_mixer(engine: &mut SoundEngine, state: MixerState) {
 /// 失敗時はそこまでに構築した資源を巻き戻してからエラーメッセージを返す
 /// (半端な構成を残さない)。エラーはすべて呼び出し側で INVALID_ARGUMENT に
 /// マップされる想定の人間可読文字列。
-pub fn build_mixer(engine: &mut SoundEngine, def: &MixerDef) -> Result<MixerState, String> {
+pub fn build_mixer(
+    engine: &mut SoundEngine,
+    params: &mut Params,
+    def: &MixerDef,
+) -> Result<MixerState, String> {
     let mut state = MixerState {
         buses: Vec::with_capacity(def.buses.len()),
         name_map: HashMap::with_capacity(def.buses.len()),
@@ -68,7 +74,7 @@ pub fn build_mixer(engine: &mut SoundEngine, def: &MixerDef) -> Result<MixerStat
     // (バス名, effects index) → EffectId。Compressor sidechain ターゲットの解決用。
     let mut effect_lookup: HashMap<(String, usize), (EffectId, EffectKind)> = HashMap::new();
 
-    match build_inner(engine, def, &mut state, &mut effect_lookup) {
+    match build_inner(engine, params, def, &mut state, &mut effect_lookup) {
         Ok(()) => Ok(state),
         Err(msg) => {
             destroy_mixer(engine, state);
@@ -79,6 +85,7 @@ pub fn build_mixer(engine: &mut SoundEngine, def: &MixerDef) -> Result<MixerStat
 
 fn build_inner(
     engine: &mut SoundEngine,
+    game_params: &mut Params,
     def: &MixerDef,
     state: &mut MixerState,
     effect_lookup: &mut HashMap<(String, usize), (EffectId, EffectKind)>,
@@ -135,6 +142,23 @@ fn build_inner(
     // ── エフェクト ──
     for bus in &def.buses {
         let bus_id = state.name_map[&bus.name];
+        for (i, link) in bus.params.iter().enumerate() {
+            let at = |e: &str| format!("bus {:?} params[{i}]: {e}", bus.name);
+            if link.target != crate::proto::v1::GameParamTarget::Volume as i32 {
+                return Err(at("target must be VOLUME"));
+            }
+            let (param, curve) = game_params
+                .connect(
+                    engine,
+                    link.param.as_ref(),
+                    GameParamTarget::Volume,
+                    &link.curve,
+                )
+                .map_err(|e| at(&e))?;
+            let bound = engine.bind_bus_gain(bus_id, param, curve);
+            let _ = engine.destroy_game_param_curve(curve);
+            bound.ok_or_else(|| at("too many bus params"))?;
+        }
         for (idx, eff) in bus.effects.iter().enumerate() {
             let position = to_effect_position(eff.position);
             let Some(params) = &eff.params else {
@@ -149,6 +173,24 @@ fn build_inner(
             }
             state.effect_ids.push(id);
             effect_lookup.insert((bus.name.clone(), idx), (id, kind));
+            for (i, link) in eff.links.iter().enumerate() {
+                let at = |e: &str| format!("bus {:?} effect[{idx}] links[{i}]: {e}", bus.name);
+                let item = u8::try_from(link.effect_param)
+                    .map_err(|_| at("effect_param is out of range"))?;
+                let (param, curve) = game_params
+                    .connect(
+                        engine,
+                        link.param.as_ref(),
+                        GameParamTarget::EffectParam,
+                        &link.curve,
+                    )
+                    .map_err(|e| at(&e))?;
+                let bound = engine.bind_effect_param_index(id, item, param, curve);
+                let _ = engine.destroy_game_param_curve(curve);
+                bound.ok_or_else(|| {
+                    at("no such effect_param, linked twice, or too many bus params")
+                })?;
+            }
         }
     }
 
@@ -210,6 +252,11 @@ pub fn clip_chain(
         let Some(params) = &eff.params else {
             return Err(format!("clip effect[{idx}] has no params"));
         };
+        if !eff.links.is_empty() {
+            return Err(format!(
+                "clip effect[{idx}]: links are only for bus effects"
+            ));
+        }
         if !eff.enabled || to_effect_position(eff.position) != EffectPosition::Pre {
             continue;
         }

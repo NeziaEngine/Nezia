@@ -133,6 +133,55 @@ func (AdpcmLayer) EnumDescriptor() ([]byte, []int) {
 	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{1}
 }
 
+type GameParamTarget int32
+
+const (
+	GameParamTarget_GAME_PARAM_TARGET_VOLUME   GameParamTarget = 0 // dB。0 で変わらず、-96 以下は無音
+	GameParamTarget_GAME_PARAM_TARGET_PITCH    GameParamTarget = 1 // 半音。0 で変わらない
+	GameParamTarget_GAME_PARAM_TARGET_LOW_PASS GameParamTarget = 2 // こもりの量 0..1。0 で変わらない
+)
+
+// Enum value maps for GameParamTarget.
+var (
+	GameParamTarget_name = map[int32]string{
+		0: "GAME_PARAM_TARGET_VOLUME",
+		1: "GAME_PARAM_TARGET_PITCH",
+		2: "GAME_PARAM_TARGET_LOW_PASS",
+	}
+	GameParamTarget_value = map[string]int32{
+		"GAME_PARAM_TARGET_VOLUME":   0,
+		"GAME_PARAM_TARGET_PITCH":    1,
+		"GAME_PARAM_TARGET_LOW_PASS": 2,
+	}
+)
+
+func (x GameParamTarget) Enum() *GameParamTarget {
+	p := new(GameParamTarget)
+	*p = x
+	return p
+}
+
+func (x GameParamTarget) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (GameParamTarget) Descriptor() protoreflect.EnumDescriptor {
+	return file_nezia_v1_daemon_proto_enumTypes[2].Descriptor()
+}
+
+func (GameParamTarget) Type() protoreflect.EnumType {
+	return &file_nezia_v1_daemon_proto_enumTypes[2]
+}
+
+func (x GameParamTarget) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use GameParamTarget.Descriptor instead.
+func (GameParamTarget) EnumDescriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{2}
+}
+
 type AttenuationModel int32
 
 const (
@@ -173,11 +222,11 @@ func (x AttenuationModel) String() string {
 }
 
 func (AttenuationModel) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[2].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[3].Descriptor()
 }
 
 func (AttenuationModel) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[2]
+	return &file_nezia_v1_daemon_proto_enumTypes[3]
 }
 
 func (x AttenuationModel) Number() protoreflect.EnumNumber {
@@ -186,7 +235,7 @@ func (x AttenuationModel) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AttenuationModel.Descriptor instead.
 func (AttenuationModel) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{2}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{3}
 }
 
 // 通知の種類。値は core の `NotificationKind` (FFI の `NEZIA_NOTIFICATION_*`) + 1
@@ -269,11 +318,11 @@ func (x NotificationKind) String() string {
 }
 
 func (NotificationKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[3].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[4].Descriptor()
 }
 
 func (NotificationKind) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[3]
+	return &file_nezia_v1_daemon_proto_enumTypes[4]
 }
 
 func (x NotificationKind) Number() protoreflect.EnumNumber {
@@ -282,7 +331,7 @@ func (x NotificationKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NotificationKind.Descriptor instead.
 func (NotificationKind) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{3}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{4}
 }
 
 // ボイスの終了理由 (core の `EndReason`)。
@@ -325,11 +374,11 @@ func (x EndReason) String() string {
 }
 
 func (EndReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[4].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[5].Descriptor()
 }
 
 func (EndReason) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[4]
+	return &file_nezia_v1_daemon_proto_enumTypes[5]
 }
 
 func (x EndReason) Number() protoreflect.EnumNumber {
@@ -338,7 +387,7 @@ func (x EndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EndReason.Descriptor instead.
 func (EndReason) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{4}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{5}
 }
 
 // 制御側で発音に失敗した理由 (core の `PlayFailReason`)。
@@ -378,11 +427,11 @@ func (x PlayFailReason) String() string {
 }
 
 func (PlayFailReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[5].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[6].Descriptor()
 }
 
 func (PlayFailReason) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[5]
+	return &file_nezia_v1_daemon_proto_enumTypes[6]
 }
 
 func (x PlayFailReason) Number() protoreflect.EnumNumber {
@@ -391,7 +440,7 @@ func (x PlayFailReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PlayFailReason.Descriptor instead.
 func (PlayFailReason) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{5}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{6}
 }
 
 // Event のアクションを実行できなかった理由 (core の `EventFailReason`)。
@@ -428,11 +477,11 @@ func (x EventFailReason) String() string {
 }
 
 func (EventFailReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[6].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[7].Descriptor()
 }
 
 func (EventFailReason) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[6]
+	return &file_nezia_v1_daemon_proto_enumTypes[7]
 }
 
 func (x EventFailReason) Number() protoreflect.EnumNumber {
@@ -441,7 +490,7 @@ func (x EventFailReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EventFailReason.Descriptor instead.
 func (EventFailReason) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{6}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{7}
 }
 
 type ChainPosition int32
@@ -475,11 +524,11 @@ func (x ChainPosition) String() string {
 }
 
 func (ChainPosition) Descriptor() protoreflect.EnumDescriptor {
-	return file_nezia_v1_daemon_proto_enumTypes[7].Descriptor()
+	return file_nezia_v1_daemon_proto_enumTypes[8].Descriptor()
 }
 
 func (ChainPosition) Type() protoreflect.EnumType {
-	return &file_nezia_v1_daemon_proto_enumTypes[7]
+	return &file_nezia_v1_daemon_proto_enumTypes[8]
 }
 
 func (x ChainPosition) Number() protoreflect.EnumNumber {
@@ -488,7 +537,7 @@ func (x ChainPosition) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChainPosition.Descriptor instead.
 func (ChainPosition) EnumDescriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{7}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{8}
 }
 
 type LoadBufferRequest struct {
@@ -725,7 +774,9 @@ type ClipParams struct {
 	// 影響しない (実機 FFI 経路と同挙動)。Aux Bus + Send 経由で使うこと。
 	Effects []*EffectDef `protobuf:"bytes,3,rep,name=effects,proto3" json:"effects,omitempty"`
 	// Source 起点の Aux Send。ソース despawn 時に core 側で自動解放される。
-	Sends         []*SourceSendDef `protobuf:"bytes,4,rep,name=sends,proto3" json:"sends,omitempty"`
+	Sends []*SourceSendDef `protobuf:"bytes,4,rep,name=sends,proto3" json:"sends,omitempty"`
+	// ゲームパラメータで動かすもの。4 件まで。
+	Params        []*GameParamLink `protobuf:"bytes,5,rep,name=params,proto3" json:"params,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -788,6 +839,161 @@ func (x *ClipParams) GetSends() []*SourceSendDef {
 	return nil
 }
 
+func (x *ClipParams) GetParams() []*GameParamLink {
+	if x != nil {
+		return x.Params
+	}
+	return nil
+}
+
+// ゲームパラメータの定義。使うところに毎回書く。同じ名前 (大文字小文字は区別しない) なら 1 つの値を共有し、
+// 最後に届いた定義が有効になる。前の定義でつないだ音とミキサーは、そのときの値で止まる。
+type GameParamDef struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Name         string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Min          float32                `protobuf:"fixed32,2,opt,name=min,proto3" json:"min,omitempty"`
+	Max          float32                `protobuf:"fixed32,3,opt,name=max,proto3" json:"max,omitempty"`
+	DefaultValue float32                `protobuf:"fixed32,4,opt,name=default_value,json=defaultValue,proto3" json:"default_value,omitempty"` // SetGameParams で書くまでの値
+	// 範囲の端から端まで動くのにかかる秒数。0 = すぐに変わる。
+	RiseSeconds   float32 `protobuf:"fixed32,5,opt,name=rise_seconds,json=riseSeconds,proto3" json:"rise_seconds,omitempty"`
+	FallSeconds   float32 `protobuf:"fixed32,6,opt,name=fall_seconds,json=fallSeconds,proto3" json:"fall_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GameParamDef) Reset() {
+	*x = GameParamDef{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GameParamDef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GameParamDef) ProtoMessage() {}
+
+func (x *GameParamDef) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GameParamDef.ProtoReflect.Descriptor instead.
+func (*GameParamDef) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *GameParamDef) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GameParamDef) GetMin() float32 {
+	if x != nil {
+		return x.Min
+	}
+	return 0
+}
+
+func (x *GameParamDef) GetMax() float32 {
+	if x != nil {
+		return x.Max
+	}
+	return 0
+}
+
+func (x *GameParamDef) GetDefaultValue() float32 {
+	if x != nil {
+		return x.DefaultValue
+	}
+	return 0
+}
+
+func (x *GameParamDef) GetRiseSeconds() float32 {
+	if x != nil {
+		return x.RiseSeconds
+	}
+	return 0
+}
+
+func (x *GameParamDef) GetFallSeconds() float32 {
+	if x != nil {
+		return x.FallSeconds
+	}
+	return 0
+}
+
+type GameParamLink struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Param  *GameParamDef          `protobuf:"bytes,1,opt,name=param,proto3" json:"param,omitempty"`
+	Target GameParamTarget        `protobuf:"varint,2,opt,name=target,proto3,enum=nezia.v1.GameParamTarget" json:"target,omitempty"`
+	// 縦軸の値。パラメータの範囲 (min..max) に等間隔で並べる。1 点以上。
+	Curve         []float32 `protobuf:"fixed32,3,rep,packed,name=curve,proto3" json:"curve,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GameParamLink) Reset() {
+	*x = GameParamLink{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GameParamLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GameParamLink) ProtoMessage() {}
+
+func (x *GameParamLink) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GameParamLink.ProtoReflect.Descriptor instead.
+func (*GameParamLink) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *GameParamLink) GetParam() *GameParamDef {
+	if x != nil {
+		return x.Param
+	}
+	return nil
+}
+
+func (x *GameParamLink) GetTarget() GameParamTarget {
+	if x != nil {
+		return x.Target
+	}
+	return GameParamTarget_GAME_PARAM_TARGET_VOLUME
+}
+
+func (x *GameParamLink) GetCurve() []float32 {
+	if x != nil {
+		return x.Curve
+	}
+	return nil
+}
+
 type SpatialParams struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Model       AttenuationModel       `protobuf:"varint,1,opt,name=model,proto3,enum=nezia.v1.AttenuationModel" json:"model,omitempty"`
@@ -807,7 +1013,7 @@ type SpatialParams struct {
 
 func (x *SpatialParams) Reset() {
 	*x = SpatialParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[4]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -819,7 +1025,7 @@ func (x *SpatialParams) String() string {
 func (*SpatialParams) ProtoMessage() {}
 
 func (x *SpatialParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[4]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -832,7 +1038,7 @@ func (x *SpatialParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpatialParams.ProtoReflect.Descriptor instead.
 func (*SpatialParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{4}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SpatialParams) GetModel() AttenuationModel {
@@ -889,7 +1095,7 @@ type SourceSendDef struct {
 
 func (x *SourceSendDef) Reset() {
 	*x = SourceSendDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[5]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -901,7 +1107,7 @@ func (x *SourceSendDef) String() string {
 func (*SourceSendDef) ProtoMessage() {}
 
 func (x *SourceSendDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[5]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -914,7 +1120,7 @@ func (x *SourceSendDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceSendDef.ProtoReflect.Descriptor instead.
 func (*SourceSendDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{5}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SourceSendDef) GetTargetBus() string {
@@ -947,7 +1153,7 @@ type PlayResponse struct {
 
 func (x *PlayResponse) Reset() {
 	*x = PlayResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[6]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -959,7 +1165,7 @@ func (x *PlayResponse) String() string {
 func (*PlayResponse) ProtoMessage() {}
 
 func (x *PlayResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[6]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -972,7 +1178,7 @@ func (x *PlayResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayResponse.ProtoReflect.Descriptor instead.
 func (*PlayResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{6}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PlayResponse) GetPlaying() *PlayingHandle {
@@ -991,7 +1197,7 @@ type StopRequest struct {
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[7]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1003,7 +1209,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[7]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1016,7 +1222,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{7}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *StopRequest) GetPlaying() *PlayingHandle {
@@ -1036,7 +1242,7 @@ type StopResponse struct {
 
 func (x *StopResponse) Reset() {
 	*x = StopResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[8]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1048,7 +1254,7 @@ func (x *StopResponse) String() string {
 func (*StopResponse) ProtoMessage() {}
 
 func (x *StopResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[8]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1061,7 +1267,7 @@ func (x *StopResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopResponse.ProtoReflect.Descriptor instead.
 func (*StopResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{8}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *StopResponse) GetAccepted() bool {
@@ -1079,7 +1285,7 @@ type StopAllRequest struct {
 
 func (x *StopAllRequest) Reset() {
 	*x = StopAllRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[9]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1091,7 +1297,7 @@ func (x *StopAllRequest) String() string {
 func (*StopAllRequest) ProtoMessage() {}
 
 func (x *StopAllRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[9]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1104,7 +1310,7 @@ func (x *StopAllRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopAllRequest.ProtoReflect.Descriptor instead.
 func (*StopAllRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{9}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{11}
 }
 
 type StopAllResponse struct {
@@ -1116,7 +1322,7 @@ type StopAllResponse struct {
 
 func (x *StopAllResponse) Reset() {
 	*x = StopAllResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[10]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1128,7 +1334,7 @@ func (x *StopAllResponse) String() string {
 func (*StopAllResponse) ProtoMessage() {}
 
 func (x *StopAllResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[10]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1141,7 +1347,7 @@ func (x *StopAllResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopAllResponse.ProtoReflect.Descriptor instead.
 func (*StopAllResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{10}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StopAllResponse) GetAccepted() bool {
@@ -1149,6 +1355,147 @@ func (x *StopAllResponse) GetAccepted() bool {
 		return x.Accepted
 	}
 	return false
+}
+
+type SetGameParamsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        []*GameParamValue      `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetGameParamsRequest) Reset() {
+	*x = SetGameParamsRequest{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetGameParamsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetGameParamsRequest) ProtoMessage() {}
+
+func (x *SetGameParamsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetGameParamsRequest.ProtoReflect.Descriptor instead.
+func (*SetGameParamsRequest) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SetGameParamsRequest) GetValues() []*GameParamValue {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type GameParamValue struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Value         float32                `protobuf:"fixed32,2,opt,name=value,proto3" json:"value,omitempty"` // 範囲の外は丸める。NaN は INVALID_ARGUMENT
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GameParamValue) Reset() {
+	*x = GameParamValue{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GameParamValue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GameParamValue) ProtoMessage() {}
+
+func (x *GameParamValue) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GameParamValue.ProtoReflect.Descriptor instead.
+func (*GameParamValue) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *GameParamValue) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GameParamValue) GetValue() float32 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+type SetGameParamsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// まだどの Clip・ミキサーでも定義されていない名前。値は覚えておき、定義が届いたときに使う。
+	Undefined     []string `protobuf:"bytes,1,rep,name=undefined,proto3" json:"undefined,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetGameParamsResponse) Reset() {
+	*x = SetGameParamsResponse{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetGameParamsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetGameParamsResponse) ProtoMessage() {}
+
+func (x *SetGameParamsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetGameParamsResponse.ProtoReflect.Descriptor instead.
+func (*SetGameParamsResponse) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SetGameParamsResponse) GetUndefined() []string {
+	if x != nil {
+		return x.Undefined
+	}
+	return nil
 }
 
 type ComputePeaksRequest struct {
@@ -1163,7 +1510,7 @@ type ComputePeaksRequest struct {
 
 func (x *ComputePeaksRequest) Reset() {
 	*x = ComputePeaksRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[11]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1175,7 +1522,7 @@ func (x *ComputePeaksRequest) String() string {
 func (*ComputePeaksRequest) ProtoMessage() {}
 
 func (x *ComputePeaksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[11]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1188,7 +1535,7 @@ func (x *ComputePeaksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputePeaksRequest.ProtoReflect.Descriptor instead.
 func (*ComputePeaksRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{11}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ComputePeaksRequest) GetPath() string {
@@ -1215,7 +1562,7 @@ type ComputePeaksResponse struct {
 
 func (x *ComputePeaksResponse) Reset() {
 	*x = ComputePeaksResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[12]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1574,7 @@ func (x *ComputePeaksResponse) String() string {
 func (*ComputePeaksResponse) ProtoMessage() {}
 
 func (x *ComputePeaksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[12]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1587,7 @@ func (x *ComputePeaksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputePeaksResponse.ProtoReflect.Descriptor instead.
 func (*ComputePeaksResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{12}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ComputePeaksResponse) GetPeaks() []float32 {
@@ -1258,7 +1605,7 @@ type PingRequest struct {
 
 func (x *PingRequest) Reset() {
 	*x = PingRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[13]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1270,7 +1617,7 @@ func (x *PingRequest) String() string {
 func (*PingRequest) ProtoMessage() {}
 
 func (x *PingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[13]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1283,7 +1630,7 @@ func (x *PingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
 func (*PingRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{13}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{18}
 }
 
 type PingResponse struct {
@@ -1296,7 +1643,7 @@ type PingResponse struct {
 
 func (x *PingResponse) Reset() {
 	*x = PingResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[14]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1308,7 +1655,7 @@ func (x *PingResponse) String() string {
 func (*PingResponse) ProtoMessage() {}
 
 func (x *PingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[14]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1321,7 +1668,7 @@ func (x *PingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingResponse.ProtoReflect.Descriptor instead.
 func (*PingResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{14}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PingResponse) GetVersion() string {
@@ -1342,7 +1689,7 @@ type SubscribeNotificationsRequest struct {
 
 func (x *SubscribeNotificationsRequest) Reset() {
 	*x = SubscribeNotificationsRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[15]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1354,7 +1701,7 @@ func (x *SubscribeNotificationsRequest) String() string {
 func (*SubscribeNotificationsRequest) ProtoMessage() {}
 
 func (x *SubscribeNotificationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[15]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1367,7 +1714,7 @@ func (x *SubscribeNotificationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeNotificationsRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeNotificationsRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{15}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SubscribeNotificationsRequest) GetKinds() []NotificationKind {
@@ -1408,7 +1755,7 @@ type Notification struct {
 
 func (x *Notification) Reset() {
 	*x = Notification{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[16]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1420,7 +1767,7 @@ func (x *Notification) String() string {
 func (*Notification) ProtoMessage() {}
 
 func (x *Notification) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[16]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1433,7 +1780,7 @@ func (x *Notification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Notification.ProtoReflect.Descriptor instead.
 func (*Notification) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{16}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Notification) GetKind() isNotification_Kind {
@@ -1729,7 +2076,7 @@ type VoiceEnded struct {
 
 func (x *VoiceEnded) Reset() {
 	*x = VoiceEnded{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[17]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1741,7 +2088,7 @@ func (x *VoiceEnded) String() string {
 func (*VoiceEnded) ProtoMessage() {}
 
 func (x *VoiceEnded) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[17]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1754,7 +2101,7 @@ func (x *VoiceEnded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoiceEnded.ProtoReflect.Descriptor instead.
 func (*VoiceEnded) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{17}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *VoiceEnded) GetPlaying() *PlayingHandle {
@@ -1781,7 +2128,7 @@ type StreamingUnderrun struct {
 
 func (x *StreamingUnderrun) Reset() {
 	*x = StreamingUnderrun{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[18]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1793,7 +2140,7 @@ func (x *StreamingUnderrun) String() string {
 func (*StreamingUnderrun) ProtoMessage() {}
 
 func (x *StreamingUnderrun) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[18]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1806,7 +2153,7 @@ func (x *StreamingUnderrun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamingUnderrun.ProtoReflect.Descriptor instead.
 func (*StreamingUnderrun) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{18}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *StreamingUnderrun) GetBuffer() *BufferId {
@@ -1826,7 +2173,7 @@ type CaptureOverflow struct {
 
 func (x *CaptureOverflow) Reset() {
 	*x = CaptureOverflow{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[19]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1838,7 +2185,7 @@ func (x *CaptureOverflow) String() string {
 func (*CaptureOverflow) ProtoMessage() {}
 
 func (x *CaptureOverflow) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[19]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1851,7 +2198,7 @@ func (x *CaptureOverflow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureOverflow.ProtoReflect.Descriptor instead.
 func (*CaptureOverflow) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{19}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CaptureOverflow) GetDroppedSamples() uint32 {
@@ -1871,7 +2218,7 @@ type EventEnded struct {
 
 func (x *EventEnded) Reset() {
 	*x = EventEnded{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[20]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1883,7 +2230,7 @@ func (x *EventEnded) String() string {
 func (*EventEnded) ProtoMessage() {}
 
 func (x *EventEnded) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[20]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1896,7 +2243,7 @@ func (x *EventEnded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventEnded.ProtoReflect.Descriptor instead.
 func (*EventEnded) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{20}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EventEnded) GetPlaying() *PlayingHandle {
@@ -1917,7 +2264,7 @@ type UserNotify struct {
 
 func (x *UserNotify) Reset() {
 	*x = UserNotify{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[21]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1929,7 +2276,7 @@ func (x *UserNotify) String() string {
 func (*UserNotify) ProtoMessage() {}
 
 func (x *UserNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[21]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1942,7 +2289,7 @@ func (x *UserNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UserNotify.ProtoReflect.Descriptor instead.
 func (*UserNotify) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{21}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *UserNotify) GetPlaying() *PlayingHandle {
@@ -1970,7 +2317,7 @@ type EventFailed struct {
 
 func (x *EventFailed) Reset() {
 	*x = EventFailed{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[22]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1982,7 +2329,7 @@ func (x *EventFailed) String() string {
 func (*EventFailed) ProtoMessage() {}
 
 func (x *EventFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[22]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1995,7 +2342,7 @@ func (x *EventFailed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventFailed.ProtoReflect.Descriptor instead.
 func (*EventFailed) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{22}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *EventFailed) GetPlaying() *PlayingHandle {
@@ -2022,7 +2369,7 @@ type EventStarted struct {
 
 func (x *EventStarted) Reset() {
 	*x = EventStarted{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[23]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2034,7 +2381,7 @@ func (x *EventStarted) String() string {
 func (*EventStarted) ProtoMessage() {}
 
 func (x *EventStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[23]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2047,7 +2394,7 @@ func (x *EventStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventStarted.ProtoReflect.Descriptor instead.
 func (*EventStarted) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{23}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EventStarted) GetPlaying() *PlayingHandle {
@@ -2068,7 +2415,7 @@ type PlayFailed struct {
 
 func (x *PlayFailed) Reset() {
 	*x = PlayFailed{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[24]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2080,7 +2427,7 @@ func (x *PlayFailed) String() string {
 func (*PlayFailed) ProtoMessage() {}
 
 func (x *PlayFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[24]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2093,7 +2440,7 @@ func (x *PlayFailed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayFailed.ProtoReflect.Descriptor instead.
 func (*PlayFailed) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{24}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *PlayFailed) GetPlaying() *PlayingHandle {
@@ -2121,7 +2468,7 @@ type ContainerPicked struct {
 
 func (x *ContainerPicked) Reset() {
 	*x = ContainerPicked{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[25]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2133,7 +2480,7 @@ func (x *ContainerPicked) String() string {
 func (*ContainerPicked) ProtoMessage() {}
 
 func (x *ContainerPicked) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[25]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2146,7 +2493,7 @@ func (x *ContainerPicked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerPicked.ProtoReflect.Descriptor instead.
 func (*ContainerPicked) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{25}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ContainerPicked) GetPlaying() *PlayingHandle {
@@ -2173,7 +2520,7 @@ type SnapshotFadeCompleted struct {
 
 func (x *SnapshotFadeCompleted) Reset() {
 	*x = SnapshotFadeCompleted{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[26]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2185,7 +2532,7 @@ func (x *SnapshotFadeCompleted) String() string {
 func (*SnapshotFadeCompleted) ProtoMessage() {}
 
 func (x *SnapshotFadeCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[26]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2198,7 +2545,7 @@ func (x *SnapshotFadeCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotFadeCompleted.ProtoReflect.Descriptor instead.
 func (*SnapshotFadeCompleted) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{26}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SnapshotFadeCompleted) GetSnapshot() *SnapshotHandle {
@@ -2217,7 +2564,7 @@ type DeviceLost struct {
 
 func (x *DeviceLost) Reset() {
 	*x = DeviceLost{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[27]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2229,7 +2576,7 @@ func (x *DeviceLost) String() string {
 func (*DeviceLost) ProtoMessage() {}
 
 func (x *DeviceLost) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[27]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2242,7 +2589,7 @@ func (x *DeviceLost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceLost.ProtoReflect.Descriptor instead.
 func (*DeviceLost) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{27}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{32}
 }
 
 // Playing のボイスが鳴り始めた。
@@ -2255,7 +2602,7 @@ type VoiceStarted struct {
 
 func (x *VoiceStarted) Reset() {
 	*x = VoiceStarted{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[28]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2267,7 +2614,7 @@ func (x *VoiceStarted) String() string {
 func (*VoiceStarted) ProtoMessage() {}
 
 func (x *VoiceStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[28]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2280,7 +2627,7 @@ func (x *VoiceStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoiceStarted.ProtoReflect.Descriptor instead.
 func (*VoiceStarted) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{28}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *VoiceStarted) GetPlaying() *PlayingHandle {
@@ -2300,7 +2647,7 @@ type VoiceVirtualized struct {
 
 func (x *VoiceVirtualized) Reset() {
 	*x = VoiceVirtualized{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[29]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2312,7 +2659,7 @@ func (x *VoiceVirtualized) String() string {
 func (*VoiceVirtualized) ProtoMessage() {}
 
 func (x *VoiceVirtualized) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[29]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2325,7 +2672,7 @@ func (x *VoiceVirtualized) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoiceVirtualized.ProtoReflect.Descriptor instead.
 func (*VoiceVirtualized) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{29}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *VoiceVirtualized) GetPlaying() *PlayingHandle {
@@ -2345,7 +2692,7 @@ type VoiceRestored struct {
 
 func (x *VoiceRestored) Reset() {
 	*x = VoiceRestored{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[30]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2357,7 +2704,7 @@ func (x *VoiceRestored) String() string {
 func (*VoiceRestored) ProtoMessage() {}
 
 func (x *VoiceRestored) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[30]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2370,7 +2717,7 @@ func (x *VoiceRestored) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoiceRestored.ProtoReflect.Descriptor instead.
 func (*VoiceRestored) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{30}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *VoiceRestored) GetPlaying() *PlayingHandle {
@@ -2391,7 +2738,7 @@ type LoopWrapped struct {
 
 func (x *LoopWrapped) Reset() {
 	*x = LoopWrapped{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[31]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2403,7 +2750,7 @@ func (x *LoopWrapped) String() string {
 func (*LoopWrapped) ProtoMessage() {}
 
 func (x *LoopWrapped) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[31]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2416,7 +2763,7 @@ func (x *LoopWrapped) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoopWrapped.ProtoReflect.Descriptor instead.
 func (*LoopWrapped) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{31}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *LoopWrapped) GetPlaying() *PlayingHandle {
@@ -2443,7 +2790,7 @@ type FilteredVoiceOverflow struct {
 
 func (x *FilteredVoiceOverflow) Reset() {
 	*x = FilteredVoiceOverflow{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2455,7 +2802,7 @@ func (x *FilteredVoiceOverflow) String() string {
 func (*FilteredVoiceOverflow) ProtoMessage() {}
 
 func (x *FilteredVoiceOverflow) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[32]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2468,7 +2815,7 @@ func (x *FilteredVoiceOverflow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilteredVoiceOverflow.ProtoReflect.Descriptor instead.
 func (*FilteredVoiceOverflow) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{32}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *FilteredVoiceOverflow) GetCount() uint32 {
@@ -2488,7 +2835,7 @@ type ParamVoiceOverflow struct {
 
 func (x *ParamVoiceOverflow) Reset() {
 	*x = ParamVoiceOverflow{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2500,7 +2847,7 @@ func (x *ParamVoiceOverflow) String() string {
 func (*ParamVoiceOverflow) ProtoMessage() {}
 
 func (x *ParamVoiceOverflow) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[33]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2513,7 +2860,7 @@ func (x *ParamVoiceOverflow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParamVoiceOverflow.ProtoReflect.Descriptor instead.
 func (*ParamVoiceOverflow) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{33}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ParamVoiceOverflow) GetCount() uint32 {
@@ -2533,7 +2880,7 @@ type SubscriberLagged struct {
 
 func (x *SubscriberLagged) Reset() {
 	*x = SubscriberLagged{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2545,7 +2892,7 @@ func (x *SubscriberLagged) String() string {
 func (*SubscriberLagged) ProtoMessage() {}
 
 func (x *SubscriberLagged) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[34]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2558,7 +2905,7 @@ func (x *SubscriberLagged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscriberLagged.ProtoReflect.Descriptor instead.
 func (*SubscriberLagged) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{34}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SubscriberLagged) GetNotificationsDropped() uint64 {
@@ -2577,7 +2924,7 @@ type LoadMixerRequest struct {
 
 func (x *LoadMixerRequest) Reset() {
 	*x = LoadMixerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2589,7 +2936,7 @@ func (x *LoadMixerRequest) String() string {
 func (*LoadMixerRequest) ProtoMessage() {}
 
 func (x *LoadMixerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[35]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2602,7 +2949,7 @@ func (x *LoadMixerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadMixerRequest.ProtoReflect.Descriptor instead.
 func (*LoadMixerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{35}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *LoadMixerRequest) GetMixer() *MixerDef {
@@ -2623,7 +2970,7 @@ type LoadMixerResponse struct {
 
 func (x *LoadMixerResponse) Reset() {
 	*x = LoadMixerResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2635,7 +2982,7 @@ func (x *LoadMixerResponse) String() string {
 func (*LoadMixerResponse) ProtoMessage() {}
 
 func (x *LoadMixerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[36]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2648,7 +2995,7 @@ func (x *LoadMixerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadMixerResponse.ProtoReflect.Descriptor instead.
 func (*LoadMixerResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{36}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *LoadMixerResponse) GetBuses() []*NamedBus {
@@ -2668,7 +3015,7 @@ type NamedBus struct {
 
 func (x *NamedBus) Reset() {
 	*x = NamedBus{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2680,7 +3027,7 @@ func (x *NamedBus) String() string {
 func (*NamedBus) ProtoMessage() {}
 
 func (x *NamedBus) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[37]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2693,7 +3040,7 @@ func (x *NamedBus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NamedBus.ProtoReflect.Descriptor instead.
 func (*NamedBus) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{37}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *NamedBus) GetName() string {
@@ -2720,7 +3067,7 @@ type MixerDef struct {
 
 func (x *MixerDef) Reset() {
 	*x = MixerDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2732,7 +3079,7 @@ func (x *MixerDef) String() string {
 func (*MixerDef) ProtoMessage() {}
 
 func (x *MixerDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[38]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2745,7 +3092,7 @@ func (x *MixerDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MixerDef.ProtoReflect.Descriptor instead.
 func (*MixerDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{38}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *MixerDef) GetBuses() []*BusDef {
@@ -2767,17 +3114,19 @@ type BusDef struct {
 	// ミキサー内で一意の論理名。空文字・重複は INVALID_ARGUMENT。
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// 親バスの論理名。空 = Master 直下。前方参照可 (順序はロード側で解決する)。
-	Parent        string       `protobuf:"bytes,2,opt,name=parent,proto3" json:"parent,omitempty"`
-	Gain          float32      `protobuf:"fixed32,3,opt,name=gain,proto3" json:"gain,omitempty"` // 線形ゲイン (1.0 = 0 dB)
-	Muted         bool         `protobuf:"varint,4,opt,name=muted,proto3" json:"muted,omitempty"`
-	Effects       []*EffectDef `protobuf:"bytes,5,rep,name=effects,proto3" json:"effects,omitempty"`
+	Parent  string       `protobuf:"bytes,2,opt,name=parent,proto3" json:"parent,omitempty"`
+	Gain    float32      `protobuf:"fixed32,3,opt,name=gain,proto3" json:"gain,omitempty"` // 線形ゲイン (1.0 = 0 dB)
+	Muted   bool         `protobuf:"varint,4,opt,name=muted,proto3" json:"muted,omitempty"`
+	Effects []*EffectDef `protobuf:"bytes,5,rep,name=effects,proto3" json:"effects,omitempty"`
+	// 音量を動かすゲームパラメータ。target は VOLUME だけ。gain に掛かる。
+	Params        []*GameParamLink `protobuf:"bytes,6,rep,name=params,proto3" json:"params,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BusDef) Reset() {
 	*x = BusDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2789,7 +3138,7 @@ func (x *BusDef) String() string {
 func (*BusDef) ProtoMessage() {}
 
 func (x *BusDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[39]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2802,7 +3151,7 @@ func (x *BusDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BusDef.ProtoReflect.Descriptor instead.
 func (*BusDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{39}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *BusDef) GetName() string {
@@ -2840,6 +3189,13 @@ func (x *BusDef) GetEffects() []*EffectDef {
 	return nil
 }
 
+func (x *BusDef) GetParams() []*GameParamLink {
+	if x != nil {
+		return x.Params
+	}
+	return nil
+}
+
 type EffectDef struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Position ChainPosition          `protobuf:"varint,1,opt,name=position,proto3,enum=nezia.v1.ChainPosition" json:"position,omitempty"`
@@ -2850,14 +3206,16 @@ type EffectDef struct {
 	//	*EffectDef_HighPass
 	//	*EffectDef_Reverb
 	//	*EffectDef_Compressor
-	Params        isEffectDef_Params `protobuf_oneof:"params"`
+	Params isEffectDef_Params `protobuf_oneof:"params"`
+	// ゲームパラメータで動かす項目 (バスのエフェクトだけ。Clip のエフェクトでは INVALID_ARGUMENT)。
+	Links         []*EffectParamLink `protobuf:"bytes,7,rep,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EffectDef) Reset() {
 	*x = EffectDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2869,7 +3227,7 @@ func (x *EffectDef) String() string {
 func (*EffectDef) ProtoMessage() {}
 
 func (x *EffectDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[40]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2882,7 +3240,7 @@ func (x *EffectDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectDef.ProtoReflect.Descriptor instead.
 func (*EffectDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{40}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *EffectDef) GetPosition() ChainPosition {
@@ -2942,6 +3300,13 @@ func (x *EffectDef) GetCompressor() *CompressorParams {
 	return nil
 }
 
+func (x *EffectDef) GetLinks() []*EffectParamLink {
+	if x != nil {
+		return x.Links
+	}
+	return nil
+}
+
 type isEffectDef_Params interface {
 	isEffectDef_Params()
 }
@@ -2970,6 +3335,68 @@ func (*EffectDef_Reverb) isEffectDef_Params() {}
 
 func (*EffectDef_Compressor) isEffectDef_Params() {}
 
+type EffectParamLink struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Param *GameParamDef          `protobuf:"bytes,1,opt,name=param,proto3" json:"param,omitempty"`
+	// 動かす項目。上の *Params のフィールドの順で、0 から数える (LowPass なら 0 = cutoff、1 = q)。
+	EffectParam uint32 `protobuf:"varint,2,opt,name=effect_param,json=effectParam,proto3" json:"effect_param,omitempty"`
+	// 縦軸は項目の値そのもの (Hz、dB など)。設定した値の代わりになる。並べ方は GameParamLink と同じ。
+	Curve         []float32 `protobuf:"fixed32,3,rep,packed,name=curve,proto3" json:"curve,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EffectParamLink) Reset() {
+	*x = EffectParamLink{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EffectParamLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EffectParamLink) ProtoMessage() {}
+
+func (x *EffectParamLink) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EffectParamLink.ProtoReflect.Descriptor instead.
+func (*EffectParamLink) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *EffectParamLink) GetParam() *GameParamDef {
+	if x != nil {
+		return x.Param
+	}
+	return nil
+}
+
+func (x *EffectParamLink) GetEffectParam() uint32 {
+	if x != nil {
+		return x.EffectParam
+	}
+	return 0
+}
+
+func (x *EffectParamLink) GetCurve() []float32 {
+	if x != nil {
+		return x.Curve
+	}
+	return nil
+}
+
 type LowPassParams struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Cutoff        float32                `protobuf:"fixed32,1,opt,name=cutoff,proto3" json:"cutoff,omitempty"` // Hz
@@ -2980,7 +3407,7 @@ type LowPassParams struct {
 
 func (x *LowPassParams) Reset() {
 	*x = LowPassParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2992,7 +3419,7 @@ func (x *LowPassParams) String() string {
 func (*LowPassParams) ProtoMessage() {}
 
 func (x *LowPassParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[41]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3005,7 +3432,7 @@ func (x *LowPassParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LowPassParams.ProtoReflect.Descriptor instead.
 func (*LowPassParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{41}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *LowPassParams) GetCutoff() float32 {
@@ -3032,7 +3459,7 @@ type HighPassParams struct {
 
 func (x *HighPassParams) Reset() {
 	*x = HighPassParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3044,7 +3471,7 @@ func (x *HighPassParams) String() string {
 func (*HighPassParams) ProtoMessage() {}
 
 func (x *HighPassParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[42]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3057,7 +3484,7 @@ func (x *HighPassParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HighPassParams.ProtoReflect.Descriptor instead.
 func (*HighPassParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{42}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *HighPassParams) GetCutoff() float32 {
@@ -3088,7 +3515,7 @@ type ReverbParams struct {
 
 func (x *ReverbParams) Reset() {
 	*x = ReverbParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3100,7 +3527,7 @@ func (x *ReverbParams) String() string {
 func (*ReverbParams) ProtoMessage() {}
 
 func (x *ReverbParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[43]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3113,7 +3540,7 @@ func (x *ReverbParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReverbParams.ProtoReflect.Descriptor instead.
 func (*ReverbParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{43}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ReverbParams) GetRoomSize() float32 {
@@ -3165,7 +3592,7 @@ type CompressorParams struct {
 
 func (x *CompressorParams) Reset() {
 	*x = CompressorParams{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3177,7 +3604,7 @@ func (x *CompressorParams) String() string {
 func (*CompressorParams) ProtoMessage() {}
 
 func (x *CompressorParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[44]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3190,7 +3617,7 @@ func (x *CompressorParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompressorParams.ProtoReflect.Descriptor instead.
 func (*CompressorParams) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{44}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CompressorParams) GetThresholdDb() float32 {
@@ -3252,7 +3679,7 @@ type SendDef struct {
 
 func (x *SendDef) Reset() {
 	*x = SendDef{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3264,7 +3691,7 @@ func (x *SendDef) String() string {
 func (*SendDef) ProtoMessage() {}
 
 func (x *SendDef) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[45]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3277,7 +3704,7 @@ func (x *SendDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendDef.ProtoReflect.Descriptor instead.
 func (*SendDef) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{45}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SendDef) GetSourceBus() string {
@@ -3356,7 +3783,7 @@ type CompressorTarget struct {
 
 func (x *CompressorTarget) Reset() {
 	*x = CompressorTarget{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3368,7 +3795,7 @@ func (x *CompressorTarget) String() string {
 func (*CompressorTarget) ProtoMessage() {}
 
 func (x *CompressorTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[46]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3381,7 +3808,7 @@ func (x *CompressorTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompressorTarget.ProtoReflect.Descriptor instead.
 func (*CompressorTarget) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{46}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CompressorTarget) GetBus() string {
@@ -3401,14 +3828,17 @@ func (x *CompressorTarget) GetEffectIndex() uint32 {
 type CreateContainerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 子バッファ (LoadBuffer 済み)。空は INVALID_ARGUMENT。
-	Children      []*BufferId `protobuf:"bytes,1,rep,name=children,proto3" json:"children,omitempty"`
+	Children []*BufferId `protobuf:"bytes,1,rep,name=children,proto3" json:"children,omitempty"`
+	// すべての子に使う鳴り方。sends の送り先は、作った時点のミキサーから引く
+	// (ミキサーをロードし直したら、作り直す)。省略 = 2D 素通し。
+	Clip          *ClipParams `protobuf:"bytes,2,opt,name=clip,proto3" json:"clip,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateContainerRequest) Reset() {
 	*x = CreateContainerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3420,7 +3850,7 @@ func (x *CreateContainerRequest) String() string {
 func (*CreateContainerRequest) ProtoMessage() {}
 
 func (x *CreateContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[47]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3433,12 +3863,19 @@ func (x *CreateContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateContainerRequest.ProtoReflect.Descriptor instead.
 func (*CreateContainerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{47}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CreateContainerRequest) GetChildren() []*BufferId {
 	if x != nil {
 		return x.Children
+	}
+	return nil
+}
+
+func (x *CreateContainerRequest) GetClip() *ClipParams {
+	if x != nil {
+		return x.Clip
 	}
 	return nil
 }
@@ -3452,7 +3889,7 @@ type CreateContainerResponse struct {
 
 func (x *CreateContainerResponse) Reset() {
 	*x = CreateContainerResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3464,7 +3901,7 @@ func (x *CreateContainerResponse) String() string {
 func (*CreateContainerResponse) ProtoMessage() {}
 
 func (x *CreateContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[48]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3477,7 +3914,7 @@ func (x *CreateContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateContainerResponse.ProtoReflect.Descriptor instead.
 func (*CreateContainerResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{48}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CreateContainerResponse) GetContainer() *ContainerHandle {
@@ -3494,7 +3931,6 @@ type PlayContainerRequest struct {
 	Pitch     float32                `protobuf:"fixed32,3,opt,name=pitch,proto3" json:"pitch,omitempty"`   // 再生レート倍率 (1.0 = 原音)
 	Looping   bool                   `protobuf:"varint,4,opt,name=looping,proto3" json:"looping,omitempty"`
 	// 出力先バスの論理名 (LoadMixer 参照)。空 = Master 直結。
-	// ClipParams 適用は core 側 API の拡張後に追加する (未対応)。
 	Bus           string `protobuf:"bytes,5,opt,name=bus,proto3" json:"bus,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3502,7 +3938,7 @@ type PlayContainerRequest struct {
 
 func (x *PlayContainerRequest) Reset() {
 	*x = PlayContainerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3514,7 +3950,7 @@ func (x *PlayContainerRequest) String() string {
 func (*PlayContainerRequest) ProtoMessage() {}
 
 func (x *PlayContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[49]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3527,7 +3963,7 @@ func (x *PlayContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayContainerRequest.ProtoReflect.Descriptor instead.
 func (*PlayContainerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{49}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *PlayContainerRequest) GetContainer() *ContainerHandle {
@@ -3574,7 +4010,7 @@ type DestroyContainerRequest struct {
 
 func (x *DestroyContainerRequest) Reset() {
 	*x = DestroyContainerRequest{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[50]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3586,7 +4022,7 @@ func (x *DestroyContainerRequest) String() string {
 func (*DestroyContainerRequest) ProtoMessage() {}
 
 func (x *DestroyContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[50]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3599,7 +4035,7 @@ func (x *DestroyContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DestroyContainerRequest.ProtoReflect.Descriptor instead.
 func (*DestroyContainerRequest) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{50}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *DestroyContainerRequest) GetContainer() *ContainerHandle {
@@ -3619,7 +4055,7 @@ type DestroyContainerResponse struct {
 
 func (x *DestroyContainerResponse) Reset() {
 	*x = DestroyContainerResponse{}
-	mi := &file_nezia_v1_daemon_proto_msgTypes[51]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3631,7 +4067,7 @@ func (x *DestroyContainerResponse) String() string {
 func (*DestroyContainerResponse) ProtoMessage() {}
 
 func (x *DestroyContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nezia_v1_daemon_proto_msgTypes[51]
+	mi := &file_nezia_v1_daemon_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3644,7 +4080,7 @@ func (x *DestroyContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DestroyContainerResponse.ProtoReflect.Descriptor instead.
 func (*DestroyContainerResponse) Descriptor() ([]byte, []int) {
-	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{51}
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DestroyContainerResponse) GetDestroyed() bool {
@@ -3673,13 +4109,25 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x05pitch\x18\x03 \x01(\x02R\x05pitch\x12\x18\n" +
 	"\alooping\x18\x04 \x01(\bR\alooping\x12\x10\n" +
 	"\x03bus\x18\x05 \x01(\tR\x03bus\x12(\n" +
-	"\x04clip\x18\x06 \x01(\v2\x14.nezia.v1.ClipParamsR\x04clip\"\xb9\x01\n" +
+	"\x04clip\x18\x06 \x01(\v2\x14.nezia.v1.ClipParamsR\x04clip\"\xea\x01\n" +
 	"\n" +
 	"ClipParams\x12\x1a\n" +
 	"\bpriority\x18\x01 \x01(\rR\bpriority\x121\n" +
 	"\aspatial\x18\x02 \x01(\v2\x17.nezia.v1.SpatialParamsR\aspatial\x12-\n" +
 	"\aeffects\x18\x03 \x03(\v2\x13.nezia.v1.EffectDefR\aeffects\x12-\n" +
-	"\x05sends\x18\x04 \x03(\v2\x17.nezia.v1.SourceSendDefR\x05sends\"\xe9\x01\n" +
+	"\x05sends\x18\x04 \x03(\v2\x17.nezia.v1.SourceSendDefR\x05sends\x12/\n" +
+	"\x06params\x18\x05 \x03(\v2\x17.nezia.v1.GameParamLinkR\x06params\"\xb1\x01\n" +
+	"\fGameParamDef\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
+	"\x03min\x18\x02 \x01(\x02R\x03min\x12\x10\n" +
+	"\x03max\x18\x03 \x01(\x02R\x03max\x12#\n" +
+	"\rdefault_value\x18\x04 \x01(\x02R\fdefaultValue\x12!\n" +
+	"\frise_seconds\x18\x05 \x01(\x02R\vriseSeconds\x12!\n" +
+	"\ffall_seconds\x18\x06 \x01(\x02R\vfallSeconds\"\x86\x01\n" +
+	"\rGameParamLink\x12,\n" +
+	"\x05param\x18\x01 \x01(\v2\x16.nezia.v1.GameParamDefR\x05param\x121\n" +
+	"\x06target\x18\x02 \x01(\x0e2\x19.nezia.v1.GameParamTargetR\x06target\x12\x14\n" +
+	"\x05curve\x18\x03 \x03(\x02R\x05curve\"\xe9\x01\n" +
 	"\rSpatialParams\x120\n" +
 	"\x05model\x18\x01 \x01(\x0e2\x1a.nezia.v1.AttenuationModelR\x05model\x12!\n" +
 	"\fmin_distance\x18\x02 \x01(\x02R\vminDistance\x12!\n" +
@@ -3700,7 +4148,14 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\"\x10\n" +
 	"\x0eStopAllRequest\"-\n" +
 	"\x0fStopAllResponse\x12\x1a\n" +
-	"\baccepted\x18\x01 \x01(\bR\baccepted\"=\n" +
+	"\baccepted\x18\x01 \x01(\bR\baccepted\"H\n" +
+	"\x14SetGameParamsRequest\x120\n" +
+	"\x06values\x18\x01 \x03(\v2\x18.nezia.v1.GameParamValueR\x06values\":\n" +
+	"\x0eGameParamValue\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x02R\x05value\"5\n" +
+	"\x15SetGameParamsResponse\x12\x1c\n" +
+	"\tundefined\x18\x01 \x03(\tR\tundefined\"=\n" +
 	"\x13ComputePeaksRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04bins\x18\x02 \x01(\rR\x04bins\",\n" +
@@ -3792,13 +4247,14 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x03bus\x18\x02 \x01(\v2\x13.nezia.v1.BusHandleR\x03bus\"[\n" +
 	"\bMixerDef\x12&\n" +
 	"\x05buses\x18\x01 \x03(\v2\x10.nezia.v1.BusDefR\x05buses\x12'\n" +
-	"\x05sends\x18\x02 \x03(\v2\x11.nezia.v1.SendDefR\x05sends\"\x8d\x01\n" +
+	"\x05sends\x18\x02 \x03(\v2\x11.nezia.v1.SendDefR\x05sends\"\xbe\x01\n" +
 	"\x06BusDef\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06parent\x18\x02 \x01(\tR\x06parent\x12\x12\n" +
 	"\x04gain\x18\x03 \x01(\x02R\x04gain\x12\x14\n" +
 	"\x05muted\x18\x04 \x01(\bR\x05muted\x12-\n" +
-	"\aeffects\x18\x05 \x03(\v2\x13.nezia.v1.EffectDefR\aeffects\"\xc3\x02\n" +
+	"\aeffects\x18\x05 \x03(\v2\x13.nezia.v1.EffectDefR\aeffects\x12/\n" +
+	"\x06params\x18\x06 \x03(\v2\x17.nezia.v1.GameParamLinkR\x06params\"\xf4\x02\n" +
 	"\tEffectDef\x123\n" +
 	"\bposition\x18\x01 \x01(\x0e2\x17.nezia.v1.ChainPositionR\bposition\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\x124\n" +
@@ -3807,8 +4263,13 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x06reverb\x18\x05 \x01(\v2\x16.nezia.v1.ReverbParamsH\x00R\x06reverb\x12<\n" +
 	"\n" +
 	"compressor\x18\x06 \x01(\v2\x1a.nezia.v1.CompressorParamsH\x00R\n" +
-	"compressorB\b\n" +
-	"\x06params\"5\n" +
+	"compressor\x12/\n" +
+	"\x05links\x18\a \x03(\v2\x19.nezia.v1.EffectParamLinkR\x05linksB\b\n" +
+	"\x06params\"x\n" +
+	"\x0fEffectParamLink\x12,\n" +
+	"\x05param\x18\x01 \x01(\v2\x16.nezia.v1.GameParamDefR\x05param\x12!\n" +
+	"\feffect_param\x18\x02 \x01(\rR\veffectParam\x12\x14\n" +
+	"\x05curve\x18\x03 \x03(\x02R\x05curve\"5\n" +
 	"\rLowPassParams\x12\x16\n" +
 	"\x06cutoff\x18\x01 \x01(\x02R\x06cutoff\x12\f\n" +
 	"\x01q\x18\x02 \x01(\x02R\x01q\"6\n" +
@@ -3842,9 +4303,10 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x06target\"G\n" +
 	"\x10CompressorTarget\x12\x10\n" +
 	"\x03bus\x18\x01 \x01(\tR\x03bus\x12!\n" +
-	"\feffect_index\x18\x02 \x01(\rR\veffectIndex\"H\n" +
+	"\feffect_index\x18\x02 \x01(\rR\veffectIndex\"r\n" +
 	"\x16CreateContainerRequest\x12.\n" +
-	"\bchildren\x18\x01 \x03(\v2\x12.nezia.v1.BufferIdR\bchildren\"R\n" +
+	"\bchildren\x18\x01 \x03(\v2\x12.nezia.v1.BufferIdR\bchildren\x12(\n" +
+	"\x04clip\x18\x02 \x01(\v2\x14.nezia.v1.ClipParamsR\x04clip\"R\n" +
 	"\x17CreateContainerResponse\x127\n" +
 	"\tcontainer\x18\x01 \x01(\v2\x19.nezia.v1.ContainerHandleR\tcontainer\"\xa9\x01\n" +
 	"\x14PlayContainerRequest\x127\n" +
@@ -3866,7 +4328,11 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x17ADPCM_LAYER_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10ADPCM_LAYER_BASE\x10\x01\x12\x13\n" +
 	"\x0fADPCM_LAYER_MID\x10\x02\x12\x14\n" +
-	"\x10ADPCM_LAYER_HIGH\x10\x03*\xb5\x01\n" +
+	"\x10ADPCM_LAYER_HIGH\x10\x03*l\n" +
+	"\x0fGameParamTarget\x12\x1c\n" +
+	"\x18GAME_PARAM_TARGET_VOLUME\x10\x00\x12\x1b\n" +
+	"\x17GAME_PARAM_TARGET_PITCH\x10\x01\x12\x1e\n" +
+	"\x1aGAME_PARAM_TARGET_LOW_PASS\x10\x02*\xb5\x01\n" +
 	"\x10AttenuationModel\x12&\n" +
 	"\"ATTENUATION_MODEL_INVERSE_DISTANCE\x10\x00\x12\x1a\n" +
 	"\x16ATTENUATION_MODEL_NONE\x10\x01\x12\x1c\n" +
@@ -3910,7 +4376,7 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x1cEVENT_FAIL_REASON_UNKNOWN_ID\x10\x02*@\n" +
 	"\rChainPosition\x12\x16\n" +
 	"\x12CHAIN_POSITION_PRE\x10\x00\x12\x17\n" +
-	"\x13CHAIN_POSITION_POST\x10\x012\xab\x06\n" +
+	"\x13CHAIN_POSITION_POST\x10\x012\xfd\x06\n" +
 	"\rPreviewDaemon\x12G\n" +
 	"\n" +
 	"LoadBuffer\x12\x1b.nezia.v1.LoadBufferRequest\x1a\x1c.nezia.v1.LoadBufferResponse\x125\n" +
@@ -3922,7 +4388,8 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x0fCreateContainer\x12 .nezia.v1.CreateContainerRequest\x1a!.nezia.v1.CreateContainerResponse\x12G\n" +
 	"\rPlayContainer\x12\x1e.nezia.v1.PlayContainerRequest\x1a\x16.nezia.v1.PlayResponse\x12Y\n" +
 	"\x10DestroyContainer\x12!.nezia.v1.DestroyContainerRequest\x1a\".nezia.v1.DestroyContainerResponse\x12M\n" +
-	"\fComputePeaks\x12\x1d.nezia.v1.ComputePeaksRequest\x1a\x1e.nezia.v1.ComputePeaksResponse\x12[\n" +
+	"\fComputePeaks\x12\x1d.nezia.v1.ComputePeaksRequest\x1a\x1e.nezia.v1.ComputePeaksResponse\x12P\n" +
+	"\rSetGameParams\x12\x1e.nezia.v1.SetGameParamsRequest\x1a\x1f.nezia.v1.SetGameParamsResponse\x12[\n" +
 	"\x16SubscribeNotifications\x12'.nezia.v1.SubscribeNotificationsRequest\x1a\x16.nezia.v1.Notification0\x01b\x06proto3"
 
 var (
@@ -3937,167 +4404,184 @@ func file_nezia_v1_daemon_proto_rawDescGZIP() []byte {
 	return file_nezia_v1_daemon_proto_rawDescData
 }
 
-var file_nezia_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_nezia_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_nezia_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_nezia_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
 var file_nezia_v1_daemon_proto_goTypes = []any{
 	(BufferStorage)(0),                    // 0: nezia.v1.BufferStorage
 	(AdpcmLayer)(0),                       // 1: nezia.v1.AdpcmLayer
-	(AttenuationModel)(0),                 // 2: nezia.v1.AttenuationModel
-	(NotificationKind)(0),                 // 3: nezia.v1.NotificationKind
-	(EndReason)(0),                        // 4: nezia.v1.EndReason
-	(PlayFailReason)(0),                   // 5: nezia.v1.PlayFailReason
-	(EventFailReason)(0),                  // 6: nezia.v1.EventFailReason
-	(ChainPosition)(0),                    // 7: nezia.v1.ChainPosition
-	(*LoadBufferRequest)(nil),             // 8: nezia.v1.LoadBufferRequest
-	(*LoadBufferResponse)(nil),            // 9: nezia.v1.LoadBufferResponse
-	(*PlayRequest)(nil),                   // 10: nezia.v1.PlayRequest
-	(*ClipParams)(nil),                    // 11: nezia.v1.ClipParams
-	(*SpatialParams)(nil),                 // 12: nezia.v1.SpatialParams
-	(*SourceSendDef)(nil),                 // 13: nezia.v1.SourceSendDef
-	(*PlayResponse)(nil),                  // 14: nezia.v1.PlayResponse
-	(*StopRequest)(nil),                   // 15: nezia.v1.StopRequest
-	(*StopResponse)(nil),                  // 16: nezia.v1.StopResponse
-	(*StopAllRequest)(nil),                // 17: nezia.v1.StopAllRequest
-	(*StopAllResponse)(nil),               // 18: nezia.v1.StopAllResponse
-	(*ComputePeaksRequest)(nil),           // 19: nezia.v1.ComputePeaksRequest
-	(*ComputePeaksResponse)(nil),          // 20: nezia.v1.ComputePeaksResponse
-	(*PingRequest)(nil),                   // 21: nezia.v1.PingRequest
-	(*PingResponse)(nil),                  // 22: nezia.v1.PingResponse
-	(*SubscribeNotificationsRequest)(nil), // 23: nezia.v1.SubscribeNotificationsRequest
-	(*Notification)(nil),                  // 24: nezia.v1.Notification
-	(*VoiceEnded)(nil),                    // 25: nezia.v1.VoiceEnded
-	(*StreamingUnderrun)(nil),             // 26: nezia.v1.StreamingUnderrun
-	(*CaptureOverflow)(nil),               // 27: nezia.v1.CaptureOverflow
-	(*EventEnded)(nil),                    // 28: nezia.v1.EventEnded
-	(*UserNotify)(nil),                    // 29: nezia.v1.UserNotify
-	(*EventFailed)(nil),                   // 30: nezia.v1.EventFailed
-	(*EventStarted)(nil),                  // 31: nezia.v1.EventStarted
-	(*PlayFailed)(nil),                    // 32: nezia.v1.PlayFailed
-	(*ContainerPicked)(nil),               // 33: nezia.v1.ContainerPicked
-	(*SnapshotFadeCompleted)(nil),         // 34: nezia.v1.SnapshotFadeCompleted
-	(*DeviceLost)(nil),                    // 35: nezia.v1.DeviceLost
-	(*VoiceStarted)(nil),                  // 36: nezia.v1.VoiceStarted
-	(*VoiceVirtualized)(nil),              // 37: nezia.v1.VoiceVirtualized
-	(*VoiceRestored)(nil),                 // 38: nezia.v1.VoiceRestored
-	(*LoopWrapped)(nil),                   // 39: nezia.v1.LoopWrapped
-	(*FilteredVoiceOverflow)(nil),         // 40: nezia.v1.FilteredVoiceOverflow
-	(*ParamVoiceOverflow)(nil),            // 41: nezia.v1.ParamVoiceOverflow
-	(*SubscriberLagged)(nil),              // 42: nezia.v1.SubscriberLagged
-	(*LoadMixerRequest)(nil),              // 43: nezia.v1.LoadMixerRequest
-	(*LoadMixerResponse)(nil),             // 44: nezia.v1.LoadMixerResponse
-	(*NamedBus)(nil),                      // 45: nezia.v1.NamedBus
-	(*MixerDef)(nil),                      // 46: nezia.v1.MixerDef
-	(*BusDef)(nil),                        // 47: nezia.v1.BusDef
-	(*EffectDef)(nil),                     // 48: nezia.v1.EffectDef
-	(*LowPassParams)(nil),                 // 49: nezia.v1.LowPassParams
-	(*HighPassParams)(nil),                // 50: nezia.v1.HighPassParams
-	(*ReverbParams)(nil),                  // 51: nezia.v1.ReverbParams
-	(*CompressorParams)(nil),              // 52: nezia.v1.CompressorParams
-	(*SendDef)(nil),                       // 53: nezia.v1.SendDef
-	(*CompressorTarget)(nil),              // 54: nezia.v1.CompressorTarget
-	(*CreateContainerRequest)(nil),        // 55: nezia.v1.CreateContainerRequest
-	(*CreateContainerResponse)(nil),       // 56: nezia.v1.CreateContainerResponse
-	(*PlayContainerRequest)(nil),          // 57: nezia.v1.PlayContainerRequest
-	(*DestroyContainerRequest)(nil),       // 58: nezia.v1.DestroyContainerRequest
-	(*DestroyContainerResponse)(nil),      // 59: nezia.v1.DestroyContainerResponse
-	(*BufferId)(nil),                      // 60: nezia.v1.BufferId
-	(*PlayingHandle)(nil),                 // 61: nezia.v1.PlayingHandle
-	(*SnapshotHandle)(nil),                // 62: nezia.v1.SnapshotHandle
-	(*BusHandle)(nil),                     // 63: nezia.v1.BusHandle
-	(*ContainerHandle)(nil),               // 64: nezia.v1.ContainerHandle
+	(GameParamTarget)(0),                  // 2: nezia.v1.GameParamTarget
+	(AttenuationModel)(0),                 // 3: nezia.v1.AttenuationModel
+	(NotificationKind)(0),                 // 4: nezia.v1.NotificationKind
+	(EndReason)(0),                        // 5: nezia.v1.EndReason
+	(PlayFailReason)(0),                   // 6: nezia.v1.PlayFailReason
+	(EventFailReason)(0),                  // 7: nezia.v1.EventFailReason
+	(ChainPosition)(0),                    // 8: nezia.v1.ChainPosition
+	(*LoadBufferRequest)(nil),             // 9: nezia.v1.LoadBufferRequest
+	(*LoadBufferResponse)(nil),            // 10: nezia.v1.LoadBufferResponse
+	(*PlayRequest)(nil),                   // 11: nezia.v1.PlayRequest
+	(*ClipParams)(nil),                    // 12: nezia.v1.ClipParams
+	(*GameParamDef)(nil),                  // 13: nezia.v1.GameParamDef
+	(*GameParamLink)(nil),                 // 14: nezia.v1.GameParamLink
+	(*SpatialParams)(nil),                 // 15: nezia.v1.SpatialParams
+	(*SourceSendDef)(nil),                 // 16: nezia.v1.SourceSendDef
+	(*PlayResponse)(nil),                  // 17: nezia.v1.PlayResponse
+	(*StopRequest)(nil),                   // 18: nezia.v1.StopRequest
+	(*StopResponse)(nil),                  // 19: nezia.v1.StopResponse
+	(*StopAllRequest)(nil),                // 20: nezia.v1.StopAllRequest
+	(*StopAllResponse)(nil),               // 21: nezia.v1.StopAllResponse
+	(*SetGameParamsRequest)(nil),          // 22: nezia.v1.SetGameParamsRequest
+	(*GameParamValue)(nil),                // 23: nezia.v1.GameParamValue
+	(*SetGameParamsResponse)(nil),         // 24: nezia.v1.SetGameParamsResponse
+	(*ComputePeaksRequest)(nil),           // 25: nezia.v1.ComputePeaksRequest
+	(*ComputePeaksResponse)(nil),          // 26: nezia.v1.ComputePeaksResponse
+	(*PingRequest)(nil),                   // 27: nezia.v1.PingRequest
+	(*PingResponse)(nil),                  // 28: nezia.v1.PingResponse
+	(*SubscribeNotificationsRequest)(nil), // 29: nezia.v1.SubscribeNotificationsRequest
+	(*Notification)(nil),                  // 30: nezia.v1.Notification
+	(*VoiceEnded)(nil),                    // 31: nezia.v1.VoiceEnded
+	(*StreamingUnderrun)(nil),             // 32: nezia.v1.StreamingUnderrun
+	(*CaptureOverflow)(nil),               // 33: nezia.v1.CaptureOverflow
+	(*EventEnded)(nil),                    // 34: nezia.v1.EventEnded
+	(*UserNotify)(nil),                    // 35: nezia.v1.UserNotify
+	(*EventFailed)(nil),                   // 36: nezia.v1.EventFailed
+	(*EventStarted)(nil),                  // 37: nezia.v1.EventStarted
+	(*PlayFailed)(nil),                    // 38: nezia.v1.PlayFailed
+	(*ContainerPicked)(nil),               // 39: nezia.v1.ContainerPicked
+	(*SnapshotFadeCompleted)(nil),         // 40: nezia.v1.SnapshotFadeCompleted
+	(*DeviceLost)(nil),                    // 41: nezia.v1.DeviceLost
+	(*VoiceStarted)(nil),                  // 42: nezia.v1.VoiceStarted
+	(*VoiceVirtualized)(nil),              // 43: nezia.v1.VoiceVirtualized
+	(*VoiceRestored)(nil),                 // 44: nezia.v1.VoiceRestored
+	(*LoopWrapped)(nil),                   // 45: nezia.v1.LoopWrapped
+	(*FilteredVoiceOverflow)(nil),         // 46: nezia.v1.FilteredVoiceOverflow
+	(*ParamVoiceOverflow)(nil),            // 47: nezia.v1.ParamVoiceOverflow
+	(*SubscriberLagged)(nil),              // 48: nezia.v1.SubscriberLagged
+	(*LoadMixerRequest)(nil),              // 49: nezia.v1.LoadMixerRequest
+	(*LoadMixerResponse)(nil),             // 50: nezia.v1.LoadMixerResponse
+	(*NamedBus)(nil),                      // 51: nezia.v1.NamedBus
+	(*MixerDef)(nil),                      // 52: nezia.v1.MixerDef
+	(*BusDef)(nil),                        // 53: nezia.v1.BusDef
+	(*EffectDef)(nil),                     // 54: nezia.v1.EffectDef
+	(*EffectParamLink)(nil),               // 55: nezia.v1.EffectParamLink
+	(*LowPassParams)(nil),                 // 56: nezia.v1.LowPassParams
+	(*HighPassParams)(nil),                // 57: nezia.v1.HighPassParams
+	(*ReverbParams)(nil),                  // 58: nezia.v1.ReverbParams
+	(*CompressorParams)(nil),              // 59: nezia.v1.CompressorParams
+	(*SendDef)(nil),                       // 60: nezia.v1.SendDef
+	(*CompressorTarget)(nil),              // 61: nezia.v1.CompressorTarget
+	(*CreateContainerRequest)(nil),        // 62: nezia.v1.CreateContainerRequest
+	(*CreateContainerResponse)(nil),       // 63: nezia.v1.CreateContainerResponse
+	(*PlayContainerRequest)(nil),          // 64: nezia.v1.PlayContainerRequest
+	(*DestroyContainerRequest)(nil),       // 65: nezia.v1.DestroyContainerRequest
+	(*DestroyContainerResponse)(nil),      // 66: nezia.v1.DestroyContainerResponse
+	(*BufferId)(nil),                      // 67: nezia.v1.BufferId
+	(*PlayingHandle)(nil),                 // 68: nezia.v1.PlayingHandle
+	(*SnapshotHandle)(nil),                // 69: nezia.v1.SnapshotHandle
+	(*BusHandle)(nil),                     // 70: nezia.v1.BusHandle
+	(*ContainerHandle)(nil),               // 71: nezia.v1.ContainerHandle
 }
 var file_nezia_v1_daemon_proto_depIdxs = []int32{
 	0,  // 0: nezia.v1.LoadBufferRequest.storage:type_name -> nezia.v1.BufferStorage
 	1,  // 1: nezia.v1.LoadBufferRequest.max_layer:type_name -> nezia.v1.AdpcmLayer
-	60, // 2: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
-	60, // 3: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
-	11, // 4: nezia.v1.PlayRequest.clip:type_name -> nezia.v1.ClipParams
-	12, // 5: nezia.v1.ClipParams.spatial:type_name -> nezia.v1.SpatialParams
-	48, // 6: nezia.v1.ClipParams.effects:type_name -> nezia.v1.EffectDef
-	13, // 7: nezia.v1.ClipParams.sends:type_name -> nezia.v1.SourceSendDef
-	2,  // 8: nezia.v1.SpatialParams.model:type_name -> nezia.v1.AttenuationModel
-	7,  // 9: nezia.v1.SourceSendDef.position:type_name -> nezia.v1.ChainPosition
-	61, // 10: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
-	61, // 11: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
-	3,  // 12: nezia.v1.SubscribeNotificationsRequest.kinds:type_name -> nezia.v1.NotificationKind
-	25, // 13: nezia.v1.Notification.voice_ended:type_name -> nezia.v1.VoiceEnded
-	26, // 14: nezia.v1.Notification.streaming_underrun:type_name -> nezia.v1.StreamingUnderrun
-	27, // 15: nezia.v1.Notification.capture_overflow:type_name -> nezia.v1.CaptureOverflow
-	28, // 16: nezia.v1.Notification.event_ended:type_name -> nezia.v1.EventEnded
-	29, // 17: nezia.v1.Notification.user_notify:type_name -> nezia.v1.UserNotify
-	30, // 18: nezia.v1.Notification.event_failed:type_name -> nezia.v1.EventFailed
-	31, // 19: nezia.v1.Notification.event_started:type_name -> nezia.v1.EventStarted
-	32, // 20: nezia.v1.Notification.play_failed:type_name -> nezia.v1.PlayFailed
-	33, // 21: nezia.v1.Notification.container_picked:type_name -> nezia.v1.ContainerPicked
-	34, // 22: nezia.v1.Notification.snapshot_fade_completed:type_name -> nezia.v1.SnapshotFadeCompleted
-	35, // 23: nezia.v1.Notification.device_lost:type_name -> nezia.v1.DeviceLost
-	36, // 24: nezia.v1.Notification.voice_started:type_name -> nezia.v1.VoiceStarted
-	37, // 25: nezia.v1.Notification.voice_virtualized:type_name -> nezia.v1.VoiceVirtualized
-	38, // 26: nezia.v1.Notification.voice_restored:type_name -> nezia.v1.VoiceRestored
-	39, // 27: nezia.v1.Notification.loop_wrapped:type_name -> nezia.v1.LoopWrapped
-	40, // 28: nezia.v1.Notification.filtered_voice_overflow:type_name -> nezia.v1.FilteredVoiceOverflow
-	41, // 29: nezia.v1.Notification.param_voice_overflow:type_name -> nezia.v1.ParamVoiceOverflow
-	42, // 30: nezia.v1.Notification.subscriber_lagged:type_name -> nezia.v1.SubscriberLagged
-	61, // 31: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
-	4,  // 32: nezia.v1.VoiceEnded.reason:type_name -> nezia.v1.EndReason
-	60, // 33: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
-	61, // 34: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
-	61, // 35: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
-	61, // 36: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
-	6,  // 37: nezia.v1.EventFailed.reason:type_name -> nezia.v1.EventFailReason
-	61, // 38: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
-	61, // 39: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
-	5,  // 40: nezia.v1.PlayFailed.reason:type_name -> nezia.v1.PlayFailReason
-	61, // 41: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
-	62, // 42: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
-	61, // 43: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
-	61, // 44: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
-	61, // 45: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
-	61, // 46: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
-	46, // 47: nezia.v1.LoadMixerRequest.mixer:type_name -> nezia.v1.MixerDef
-	45, // 48: nezia.v1.LoadMixerResponse.buses:type_name -> nezia.v1.NamedBus
-	63, // 49: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
-	47, // 50: nezia.v1.MixerDef.buses:type_name -> nezia.v1.BusDef
-	53, // 51: nezia.v1.MixerDef.sends:type_name -> nezia.v1.SendDef
-	48, // 52: nezia.v1.BusDef.effects:type_name -> nezia.v1.EffectDef
-	7,  // 53: nezia.v1.EffectDef.position:type_name -> nezia.v1.ChainPosition
-	49, // 54: nezia.v1.EffectDef.low_pass:type_name -> nezia.v1.LowPassParams
-	50, // 55: nezia.v1.EffectDef.high_pass:type_name -> nezia.v1.HighPassParams
-	51, // 56: nezia.v1.EffectDef.reverb:type_name -> nezia.v1.ReverbParams
-	52, // 57: nezia.v1.EffectDef.compressor:type_name -> nezia.v1.CompressorParams
-	54, // 58: nezia.v1.SendDef.compressor:type_name -> nezia.v1.CompressorTarget
-	7,  // 59: nezia.v1.SendDef.position:type_name -> nezia.v1.ChainPosition
-	60, // 60: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
-	64, // 61: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
-	64, // 62: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	64, // 63: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	8,  // 64: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
-	10, // 65: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
-	15, // 66: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
-	17, // 67: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
-	21, // 68: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
-	43, // 69: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
-	55, // 70: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
-	57, // 71: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
-	58, // 72: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
-	19, // 73: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
-	23, // 74: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
-	9,  // 75: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
-	14, // 76: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
-	16, // 77: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
-	18, // 78: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
-	22, // 79: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
-	44, // 80: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
-	56, // 81: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
-	14, // 82: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
-	59, // 83: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
-	20, // 84: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
-	24, // 85: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
-	75, // [75:86] is the sub-list for method output_type
-	64, // [64:75] is the sub-list for method input_type
-	64, // [64:64] is the sub-list for extension type_name
-	64, // [64:64] is the sub-list for extension extendee
-	0,  // [0:64] is the sub-list for field type_name
+	67, // 2: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
+	67, // 3: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
+	12, // 4: nezia.v1.PlayRequest.clip:type_name -> nezia.v1.ClipParams
+	15, // 5: nezia.v1.ClipParams.spatial:type_name -> nezia.v1.SpatialParams
+	54, // 6: nezia.v1.ClipParams.effects:type_name -> nezia.v1.EffectDef
+	16, // 7: nezia.v1.ClipParams.sends:type_name -> nezia.v1.SourceSendDef
+	14, // 8: nezia.v1.ClipParams.params:type_name -> nezia.v1.GameParamLink
+	13, // 9: nezia.v1.GameParamLink.param:type_name -> nezia.v1.GameParamDef
+	2,  // 10: nezia.v1.GameParamLink.target:type_name -> nezia.v1.GameParamTarget
+	3,  // 11: nezia.v1.SpatialParams.model:type_name -> nezia.v1.AttenuationModel
+	8,  // 12: nezia.v1.SourceSendDef.position:type_name -> nezia.v1.ChainPosition
+	68, // 13: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
+	68, // 14: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
+	23, // 15: nezia.v1.SetGameParamsRequest.values:type_name -> nezia.v1.GameParamValue
+	4,  // 16: nezia.v1.SubscribeNotificationsRequest.kinds:type_name -> nezia.v1.NotificationKind
+	31, // 17: nezia.v1.Notification.voice_ended:type_name -> nezia.v1.VoiceEnded
+	32, // 18: nezia.v1.Notification.streaming_underrun:type_name -> nezia.v1.StreamingUnderrun
+	33, // 19: nezia.v1.Notification.capture_overflow:type_name -> nezia.v1.CaptureOverflow
+	34, // 20: nezia.v1.Notification.event_ended:type_name -> nezia.v1.EventEnded
+	35, // 21: nezia.v1.Notification.user_notify:type_name -> nezia.v1.UserNotify
+	36, // 22: nezia.v1.Notification.event_failed:type_name -> nezia.v1.EventFailed
+	37, // 23: nezia.v1.Notification.event_started:type_name -> nezia.v1.EventStarted
+	38, // 24: nezia.v1.Notification.play_failed:type_name -> nezia.v1.PlayFailed
+	39, // 25: nezia.v1.Notification.container_picked:type_name -> nezia.v1.ContainerPicked
+	40, // 26: nezia.v1.Notification.snapshot_fade_completed:type_name -> nezia.v1.SnapshotFadeCompleted
+	41, // 27: nezia.v1.Notification.device_lost:type_name -> nezia.v1.DeviceLost
+	42, // 28: nezia.v1.Notification.voice_started:type_name -> nezia.v1.VoiceStarted
+	43, // 29: nezia.v1.Notification.voice_virtualized:type_name -> nezia.v1.VoiceVirtualized
+	44, // 30: nezia.v1.Notification.voice_restored:type_name -> nezia.v1.VoiceRestored
+	45, // 31: nezia.v1.Notification.loop_wrapped:type_name -> nezia.v1.LoopWrapped
+	46, // 32: nezia.v1.Notification.filtered_voice_overflow:type_name -> nezia.v1.FilteredVoiceOverflow
+	47, // 33: nezia.v1.Notification.param_voice_overflow:type_name -> nezia.v1.ParamVoiceOverflow
+	48, // 34: nezia.v1.Notification.subscriber_lagged:type_name -> nezia.v1.SubscriberLagged
+	68, // 35: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
+	5,  // 36: nezia.v1.VoiceEnded.reason:type_name -> nezia.v1.EndReason
+	67, // 37: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
+	68, // 38: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
+	68, // 39: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
+	68, // 40: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
+	7,  // 41: nezia.v1.EventFailed.reason:type_name -> nezia.v1.EventFailReason
+	68, // 42: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
+	68, // 43: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
+	6,  // 44: nezia.v1.PlayFailed.reason:type_name -> nezia.v1.PlayFailReason
+	68, // 45: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
+	69, // 46: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
+	68, // 47: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
+	68, // 48: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
+	68, // 49: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
+	68, // 50: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
+	52, // 51: nezia.v1.LoadMixerRequest.mixer:type_name -> nezia.v1.MixerDef
+	51, // 52: nezia.v1.LoadMixerResponse.buses:type_name -> nezia.v1.NamedBus
+	70, // 53: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
+	53, // 54: nezia.v1.MixerDef.buses:type_name -> nezia.v1.BusDef
+	60, // 55: nezia.v1.MixerDef.sends:type_name -> nezia.v1.SendDef
+	54, // 56: nezia.v1.BusDef.effects:type_name -> nezia.v1.EffectDef
+	14, // 57: nezia.v1.BusDef.params:type_name -> nezia.v1.GameParamLink
+	8,  // 58: nezia.v1.EffectDef.position:type_name -> nezia.v1.ChainPosition
+	56, // 59: nezia.v1.EffectDef.low_pass:type_name -> nezia.v1.LowPassParams
+	57, // 60: nezia.v1.EffectDef.high_pass:type_name -> nezia.v1.HighPassParams
+	58, // 61: nezia.v1.EffectDef.reverb:type_name -> nezia.v1.ReverbParams
+	59, // 62: nezia.v1.EffectDef.compressor:type_name -> nezia.v1.CompressorParams
+	55, // 63: nezia.v1.EffectDef.links:type_name -> nezia.v1.EffectParamLink
+	13, // 64: nezia.v1.EffectParamLink.param:type_name -> nezia.v1.GameParamDef
+	61, // 65: nezia.v1.SendDef.compressor:type_name -> nezia.v1.CompressorTarget
+	8,  // 66: nezia.v1.SendDef.position:type_name -> nezia.v1.ChainPosition
+	67, // 67: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
+	12, // 68: nezia.v1.CreateContainerRequest.clip:type_name -> nezia.v1.ClipParams
+	71, // 69: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
+	71, // 70: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	71, // 71: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	9,  // 72: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
+	11, // 73: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
+	18, // 74: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
+	20, // 75: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
+	27, // 76: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
+	49, // 77: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
+	62, // 78: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
+	64, // 79: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
+	65, // 80: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
+	25, // 81: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
+	22, // 82: nezia.v1.PreviewDaemon.SetGameParams:input_type -> nezia.v1.SetGameParamsRequest
+	29, // 83: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
+	10, // 84: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
+	17, // 85: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
+	19, // 86: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
+	21, // 87: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
+	28, // 88: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
+	50, // 89: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
+	63, // 90: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
+	17, // 91: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
+	66, // 92: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
+	26, // 93: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
+	24, // 94: nezia.v1.PreviewDaemon.SetGameParams:output_type -> nezia.v1.SetGameParamsResponse
+	30, // 95: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
+	84, // [84:96] is the sub-list for method output_type
+	72, // [72:84] is the sub-list for method input_type
+	72, // [72:72] is the sub-list for extension type_name
+	72, // [72:72] is the sub-list for extension extendee
+	0,  // [0:72] is the sub-list for field type_name
 }
 
 func init() { file_nezia_v1_daemon_proto_init() }
@@ -4106,7 +4590,7 @@ func file_nezia_v1_daemon_proto_init() {
 		return
 	}
 	file_nezia_v1_common_proto_init()
-	file_nezia_v1_daemon_proto_msgTypes[16].OneofWrappers = []any{
+	file_nezia_v1_daemon_proto_msgTypes[21].OneofWrappers = []any{
 		(*Notification_VoiceEnded)(nil),
 		(*Notification_StreamingUnderrun)(nil),
 		(*Notification_CaptureOverflow)(nil),
@@ -4126,13 +4610,13 @@ func file_nezia_v1_daemon_proto_init() {
 		(*Notification_ParamVoiceOverflow)(nil),
 		(*Notification_SubscriberLagged)(nil),
 	}
-	file_nezia_v1_daemon_proto_msgTypes[40].OneofWrappers = []any{
+	file_nezia_v1_daemon_proto_msgTypes[45].OneofWrappers = []any{
 		(*EffectDef_LowPass)(nil),
 		(*EffectDef_HighPass)(nil),
 		(*EffectDef_Reverb)(nil),
 		(*EffectDef_Compressor)(nil),
 	}
-	file_nezia_v1_daemon_proto_msgTypes[45].OneofWrappers = []any{
+	file_nezia_v1_daemon_proto_msgTypes[51].OneofWrappers = []any{
 		(*SendDef_TargetBus)(nil),
 		(*SendDef_Compressor)(nil),
 	}
@@ -4141,8 +4625,8 @@ func file_nezia_v1_daemon_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nezia_v1_daemon_proto_rawDesc), len(file_nezia_v1_daemon_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   52,
+			NumEnums:      9,
+			NumMessages:   58,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
