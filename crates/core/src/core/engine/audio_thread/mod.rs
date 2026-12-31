@@ -88,6 +88,8 @@ pub(in crate::core::engine) struct AudioThread {
     /// Source Pre-Spatial chain 適用用の事前確保 mono スクラッチ。
     /// 容量は `MAX_MIX_BUFFER_SIZE / 1ch` でフレーム単位。サウンドスレッド alloc 0。
     mono_scratch: Vec<f32>,
+    /// 内蔵 LPF を使うボイスをまとめて処理する作業領域。
+    pub(in crate::core::engine) voice_batch: crate::source::VoiceBatch,
     /// ADPCM のバッファを展開する作業領域。
     adpcm: AdpcmWork,
     /// Phase 3-4: 予約再生のサブコールバック開始 frame オフセット (per-source)。
@@ -184,6 +186,7 @@ impl AudioThread {
         playing_shared: Arc<crate::event::PlayingShared>,
         direct: Arc<crate::direct::DirectPath>,
         adpcm: AdpcmWork,
+        voice_batch: crate::source::VoiceBatch,
     ) -> Self {
         Self {
             command_consumer,
@@ -212,6 +215,7 @@ impl AudioThread {
             effect_worlds,
             voice_effects,
             mono_scratch: vec![0.0; crate::bus::MAX_MIX_BUFFER_SIZE],
+            voice_batch,
             adpcm,
             start_offset_scratch: vec![0; max_sources],
             shared_buffers,
@@ -560,6 +564,7 @@ impl AudioThread {
                 &mut self.effect_worlds,
                 &mut self.mono_scratch,
                 &mut self.adpcm,
+                &mut self.voice_batch,
                 &mut self.start_offset_scratch,
                 mix_buf,
                 crate::bus::MAX_MIX_BUFFER_SIZE,

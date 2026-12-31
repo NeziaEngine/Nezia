@@ -346,6 +346,12 @@ impl SpatialWorld {
         self.filtered.lpf(dense_index, src_channels)
     }
 
+    /// まとめて処理したあとの、内蔵 LPF の状態を戻す。
+    #[inline]
+    pub(crate) fn store_voice_lpf(&mut self, dense_index: usize, state: f32) {
+        self.filtered.store_lpf(dense_index, state);
+    }
+
     /// 鳴らさなかったボイスの内蔵 LPF を、最初の状態に戻す。
     #[inline]
     pub(crate) fn reset_voice_lpf(&mut self, dense_index: usize) {

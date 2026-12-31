@@ -6,6 +6,7 @@
 //! このモジュールは frame 内のパイプラインステージで分割されている:
 //! - [`scheduled`] — Phase 0.5: 予約再生 (PlayScheduled) の発音判定
 //! - [`send_route`] — Source 起点 Send (User-Defined Aux Send) の宛先解決と書き出し
+//! - [`voice_batch`] — 内蔵 LPF を使うボイスの、フィルタとバスへの加算をまとめて行う
 //! - [`mix_adpcm`] — 層つき ADPCM のバッファの展開とミキシング
 //! - [`mix_static`] — 静的バッファのミキシング (looping wrap あり)
 //! - [`mix_streaming`] — ストリーミングバッファのミキシング (worker が wrap 吸収済み)
@@ -31,6 +32,7 @@ mod mix_streaming;
 mod output;
 mod scheduled;
 mod send_route;
+mod voice_batch;
 
 use std::sync::Arc;
 
@@ -54,6 +56,7 @@ use mix_streaming::{Advanced, mix_streaming, skip_streaming};
 use output::VoiceOutput;
 use scheduled::activate_scheduled;
 use send_route::SendOutput;
+pub(crate) use voice_batch::VoiceBatch;
 
 #[cfg(test)]
 mod stop_tests {
@@ -185,6 +188,7 @@ impl SourceMixingSystem {
         effect_worlds: &mut EffectWorlds,
         mono_scratch: &mut [f32],
         adpcm: &mut AdpcmWork,
+        batch: &mut VoiceBatch,
         start_offset_scratch: &mut [u32],
         bus_mix_buffer: &mut [f32],
         bus_stride: usize,
@@ -232,6 +236,7 @@ impl SourceMixingSystem {
             effect_worlds,
             mono_scratch,
             adpcm,
+            batch: Some(batch),
             bus_mix_buffer,
             bus_stride,
             device_channels,
@@ -239,6 +244,9 @@ impl SourceMixingSystem {
             buffers,
         };
         let frames = sample_count.min(bus_stride) / device_channels.max(1);
+        if let Some(batch) = &mut ctx.batch {
+            batch.begin(frames);
+        }
         for source_i in 0..source_count {
             // Sequence のボイスは、コールバックの途中で次の子へつなぐので別に鳴らす
             // (`audio_thread/sequence.rs`)。
@@ -283,6 +291,9 @@ impl SourceMixingSystem {
                 world.state[source_i] = SourceState::Stopped;
             }
         }
+        if let Some(batch) = &mut ctx.batch {
+            batch.flush(ctx.spatial, ctx.bus_mix_buffer, bus_stride);
+        }
         ctx.adpcm.reset();
     }
 
@@ -300,6 +311,8 @@ pub(crate) struct MixCtx<'a> {
     pub effect_worlds: &'a mut EffectWorlds,
     pub mono_scratch: &'a mut [f32],
     pub adpcm: &'a mut AdpcmWork,
+    /// 内蔵 LPF を使うボイスをまとめる場所。`None` なら 1 体ずつ処理する。
+    pub batch: Option<&'a mut VoiceBatch>,
     pub bus_mix_buffer: &'a mut [f32],
     pub bus_stride: usize,
     pub device_channels: usize,
@@ -446,7 +459,31 @@ pub(crate) fn mix_voice(
         Some(id) => world.gains.next(id, target, total_frames),
         None => StereoRamp::flat(target.0, target.1),
     };
-    let lpf = ctx.spatial.voice_lpf(source_i, src_channels);
+    // 内蔵 LPF だけを使うボイスは、フィルタとバスへの加算をまとめて行う。エフェクトチェーンか
+    // Send があるボイスは、ほかの処理と順番が絡むので 1 体ずつ処理する。
+    // ストリーミングは、供給が足りないと信号を書かないことがあるので載せない (前のボイスの信号が残る)。
+    let mut batch = ctx.batch.as_deref_mut().filter(|b| {
+        device_channels == 2
+            && !audio_buf.is_streaming()
+            && world.pre_count[source_i] == 0
+            && world.send_count_at(source_i) == 0
+            && b.accepts(from, to)
+    });
+    if let Some(batch) = &mut batch
+        && batch.is_full()
+    {
+        batch.flush(ctx.spatial, ctx.bus_mix_buffer, ctx.bus_stride);
+    }
+    let mut lpf = ctx.spatial.voice_lpf(source_i, src_channels);
+    let mut mono = &mut *ctx.mono_scratch;
+    let mut deferred = false;
+    if let Some(batch) = batch
+        && let Some(lpf) = lpf.take()
+    {
+        let bus = world.output_bus[source_i];
+        mono = batch.push(source_i, bus, gains, lpf);
+        deferred = true;
+    }
 
     // Source 起点 Send 用の Compressor sidechain_buffer の raw ptr。
     // mix_static / mix_streaming へ &mut EffectWorlds を渡すために raw ptr を別経路で
@@ -516,8 +553,9 @@ pub(crate) fn mix_voice(
         gains,
         chain: &chain_copy[..pre_count],
         lpf,
+        deferred,
         sends: &send_outputs[..active_sends],
-        mono: ctx.mono_scratch,
+        mono,
         effect_world: ctx.effect_world,
         effect_worlds: ctx.effect_worlds,
     };

@@ -3,7 +3,7 @@ mod curve;
 mod system;
 mod world;
 
-pub(crate) use cone::{ConeDef, VoiceLpf};
+pub(crate) use cone::{ConeDef, VoiceLpf, settle};
 pub use curve::{AttenuationCurve, AttenuationCurveId, CurveRegistry};
 pub use system::SpatialSystem;
 #[cfg(test)]

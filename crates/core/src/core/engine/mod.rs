@@ -45,6 +45,8 @@ mod source_api;
 mod source_state_cache;
 mod spatial_api;
 mod switch_api;
+#[cfg(test)]
+mod voice_batch_tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -420,11 +422,13 @@ impl EngineCore {
             config.audio_lod_noise_db,
             device_sample_rate,
         ));
+        let voice_batch = crate::source::VoiceBatch::new();
         let active_snapshot = crate::snapshot::ActiveSnapshot::with_capacity(config.max_buses);
         let audio_thread_static_bytes = (direct_scratch_bytes
             + active_snapshot.memory_bytes()
             + voice_state_scratch_bytes
             + adpcm.memory_bytes()
+            + voice_batch.memory_bytes()
             + bus_world.memory_bytes()
             + timed_actions.memory_bytes()
             + sequences.memory_bytes()
@@ -478,6 +482,7 @@ impl EngineCore {
             playings.shared(),
             Arc::clone(&direct),
             adpcm,
+            voice_batch,
         );
 
         let core = Self {

@@ -116,7 +116,7 @@ fn the_default_config_stays_within_its_memory_budget() {
     let config = EngineConfig::default();
     let budget = config.memory_budget(48_000, 2).unwrap();
     // 予算は意図して変えるときだけ書き換える。
-    assert!(budget.fixed_bytes < 3_800_000, "{budget:?}");
+    assert!(budget.fixed_bytes < 4_000_000, "{budget:?}");
     assert_eq!(budget.capture_bytes, 384_000);
 
     // 上限まで使っても、録音を有効にするまで増えない。
