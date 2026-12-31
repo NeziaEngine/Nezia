@@ -123,7 +123,7 @@ nezia-daemon ◄──── nezia-cli ◄──┼── AI エージェント
 **優先度の低い候補**: [ADPCM の層の自動ロード](../design/core/adpcm.md#層の自動ロード-優先度低)。見積もりでは
 効果が場面に左右されるため、実際のゲームで効果を確かめられたときだけ着手します。
 
-意図マクロは、編集のときだけ使う機能として [作り直しました](../design/authoring/intent-macro.md)。`nezia-cli` から使えるところまで実装済みで、残りは数値の調整と Unity の画面です。
+意図マクロは、編集のときだけ使う機能として [作り直しました](../design/authoring/intent-macro.md)。`nezia-cli` と Unity の画面まで実装済みで、残りは聴いて数値を決めることです。
 
 ---
 
