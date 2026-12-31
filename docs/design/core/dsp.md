@@ -176,6 +176,7 @@ struct LpfWorld {
 }
 ```
 
+- パラメータの読み書きは `EffectWorlds::param` / `set_param` を通す (コマンド・Snapshot・[ゲームパラメータ](game-parameter.md#バスにつなぐ) で共通)。今と同じ値なら書かず、`dirty` も立てない。
 - 係数再計算は **サウンドスレッドで `dirty` フラグを見て次回コールバック冒頭にフラッシュ**する。メイン側で係数 5 個を運ぶ案より `SetEffectParam` のサイズが小さく済む。
 - 高頻度オートメーション（毎フレーム cutoff を流すユースケース）が必要になったら Phase 3 で Atomic per-slot 化を再検討。Phase 2 では不要。
 

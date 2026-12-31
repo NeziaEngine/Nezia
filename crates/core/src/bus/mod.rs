@@ -791,6 +791,10 @@ mod tests {
         assert_eq!(gains(&w)[3], 0.0);
         assert!(w.set_send_position(post, SendPosition::Pre));
         assert_eq!(gains(&w)[3], 0.8);
+        // ゲームパラメータの分も掛ける。
+        w.mul_param_gain(reverb, 0.5);
+        assert_eq!(gains(&w)[2..], [0.8, 0.4]);
+        w.reset_param_gains();
         assert!(w.set_muted(reverb, true) && w.set_muted(group, true));
         assert_eq!(gains(&w), [0.8, 0.0, 0.0, 0.0]);
     }

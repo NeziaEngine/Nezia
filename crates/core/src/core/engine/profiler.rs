@@ -31,7 +31,7 @@ pub struct ProfilerBus {
     /// バスの EntityId (index / generation)。
     pub index: u32,
     pub generation: u32,
-    /// 現在の線形ゲイン (Snapshot 補間中はその瞬間値)。
+    /// 現在の線形ゲイン (Snapshot 補間中はその瞬間値、ゲームパラメータの分も掛けたもの)。
     pub gain: f32,
     pub muted: bool,
     /// 親 (出力先) バスの EntityId。マスターバス (ルート) は `parent_index = u32::MAX`。
@@ -286,7 +286,6 @@ pub(crate) fn publish_profiler_frame(
 
     // ── バス (dense 順) ──
     frame.buses.clear();
-    let gains = bus_world.gains();
     let muteds = bus_world.muteds();
     let parents = bus_world.output_bus_denses();
     let master = bus_world.master_entity();
@@ -306,7 +305,7 @@ pub(crate) fn publish_profiler_frame(
         frame.buses.push(ProfilerBus {
             index: id.index,
             generation: id.generation,
-            gain: gains[dense],
+            gain: bus_world.fader(dense),
             muted: muteds[dense],
             parent_index,
             parent_generation,

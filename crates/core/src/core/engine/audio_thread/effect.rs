@@ -6,10 +6,7 @@
 
 use crate::bus::BusWorld;
 use crate::bus::SendDestKind;
-use crate::effect::{
-    CompressorParam, EffectHost, EffectKind, EffectPosition, EffectWorld, EffectWorlds, HpfParam,
-    LimiterParam, LpfParam, Owner, PeakingEqParam, ReverbParam,
-};
+use crate::effect::{EffectHost, EffectKind, EffectPosition, EffectWorld, EffectWorlds, Owner};
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE, VoiceEffectPool};
 use crate::metrics::EngineMetrics;
 use crate::sound_object::{ChainDef, ClipEffect, ClipSendTarget};
@@ -212,66 +209,7 @@ pub(super) fn apply_effect_param(
     };
     let kind = effect_world.kinds()[meta_dense];
     let state_index = effect_world.state_indices()[meta_dense];
-    match kind {
-        EffectKind::Lpf => {
-            if param == LpfParam::Cutoff as u8 {
-                worlds.lpf.set_cutoff(state_index, value);
-            } else if param == LpfParam::Q as u8 {
-                worlds.lpf.set_q(state_index, value);
-            }
-        }
-        EffectKind::Hpf => {
-            if param == HpfParam::Cutoff as u8 {
-                worlds.hpf.set_cutoff(state_index, value);
-            } else if param == HpfParam::Q as u8 {
-                worlds.hpf.set_q(state_index, value);
-            }
-        }
-        EffectKind::Reverb => {
-            if param == ReverbParam::RoomSize as u8 {
-                worlds.reverb.set_room_size(state_index, value);
-            } else if param == ReverbParam::Damping as u8 {
-                worlds.reverb.set_damping(state_index, value);
-            } else if param == ReverbParam::Wet as u8 {
-                worlds.reverb.set_wet(state_index, value);
-            } else if param == ReverbParam::Dry as u8 {
-                worlds.reverb.set_dry(state_index, value);
-            } else if param == ReverbParam::Width as u8 {
-                worlds.reverb.set_width(state_index, value);
-            }
-        }
-        EffectKind::Compressor => {
-            if param == CompressorParam::ThresholdDb as u8 {
-                worlds.compressor.set_threshold_db(state_index, value);
-            } else if param == CompressorParam::Ratio as u8 {
-                worlds.compressor.set_ratio(state_index, value);
-            } else if param == CompressorParam::AttackMs as u8 {
-                worlds.compressor.set_attack_ms(state_index, value);
-            } else if param == CompressorParam::ReleaseMs as u8 {
-                worlds.compressor.set_release_ms(state_index, value);
-            } else if param == CompressorParam::KneeDb as u8 {
-                worlds.compressor.set_knee_db(state_index, value);
-            } else if param == CompressorParam::MakeupDb as u8 {
-                worlds.compressor.set_makeup_db(state_index, value);
-            }
-        }
-        EffectKind::PeakingEq => {
-            if param == PeakingEqParam::CenterHz as u8 {
-                worlds.peq.set_center_hz(state_index, value);
-            } else if param == PeakingEqParam::Q as u8 {
-                worlds.peq.set_q(state_index, value);
-            } else if param == PeakingEqParam::GainDb as u8 {
-                worlds.peq.set_gain_db(state_index, value);
-            }
-        }
-        EffectKind::Limiter => {
-            if param == LimiterParam::CeilingDb as u8 {
-                worlds.limiter.set_ceiling_db(state_index, value);
-            } else if param == LimiterParam::ReleaseMs as u8 {
-                worlds.limiter.set_release_ms(state_index, value);
-            }
-        }
-    }
+    worlds.set_param(kind, state_index, param, value);
 }
 
 /// Clip の雛形からボイス (`source_dense`) のエフェクトと Send を作る (`PlaySound`)。

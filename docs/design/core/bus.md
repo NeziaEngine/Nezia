@@ -66,6 +66,7 @@ BusSystem
   ├── sparse / dense 管理（SourceWorld と同構造）
   ├── BusComponent データ（SoA 密配列）
   │     ├── gain[]
+  │     ├── param_gain[]     ── ゲームパラメータが gain に掛ける音量 (つながなければ 1)
   │     ├── muted[]          ── BusComponent 外のタグ相当フィールド
   │     └── output_bus_dense[]  ── 密配列インデックスで格納
   ├── mix_buffer[]   ── フラット配列（max_buses × MAX_MIX_BUFFER_SIZE）
@@ -73,6 +74,9 @@ BusSystem
 ```
 
 音量・ミュート・Send の量を変えると、1 コールバックかけて直線で動く ([source.md](source.md#音量を滑らかにつなぐ))。
+
+バスの音量は [ゲームパラメータ](game-parameter.md#バスにつなぐ) でも動かせる (`bind_bus_gain`)。`set_bus_gain` と
+Snapshot は `gain`、ゲームパラメータは `param_gain` に書き、フェーダーで両方を掛けるので、互いに上書きしない。
 
 ### 定数
 

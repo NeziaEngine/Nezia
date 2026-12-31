@@ -34,7 +34,9 @@ use crate::entity::EntityId;
 use crate::event::{EventAction, EventId, PlayingId};
 use crate::metrics::{DropoutStats, DspStats};
 use crate::notification::{Notification, NotificationKind};
-use crate::param::{GameParamCurveId, GameParamDef, GameParamId, GameParamTarget};
+use crate::param::{
+    GameParamBindingId, GameParamCurveId, GameParamDef, GameParamId, GameParamTarget,
+};
 use crate::snapshot::SnapshotId;
 use crate::sound_object::{ClipParams, SequenceParams, SoundId};
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
@@ -647,7 +649,7 @@ impl SoundEngine {
         self.core().register_game_param(def)
     }
 
-    /// 登録を解除する。鳴っている音は、そのときの値のまま鳴り続ける。
+    /// 登録を解除する。鳴っている音とバスのつなぎは、そのときの値のまま残る。
     pub fn unregister_game_param(&mut self, id: GameParamId) -> bool {
         self.core().unregister_game_param(id)
     }
@@ -693,9 +695,47 @@ impl SoundEngine {
         self.core().create_game_param_curve(target, points)
     }
 
-    /// カーブを破棄する。使っている Clip と鳴っている音には影響しない。
+    /// カーブを破棄する。使っている Clip・バスのつなぎと、鳴っている音には影響しない。
     pub fn destroy_game_param_curve(&mut self, id: GameParamCurveId) -> bool {
         self.core().destroy_game_param_curve(id)
+    }
+
+    /// 値をバスの音量につなぐ。カーブ (`GameParamTarget::Volume`) の音量を、`set_bus_gain` や
+    /// Snapshot で決まる音量に掛ける。同じバスに複数つなぐと、すべて掛ける。
+    ///
+    /// バスは全体の値だけを使う (エミッターの値は効かない。自動の値は `default` になる)。
+    /// 無効な ID・カーブの種類違い・上限 (`MAX_BUS_PARAMS`、エフェクトと合計) なら `None`。
+    /// バスを削除すると外れる。
+    #[must_use]
+    pub fn bind_bus_gain(
+        &mut self,
+        bus: EntityId,
+        param: GameParamId,
+        curve: GameParamCurveId,
+    ) -> Option<GameParamBindingId> {
+        self.core().bind_bus_gain(bus, param, curve)
+    }
+
+    /// 値をバスのエフェクトのパラメータにつなぐ。つないでいる間は、カーブ
+    /// (`GameParamTarget::EffectParam`) の値が `set_effect_param` と Snapshot より優先する。
+    ///
+    /// 使う値と上限は [`Self::bind_bus_gain`] と同じ。バスに付いたエフェクトでない、種別が `P` と
+    /// 違う、そのパラメータにつなぎがあるときも `None`。エフェクトを削除すると外れる。
+    #[must_use]
+    pub fn bind_effect_param<P: EffectParamId>(
+        &mut self,
+        effect: EffectId,
+        effect_param: P,
+        param: GameParamId,
+        curve: GameParamCurveId,
+    ) -> Option<GameParamBindingId> {
+        self.core()
+            .bind_effect_param(effect, effect_param, param, curve)
+    }
+
+    /// バスのつなぎを外す。音量は元に戻り、エフェクトのパラメータは最後の値のまま残る。
+    pub fn unbind_game_param(&mut self, id: GameParamBindingId) -> bool {
+        self.core().unbind_game_param(id)
     }
 
     /// Event を登録する。参照するサウンドオブジェクト・Snapshot・`PostEvent` の Event は

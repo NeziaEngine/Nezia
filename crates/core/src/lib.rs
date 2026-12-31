@@ -103,8 +103,8 @@ pub use switch::{MAX_EMITTER_SWITCHES, SwitchGroupId};
 /// ゲームパラメータ (ゲームの値で、鳴っている音を連続的に変える)。設計は
 /// `docs/design/core/game-parameter.md`。
 pub use param::{
-    ClipParam, GameParamCurveId, GameParamDef, GameParamId, GameParamSource, GameParamTarget,
-    MAX_CLIP_PARAMS, MAX_PARAM_CURVES,
+    ClipParam, GameParamBindingId, GameParamCurveId, GameParamDef, GameParamId, GameParamSource,
+    GameParamTarget, MAX_BUS_PARAMS, MAX_CLIP_PARAMS, MAX_PARAM_CURVES,
 };
 
 /// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。
