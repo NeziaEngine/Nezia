@@ -27,6 +27,7 @@
 //! `MAX_LIMITERS` 体ぶんの状態を初期化時に一括確保し、サウンドスレッドでは alloc しない。
 
 use super::{EffectId, MAX_LIMITERS};
+use crate::ramp::ramp_all;
 
 /// 1 体ぶんの状態 (AoS、Compressor と同形)。
 pub struct LimiterState {
@@ -42,6 +43,9 @@ pub struct LimiterState {
 
     // ── エンベロープ (linear gain、上限 1.0) ──
     pub(super) gain: f32,
+
+    /// 前のコールバックの終わりで使った ceiling (linear)。
+    applied: [f32; 1],
 
     pub(super) dirty: bool,
 }
@@ -90,6 +94,7 @@ impl LimiterWorld {
             ceiling_lin: db_to_linear(-0.3),
             release_coeff: 0.0,
             gain: 1.0,
+            applied: [f32::NAN],
             dirty: true,
         });
         Some(dense)
@@ -145,6 +150,8 @@ impl LimiterWorld {
     /// 1 チェーンスロット分の信号を処理する (in-place)。
     ///
     /// `channels < 2` のときは何もしない (Compressor と同じ運用、Bus は常にステレオ)。
+    /// ceiling を変えたときは、音量の段差が出ないよう `buf` の長さをかけて直線で動かす。
+    /// 出力の上限は、その間は途中の値、終わりのフレームから新しい値になる。
     pub fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize) {
         let i = dense as usize;
         if i >= self.states.len() || channels < 2 {
@@ -152,7 +159,7 @@ impl LimiterWorld {
         }
         let s = &mut self.states[i];
         let frames = buf.len() / channels;
-        let ceiling = s.ceiling_lin;
+        let [ceiling] = ramp_all(&mut s.applied, [s.ceiling_lin], frames);
         let release = s.release_coeff;
 
         for n in 0..frames {
@@ -160,6 +167,7 @@ impl LimiterWorld {
             let l = buf[base];
             let r = buf[base + 1];
             let det = l.abs().max(r.abs());
+            let ceiling = ceiling.at(n);
 
             let target = if det > ceiling && det > 0.0 {
                 ceiling / det

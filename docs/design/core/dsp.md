@@ -204,6 +204,23 @@ struct ReverbState {
 - `delay_pool` は `EffectWorld` ではなく `ReverbWorld` が保有。`EngineConfig::max_reverbs`（既定 4）体ぶんを初期化時に確保する（Freeverb 既定で 1 体 ~100 KB、合計 ~400 KB）。サウンドスレッドでは alloc しない。上限を超えると `add_effect` が `None` を返す。
 - Source 対象に Reverb を指定された場合、`add_effect` は `None` を返す（プール枯渇を待たず API 段階で拒否）。これは Phase 2-3 時点での暫定制約であり、業界標準 (Wwise / FMOD / Unity) では per-voice Reverb は技術的に可能だが運用上ほぼ使われず、**Aux Bus + Send/Return で 1 個の Reverb を共有**する形が標準パターンとなる。NEZIA も Phase 3-3 で Send/Return が入った時点で同じパターンが組めるようになり、Source 単位 Reverb の直接挿入機能を別途追加する必要はない。
 
+### 音量を決めるパラメータを滑らかにつなぐ
+
+掛ける音量を直接決めるパラメータは、コールバックごとに切り替えると波形が跳んでノイズになる。前のコールバックの
+終わりの値から、1 コールバックかけて直線で動かす (`ramp.rs`、バスの音量と同じ)。
+
+| エフェクト | つなぐもの |
+|---|---|
+| Reverb | wet / dry / width (実際に掛ける 3 つの音量にしてから) |
+| Compressor | threshold / ratio / knee / makeup (ratio は音量への効き方が均等になる 1÷ratio で) |
+| Limiter | ceiling (動いている間の出力の上限は途中の値で、コールバックの終わりから新しい値になる) |
+
+- 追加した直後は、最初から目標の値で始める。
+- LPF / HPF / EQ の係数と、Reverb の room size / damping はつながない。前の出力を使って計算するため段差が小さい
+  ([計測](game-parameter.md#計測-手順-2))。
+- 処理時間 (最新の stable、480 フレーム、音 1 つとエフェクト 1 個を 4 組): Reverb 41.7 → 42.3 µs、
+  Compressor 17.8 → 18.1 µs、Limiter は差なし。
+
 ### despawn と state_index の再マッピング
 
 メタ層 (`EffectWorld`) と種別 World は独立に swap-remove するため、`despawn` 時のメンテが 2 箇所に走る:
