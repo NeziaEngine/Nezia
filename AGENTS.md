@@ -74,7 +74,7 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [Send / Sidechain Ducking](docs/design/core/send.md) — バス間副ルート (DAG 化) と Sidechain 駆動 Compressor (Phase 3-3)
 - [PlayScheduled](docs/design/core/scheduling.md) — サンプル精度の予約再生 (Phase 3-4、`SourceState::Scheduled` + サブ callback offset)
 - [Container (Random / Switch / Sequence)](docs/design/core/container.md) — Random (実装済み)、Switch Group (Switch と State を統合) / Sequence (Step・Continuous) は 0.3.x
-- [ゲームパラメータ](docs/design/core/game-parameter.md) — 設計案 (0.4.x)。ゲームの値で音量・ピッチ・こもりを連続的に動かす。全体の値 + エミッターの上書き、サウンドスレッドでカーブを評価
+- [ゲームパラメータ](docs/design/core/game-parameter.md) — ゲームの値で音量・ピッチ・こもりを連続的に動かす (0.4.x)。値の列とつなぎのコンポーネントに分け、サウンドスレッドで評価。全体の値 + エミッターの上書き + 自動の値 (距離・向き)
 - [Event 層](docs/design/core/event.md) — Event (アクションのリスト) / Playing / 時刻付きアクション (0.3.x)。遅延は DSP フレームでサウンドスレッドが実行
 - [Sound Dictionary](docs/design/core/dictionary.md) — 論理 ID (FNV-1a 32bit、小文字化) → Event / サウンドオブジェクト。ソート済み配列 + 二分探索 (0.3.x)
 - [マスター出力キャプチャ](docs/design/core/capture.md) — Unity Recorder 等向けの master post-fader PCM タップ (lock-free SPSC + DSP クロック)

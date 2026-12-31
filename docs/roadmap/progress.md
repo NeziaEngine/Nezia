@@ -171,7 +171,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
    [設計](../design/core/adpcm.md)) 静的バッファを Base 3bit + Mid 1bit + High 2bit の上乗せ層で保持する。
    全層で i16 の 1/2.13、Base + Mid で 1/3.2。静的バッファの既定にし、使い分けは求めない。形式 → SIMD → 組み込み → LOD →
    ロード API → Unity の 6 PR。項目 11〜13 とは依存がない。
-15. **ゲームパラメータ** ([設計案](../design/core/game-parameter.md)) — **ここから 0.4.x**
+15. **ゲームパラメータ** ([設計](../design/core/game-parameter.md)) — **ここから 0.4.x**
    ゲームの値で、音量・ピッチ・フィルタなどを連続的に動かす。値はエミッター単位と全体の 2 通りを想定。
    意図マクロと [Synth](../design/core/synth.md) の前提になる。
 16. **意図マクロ** (柱2、M3 の最後の項目) — 設計は確定済み。`amount` をゲームパラメータで動かせるように、

@@ -123,7 +123,7 @@ nezia-daemon ◄──── nezia-cli ◄──┼── AI エージェント
 **優先度の低い候補**: [ADPCM の層の自動ロード](../design/core/adpcm.md#層の自動ロード-優先度低)。見積もりでは
 効果が場面に左右されるため、実際のゲームで効果を確かめられたときだけ着手します。
 
-ゲームパラメータは [設計案](../design/core/game-parameter.md) を作成しました。意図マクロは [設計済み](../design/core/intent-macro.md) ですが、
+ゲームパラメータは [設計済み](../design/core/game-parameter.md) です。意図マクロも [設計済み](../design/core/intent-macro.md) ですが、
 ゲームパラメータとのつなぎ方を着手前に見直します。
 
 ---
