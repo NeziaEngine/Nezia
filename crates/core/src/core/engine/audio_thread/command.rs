@@ -7,6 +7,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::adpcm::AdpcmLayer;
+use crate::buffer_pool::BufferKey;
 use crate::bus::{BusComponent, BusWorld, SendDestKind};
 use crate::command::{Command, SendDestination, SpawnSpatialInit};
 use crate::effect::VoiceEffectPool;
@@ -158,7 +159,7 @@ pub(super) fn process_command(
                 metrics,
                 id,
                 build_source_component(
-                    def.buffer_index,
+                    def.buffer,
                     def.volume * volume_scale,
                     def.pitch * pitch_scale,
                     output_bus,
@@ -383,7 +384,7 @@ pub(super) fn process_command(
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn build_source_component(
-    audio_buffer_index: u32,
+    audio_buffer: BufferKey,
     vol: f32,
     pitch: f32,
     output_bus: u32,
@@ -403,7 +404,7 @@ fn build_source_component(
         vol,
         pitch,
         sample_offset: 0.0,
-        audio_buffer_index,
+        audio_buffer,
         output_bus,
         looping,
         priority,

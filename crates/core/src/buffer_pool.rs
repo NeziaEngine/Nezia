@@ -25,6 +25,47 @@ pub struct BufferId {
     pub generation: u32,
 }
 
+/// サウンドスレッドが音源を指す番号。スロットの位置 (下位 20 bit) と世代の下位 12 bit を詰める。
+///
+/// 位置だけで指すと、解放された音源を使っていたボイスが、同じスロットに入った別の音源を鳴らす。
+/// 照合する相手は `AudioBuffer` 側に持つので、ボイスのメモリも、読むキャッシュラインも増えない。
+/// 世代は 4096 回で一周するが、ボイスは次のコールバックで終わるので問題にならない。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct BufferKey(u32);
+
+impl BufferKey {
+    const INDEX_BITS: u32 = 20;
+    const INDEX_MASK: u32 = (1 << Self::INDEX_BITS) - 1;
+    /// どの音源とも一致しない。
+    pub(crate) const NONE: Self = Self(u32::MAX);
+
+    #[must_use]
+    pub(crate) fn new(id: BufferId) -> Self {
+        if id.index >= Self::INDEX_MASK {
+            return Self::NONE;
+        }
+        Self(id.generation << Self::INDEX_BITS | id.index)
+    }
+
+    /// `BufferId::index`。
+    #[inline]
+    #[must_use]
+    pub(crate) fn index(self) -> u32 {
+        self.0 & Self::INDEX_MASK
+    }
+
+    /// 音源を引く。解放されていれば、同じスロットに別の音源があっても `None`。
+    #[inline]
+    #[must_use]
+    pub(crate) fn get(self, buffers: &[Option<Arc<AudioBuffer>>]) -> Option<&AudioBuffer> {
+        buffers
+            .get(self.index() as usize)?
+            .as_deref()
+            .filter(|b| b.key == self && self != Self::NONE)
+    }
+}
+
 /// AudioBuffer のジェネレーション付きスロット管理。
 ///
 /// スロットは安定したインデックスを持ち、削除しても詰めない。
@@ -82,11 +123,11 @@ impl AudioBufferPool {
     /// 静的・streaming の区別なく利用できる。
     /// 詳細は `docs/design/core/streaming.md` を参照。
     pub fn insert_streaming(&mut self, handle: StreamingHandle) -> BufferId {
-        let buffer = Arc::new(AudioBuffer::from_streaming(
+        let buffer = AudioBuffer::from_streaming(
             Arc::clone(&handle.state),
             handle.channels,
             handle.sample_rate,
-        ));
+        );
         self.insert_with_streaming(buffer, Some(handle))
     }
 
@@ -122,7 +163,7 @@ impl AudioBufferPool {
     /// バッファをアンロードする。
     ///
     /// 再生中のボイスがこのバッファを参照していた場合、
-    /// 次の update で自動的に despawn される。
+    /// 次の update で自動的に despawn される (ループ・一時停止・予約中のものも)。
     /// streaming バッファの場合はワーカに Stop を送り join する (数十 ms ブロックする可能性あり)。
     pub fn unload(&mut self, id: BufferId) -> bool {
         // 検証 (slot 借用は最小範囲)。
@@ -169,7 +210,7 @@ impl AudioBufferPool {
 
     /// ロード済みのバッファをスロットに格納してハンドルを返す。
     pub fn insert(&mut self, buffer: AudioBuffer) -> BufferId {
-        self.insert_with_streaming(Arc::new(buffer), None)
+        self.insert_with_streaming(buffer, None)
     }
 
     /// 複数のバッファをまとめて格納する。共有の表の差し替え (件数に比例するコピー) は 1 回で済む。
@@ -177,10 +218,7 @@ impl AudioBufferPool {
         &mut self,
         buffers: impl IntoIterator<Item = AudioBuffer>,
     ) -> Vec<BufferId> {
-        let ids: Vec<_> = buffers
-            .into_iter()
-            .map(|b| self.place(Arc::new(b), None))
-            .collect();
+        let ids: Vec<_> = buffers.into_iter().map(|b| self.place(b, None)).collect();
         if !ids.is_empty() {
             self.sync_shared();
         }
@@ -190,7 +228,7 @@ impl AudioBufferPool {
     /// streaming worker handle 付きでバッファを格納する内部実装。
     fn insert_with_streaming(
         &mut self,
-        buffer: Arc<AudioBuffer>,
+        buffer: AudioBuffer,
         streaming: Option<StreamingHandle>,
     ) -> BufferId {
         let id = self.place(buffer, streaming);
@@ -199,7 +237,7 @@ impl AudioBufferPool {
     }
 
     /// スロットに置く。サウンドスレッドから見えるのは、次の `sync_shared` から。
-    fn place(&mut self, buffer: Arc<AudioBuffer>, streaming: Option<StreamingHandle>) -> BufferId {
+    fn place(&mut self, mut buffer: AudioBuffer, streaming: Option<StreamingHandle>) -> BufferId {
         let (index, generation) = self.allocate_slot();
         let id = BufferId { index, generation };
         // streaming の場合、サウンドスレッドが Event::StreamingUnderrun 発火時に
@@ -208,7 +246,8 @@ impl AudioBufferPool {
         if let Some(state) = buffer.streaming_state() {
             state.set_buffer_id(id);
         }
-        self.buffers[index as usize] = Some(buffer);
+        buffer.key = BufferKey::new(id);
+        self.buffers[index as usize] = Some(Arc::new(buffer));
         self.streaming_handles[index as usize] = streaming;
         id
     }

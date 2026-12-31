@@ -30,7 +30,7 @@ SourceComponent（Source 1体あたりのデータ）
 ├── vol: f32              音量
 ├── pitch: f32            ピッチ倍率
 ├── sample_offset: f64    再生位置
-├── audio_buffer_index: u32  再生する AudioBuffer のインデックス
+├── audio_buffer: BufferKey  再生する AudioBuffer の位置と世代 (u32 に詰める)
 └── output_bus: u32       出力先バスの密配列インデックス
 
 BusComponent（バス1本あたりの初期パラメータ）
@@ -78,7 +78,7 @@ SoundEngine（ファサード）
   │           ├── vol[]
   │           ├── pitch[]
   │           ├── sample_offset[]
-  │           ├── audio_buffer_index[]
+  │           ├── audio_buffer[]
   │           └── output_bus[]       ← BusSystem の密配列インデックス
   ├─▶ SourceSystem（処理）
   │     └── update(&mut SourceWorld, ...)

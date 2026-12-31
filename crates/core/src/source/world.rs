@@ -1,4 +1,5 @@
 use crate::adpcm::AdpcmLayer;
+use crate::buffer_pool::BufferKey;
 use crate::bus::{MAX_SENDS, SendDestKind, SendId, SendPosition, SendTable};
 use crate::core::sparse_set::SparseSet;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
@@ -13,7 +14,7 @@ pub struct SourceComponent {
     pub pitch: f32,
     pub sample_offset: f32,
     /// 再生する AudioBuffer のインデックス。
-    pub audio_buffer_index: u32,
+    pub(crate) audio_buffer: BufferKey,
     /// 出力先バスの密配列インデックス。0 = マスターバス。
     pub output_bus: u32,
     /// ループ再生フラグ。`true` の場合、バッファ末尾到達時に先頭へ巻き戻す。
@@ -93,7 +94,7 @@ impl Default for SourceComponent {
             vol: 1.0,
             pitch: 1.0,
             sample_offset: 0.0,
-            audio_buffer_index: 0,
+            audio_buffer: BufferKey::default(),
             output_bus: 0,
             looping: false,
             priority: 128,
@@ -147,7 +148,7 @@ pub struct SourceWorld {
     /// ストリーミングの再生位置の端数。リングはフレーム単位でしか進められないので、ここに残す。
     pub(super) stream_phase: Vec<f32>,
     /// 再生する AudioBuffer のインデックス。
-    pub(super) audio_buffer_index: Vec<u32>,
+    pub(super) audio_buffer: Vec<BufferKey>,
     /// 再生状態。
     pub(super) state: Vec<SourceState>,
     /// 出力先バスの密配列インデックス。
@@ -221,7 +222,7 @@ impl SourceWorld {
             pitch: Vec::with_capacity(max_sources),
             sample_offset: Vec::with_capacity(max_sources),
             stream_phase: Vec::with_capacity(max_sources),
-            audio_buffer_index: Vec::with_capacity(max_sources),
+            audio_buffer: Vec::with_capacity(max_sources),
             state: Vec::with_capacity(max_sources),
             output_bus: Vec::with_capacity(max_sources),
             looping: Vec::with_capacity(max_sources),
@@ -254,7 +255,7 @@ impl SourceWorld {
         self.pitch.push(params.pitch);
         self.sample_offset.push(params.sample_offset.into());
         self.stream_phase.push(0.0);
-        self.audio_buffer_index.push(params.audio_buffer_index);
+        self.audio_buffer.push(params.audio_buffer);
         // Phase 3-4: start_dsp_frame == 0 は即時再生のセンチネル。それ以外は
         // Scheduled としてミキシングを待機させ、audio thread の `activate_scheduled`
         // で実 DSP clock と比較して Playing 化する (過去指定もそこで吸収する)。
@@ -328,7 +329,7 @@ impl SourceWorld {
         self.pitch.swap_remove(dense_index);
         self.sample_offset.swap_remove(dense_index);
         self.stream_phase.swap_remove(dense_index);
-        self.audio_buffer_index.swap_remove(dense_index);
+        self.audio_buffer.swap_remove(dense_index);
         self.state.swap_remove(dense_index);
         self.output_bus.swap_remove(dense_index);
         self.looping.swap_remove(dense_index);
@@ -370,7 +371,7 @@ impl SourceWorld {
             + vec_cap_bytes(&self.pitch)
             + vec_cap_bytes(&self.sample_offset)
             + vec_cap_bytes(&self.stream_phase)
-            + vec_cap_bytes(&self.audio_buffer_index)
+            + vec_cap_bytes(&self.audio_buffer)
             + vec_cap_bytes(&self.state)
             + vec_cap_bytes(&self.output_bus)
             + vec_cap_bytes(&self.looping)
@@ -427,11 +428,11 @@ impl SourceWorld {
         &self.sample_offset
     }
 
-    /// dense 配列のバッファプールスロットスライス (プロファイラ publish で使用)。
+    /// dense 配列の音源の番号のスライス (プロファイラ publish で使用)。
     #[inline]
     #[must_use]
-    pub fn audio_buffer_indices(&self) -> &[u32] {
-        &self.audio_buffer_index
+    pub(crate) fn audio_buffers(&self) -> &[BufferKey] {
+        &self.audio_buffer
     }
 
     pub fn sample_offset(&self, id: EntityId) -> Option<f64> {
@@ -612,8 +613,8 @@ impl SourceWorld {
     }
 
     /// dense のボイスが参照するバッファのスロット。
-    pub(crate) fn audio_buffer_index_at(&self, dense: usize) -> u32 {
-        self.audio_buffer_index[dense]
+    pub(crate) fn audio_buffer_at(&self, dense: usize) -> BufferKey {
+        self.audio_buffer[dense]
     }
 
     /// ボイスを生んだ Playing のスロットの dense 配列。
@@ -656,7 +657,7 @@ impl SourceWorld {
         dense: usize,
         vol: f32,
         pitch: f32,
-        audio_buffer_index: u32,
+        audio_buffer: BufferKey,
         output_bus: u32,
         looping: bool,
         priority: u8,
@@ -666,7 +667,7 @@ impl SourceWorld {
         self.pitch[dense] = pitch;
         self.sample_offset[dense] = 0.0;
         self.stream_phase[dense] = 0.0;
-        self.audio_buffer_index[dense] = audio_buffer_index;
+        self.audio_buffer[dense] = audio_buffer;
         self.output_bus[dense] = output_bus;
         self.looping[dense] = looping;
         self.priority[dense] = priority;

@@ -344,7 +344,7 @@ mod tests {
             vol: 1.0,
             pitch: 1.0,
             sample_offset: 0.0,
-            audio_buffer_index: 0,
+            audio_buffer: crate::buffer_pool::BufferKey::default(),
             output_bus: 0,
             looping: false,
             priority: 128,
