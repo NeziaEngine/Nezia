@@ -67,7 +67,7 @@ Authoring 側の `IP-n` は Unity 統合ロードマップ ([`integration-experi
 | Runtime (露出) | **論理ID / Sound Dictionary 経路** (Hash ID ↔ EntityId の二層を実プロダクトで活かす。論理 ID は Event とサウンドオブジェクトを指す) | **済** (0.3.x) | Unity IP-8 |
 | Runtime (差別化) | **Switch / Sequence Container** ([設計](../design/core/container.md)、Random は実装済) | **済** (0.3.x) | Unity Container Inspector |
 | Runtime (差別化) | **Sound Cone (SP-11)** 指向性音源 | **済** (0.3.x) | Unity 露出 (薄い) |
-| Runtime (差別化) | **意図マクロ (Intent Macro)** — アルゴリズム非依存エフェクト ([設計](../design/authoring/intent-macro.md)) | **実装中** (0.4.x、残りは数値の調整と Unity) | Unity 露出 (意図ノブ) |
+| Runtime (差別化) | **意図マクロ (Intent Macro)** — アルゴリズム非依存エフェクト ([設計](../design/authoring/intent-macro.md)) | **実装中** (0.4.x、残りは数値の調整) | Unity 露出 (意図ノブ) — 実装済み |
 
 順序の判断:
 
