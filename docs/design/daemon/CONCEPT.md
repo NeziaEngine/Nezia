@@ -141,7 +141,7 @@ gRPC は **`nezia-cli` ↔ daemon の内部プロトコル**。外部フロン�
 
 | 種別 | 用途 | 例 |
 |---|---|---|
-| Unary RPC | 単発リクエスト / レスポンス | `LoadBuffer`, `Play`, `Stop`, `LoadMixer` |
+| Unary RPC | 単発リクエスト / レスポンス | `LoadBuffer`, `Play`, `Stop`, `LoadMixer`, `ResolveMacro` ([authoring-core](../authoring/CONCEPT.md) を呼ぶだけで、エンジンには触れない) |
 | Server-streaming RPC | daemon → cli の継続的 push (cli が stdout へ中継) | `SubscribeNotifications` (core の `Notification` と 1:1) |
 | (将来) Bidi-streaming | 双方向制御が必要になった場合に検討 | — |
 

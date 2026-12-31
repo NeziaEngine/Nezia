@@ -450,6 +450,22 @@ impl PreviewDaemon for PreviewService {
         Ok(Response::new(SetGameParamsResponse { undefined }))
     }
 
+    async fn list_macros(
+        &self,
+        _request: Request<pb::ListMacrosRequest>,
+    ) -> Result<Response<pb::ListMacrosResponse>, Status> {
+        Ok(Response::new(crate::macros::list()))
+    }
+
+    async fn resolve_macro(
+        &self,
+        request: Request<pb::ResolveMacroRequest>,
+    ) -> Result<Response<pb::ResolveMacroResponse>, Status> {
+        crate::macros::resolve(&request.into_inner())
+            .map(Response::new)
+            .map_err(Status::invalid_argument)
+    }
+
     type SubscribeNotificationsStream =
         Pin<Box<dyn Stream<Item = Result<pb::Notification, Status>> + Send>>;
 

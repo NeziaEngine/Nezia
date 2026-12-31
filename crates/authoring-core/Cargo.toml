@@ -1,0 +1,13 @@
+[package]
+name = "nezia-authoring-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+nezia_core = { package = "nezia", path = "../core" }
+
+[lints]
+workspace = true

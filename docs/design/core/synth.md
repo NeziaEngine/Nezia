@@ -162,7 +162,7 @@ biquad は線形で色を付けない。シンセらしい太さや攻撃性は�
 | ノートごとの値 | velocity、ノートごとの乱数 (発音ごとのばらつき) |
 
 - 行列は **固定 8 スロット**。1 スロット = `(source, dest, depth, curve)`。
-  `curve` は [意図マクロ](intent-macro.md) のカーブ表を共用する。
+  `curve` は [意図マクロ](../authoring/intent-macro.md) のカーブ表を共用する。
 - 評価は **コントロールレート** (サブブロック 64 フレームごと)。値はサブブロック内で線形補間する。
 - 変調先は各段のパラメータ (Osc の pitch / pulse width / level、Drive 量、フィルタの共通 4 本、
   VCA の gain、Spread)。
@@ -321,6 +321,6 @@ Comb を使わなければ全体で数百 KB。同数のボイスでサンプル
 - [DSP パイプライン](dsp.md) — 種別ごとの World、Biquad 係数、enum + match のディスパッチ
 - [サウンドオブジェクト](sound-object.md) — `ClipDef` と共有表、再生コマンド 1 件
 - [エミッター](emitter.md) — 共有 atomic SoA (ゲームパラメータの置き場の候補)
-- [意図マクロ](intent-macro.md) — amount → curve → 複数パラメータ
+- [意図マクロ](../authoring/intent-macro.md) — amount → curve → 複数パラメータ
 - [Event 層](event.md) / [Container](container.md) / [PlayScheduled](scheduling.md) — 音の外側の論理とシーケンス
 - [ECS アーキテクチャ](ecs.md) / [スレッドモデル](threading.md) — SoA の原則とリアルタイム制約

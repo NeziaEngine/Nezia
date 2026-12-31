@@ -783,12 +783,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nezia-authoring-core"
+version = "0.2.1"
+dependencies = [
+ "nezia",
+]
+
+[[package]]
 name = "nezia-daemon"
 version = "0.2.1"
 dependencies = [
  "crossbeam-channel",
  "libc",
  "nezia",
+ "nezia-authoring-core",
  "prost",
  "tokio",
  "tokio-stream",

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/authoring-core",
     "crates/core",
     "crates/daemon",
     "crates/ffi"
