@@ -38,10 +38,10 @@ Commands:
       --clip <file.json>     鳴り方 (優先度/3D/effects/sends/params)
   stop <playing> | --all     playing (再生 1 回分) か、すべてを停止する
   daemon start                ヘッドレス daemon を起動 (pid/port を返す)
-  daemon stop [--pid n]      daemon を停止 (省略時は自動検出)
-  daemon status [--pid n]    daemon の稼働状況を取得
+  daemon stop|status [--pid n]   停止 / 稼働状況の取得 (省略時は自動検出)
   mixer load <file.json>     ミキサー構成 (バス/エフェクト/send) を一括ロード
   param set <name> <value>…  ゲームパラメータの値を書く (鳴っている音にもすぐ効く。複数可)
+  macro list | resolve <name> [amount] [--points n]   意図 (muffle 等) をエフェクトの設定に変える
   container create <buf...>  Random Container を生成 (--clip は play と同じ)
   container play <c> [flags] container から 1 つ選んで再生 (--volume 等は play と同じ)
   container destroy <c>      container を破棄
@@ -175,6 +175,8 @@ func Dispatch(env *Env, name string, args []string) int {
 		return cmdContainer(env, args)
 	case "param":
 		return cmdParam(env, args)
+	case "macro":
+		return cmdMacro(env, args)
 	case "mixer":
 		return cmdMixer(env, args)
 	case "subscribe":

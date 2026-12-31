@@ -4090,6 +4090,342 @@ func (x *DestroyContainerResponse) GetDestroyed() bool {
 	return false
 }
 
+type ListMacrosRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMacrosRequest) Reset() {
+	*x = ListMacrosRequest{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMacrosRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMacrosRequest) ProtoMessage() {}
+
+func (x *ListMacrosRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMacrosRequest.ProtoReflect.Descriptor instead.
+func (*ListMacrosRequest) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{58}
+}
+
+type ListMacrosResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Macros        []*MacroInfo           `protobuf:"bytes,1,rep,name=macros,proto3" json:"macros,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMacrosResponse) Reset() {
+	*x = ListMacrosResponse{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMacrosResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMacrosResponse) ProtoMessage() {}
+
+func (x *ListMacrosResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMacrosResponse.ProtoReflect.Descriptor instead.
+func (*ListMacrosResponse) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *ListMacrosResponse) GetMacros() []*MacroInfo {
+	if x != nil {
+		return x.Macros
+	}
+	return nil
+}
+
+type MacroInfo struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // ResolveMacro に渡す名前
+	Label       string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	// サウンド (ClipParams.effects) に付けられる。false ならバスだけ。
+	Sound bool `protobuf:"varint,4,opt,name=sound,proto3" json:"sound,omitempty"`
+	// サウンドで強さをゲームパラメータにつなげる。GAME_PARAM_TARGET_LOW_PASS のカーブに、
+	// 強さ (0..1) をそのまま並べる。
+	SoundLowPassLink bool `protobuf:"varint,5,opt,name=sound_low_pass_link,json=soundLowPassLink,proto3" json:"sound_low_pass_link,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *MacroInfo) Reset() {
+	*x = MacroInfo{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MacroInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MacroInfo) ProtoMessage() {}
+
+func (x *MacroInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MacroInfo.ProtoReflect.Descriptor instead.
+func (*MacroInfo) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *MacroInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MacroInfo) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *MacroInfo) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *MacroInfo) GetSound() bool {
+	if x != nil {
+		return x.Sound
+	}
+	return false
+}
+
+func (x *MacroInfo) GetSoundLowPassLink() bool {
+	if x != nil {
+		return x.SoundLowPassLink
+	}
+	return false
+}
+
+type ResolveMacroRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`       // 大文字小文字は区別しない
+	Amount float32                `protobuf:"fixed32,2,opt,name=amount,proto3" json:"amount,omitempty"` // 強さ 0..1
+	// 2 以上なら、強さで動く項目の表も返す (上限 4096)。0 = 返さない。
+	Points        uint32 `protobuf:"varint,3,opt,name=points,proto3" json:"points,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveMacroRequest) Reset() {
+	*x = ResolveMacroRequest{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveMacroRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveMacroRequest) ProtoMessage() {}
+
+func (x *ResolveMacroRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveMacroRequest.ProtoReflect.Descriptor instead.
+func (*ResolveMacroRequest) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *ResolveMacroRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ResolveMacroRequest) GetAmount() float32 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+func (x *ResolveMacroRequest) GetPoints() uint32 {
+	if x != nil {
+		return x.Points
+	}
+	return 0
+}
+
+type ResolveMacroResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// つなぐ順。数と並びは amount によらない。
+	Effects       []*EffectDef  `protobuf:"bytes,1,rep,name=effects,proto3" json:"effects,omitempty"`
+	Curves        []*MacroCurve `protobuf:"bytes,2,rep,name=curves,proto3" json:"curves,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveMacroResponse) Reset() {
+	*x = ResolveMacroResponse{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveMacroResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveMacroResponse) ProtoMessage() {}
+
+func (x *ResolveMacroResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveMacroResponse.ProtoReflect.Descriptor instead.
+func (*ResolveMacroResponse) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *ResolveMacroResponse) GetEffects() []*EffectDef {
+	if x != nil {
+		return x.Effects
+	}
+	return nil
+}
+
+func (x *ResolveMacroResponse) GetCurves() []*MacroCurve {
+	if x != nil {
+		return x.Curves
+	}
+	return nil
+}
+
+// 強さで動く項目 1 つの表。
+type MacroCurve struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Effect      uint32                 `protobuf:"varint,1,opt,name=effect,proto3" json:"effect,omitempty"`                              // effects の番号
+	EffectParam uint32                 `protobuf:"varint,2,opt,name=effect_param,json=effectParam,proto3" json:"effect_param,omitempty"` // EffectParamLink.effect_param と同じ番号
+	// 強さ 0..1 を等間隔に並べた値。EffectParamLink.curve にそのまま使うと、
+	// パラメータの範囲の下端が強さ 0、上端が 1 になる (逆順にすれば逆)。
+	Curve         []float32 `protobuf:"fixed32,3,rep,packed,name=curve,proto3" json:"curve,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MacroCurve) Reset() {
+	*x = MacroCurve{}
+	mi := &file_nezia_v1_daemon_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MacroCurve) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MacroCurve) ProtoMessage() {}
+
+func (x *MacroCurve) ProtoReflect() protoreflect.Message {
+	mi := &file_nezia_v1_daemon_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MacroCurve.ProtoReflect.Descriptor instead.
+func (*MacroCurve) Descriptor() ([]byte, []int) {
+	return file_nezia_v1_daemon_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *MacroCurve) GetEffect() uint32 {
+	if x != nil {
+		return x.Effect
+	}
+	return 0
+}
+
+func (x *MacroCurve) GetEffectParam() uint32 {
+	if x != nil {
+		return x.EffectParam
+	}
+	return 0
+}
+
+func (x *MacroCurve) GetCurve() []float32 {
+	if x != nil {
+		return x.Curve
+	}
+	return nil
+}
+
 var File_nezia_v1_daemon_proto protoreflect.FileDescriptor
 
 const file_nezia_v1_daemon_proto_rawDesc = "" +
@@ -4318,7 +4654,28 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x17DestroyContainerRequest\x127\n" +
 	"\tcontainer\x18\x01 \x01(\v2\x19.nezia.v1.ContainerHandleR\tcontainer\"8\n" +
 	"\x18DestroyContainerResponse\x12\x1c\n" +
-	"\tdestroyed\x18\x01 \x01(\bR\tdestroyed*c\n" +
+	"\tdestroyed\x18\x01 \x01(\bR\tdestroyed\"\x13\n" +
+	"\x11ListMacrosRequest\"A\n" +
+	"\x12ListMacrosResponse\x12+\n" +
+	"\x06macros\x18\x01 \x03(\v2\x13.nezia.v1.MacroInfoR\x06macros\"\x9c\x01\n" +
+	"\tMacroInfo\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x14\n" +
+	"\x05sound\x18\x04 \x01(\bR\x05sound\x12-\n" +
+	"\x13sound_low_pass_link\x18\x05 \x01(\bR\x10soundLowPassLink\"Y\n" +
+	"\x13ResolveMacroRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06amount\x18\x02 \x01(\x02R\x06amount\x12\x16\n" +
+	"\x06points\x18\x03 \x01(\rR\x06points\"s\n" +
+	"\x14ResolveMacroResponse\x12-\n" +
+	"\aeffects\x18\x01 \x03(\v2\x13.nezia.v1.EffectDefR\aeffects\x12,\n" +
+	"\x06curves\x18\x02 \x03(\v2\x14.nezia.v1.MacroCurveR\x06curves\"]\n" +
+	"\n" +
+	"MacroCurve\x12\x16\n" +
+	"\x06effect\x18\x01 \x01(\rR\x06effect\x12!\n" +
+	"\feffect_param\x18\x02 \x01(\rR\veffectParam\x12\x14\n" +
+	"\x05curve\x18\x03 \x03(\x02R\x05curve*c\n" +
 	"\rBufferStorage\x12\x1e\n" +
 	"\x1aBUFFER_STORAGE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14BUFFER_STORAGE_ADPCM\x10\x01\x12\x18\n" +
@@ -4376,7 +4733,7 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\x1cEVENT_FAIL_REASON_UNKNOWN_ID\x10\x02*@\n" +
 	"\rChainPosition\x12\x16\n" +
 	"\x12CHAIN_POSITION_PRE\x10\x00\x12\x17\n" +
-	"\x13CHAIN_POSITION_POST\x10\x012\xfd\x06\n" +
+	"\x13CHAIN_POSITION_POST\x10\x012\x95\b\n" +
 	"\rPreviewDaemon\x12G\n" +
 	"\n" +
 	"LoadBuffer\x12\x1b.nezia.v1.LoadBufferRequest\x1a\x1c.nezia.v1.LoadBufferResponse\x125\n" +
@@ -4389,7 +4746,10 @@ const file_nezia_v1_daemon_proto_rawDesc = "" +
 	"\rPlayContainer\x12\x1e.nezia.v1.PlayContainerRequest\x1a\x16.nezia.v1.PlayResponse\x12Y\n" +
 	"\x10DestroyContainer\x12!.nezia.v1.DestroyContainerRequest\x1a\".nezia.v1.DestroyContainerResponse\x12M\n" +
 	"\fComputePeaks\x12\x1d.nezia.v1.ComputePeaksRequest\x1a\x1e.nezia.v1.ComputePeaksResponse\x12P\n" +
-	"\rSetGameParams\x12\x1e.nezia.v1.SetGameParamsRequest\x1a\x1f.nezia.v1.SetGameParamsResponse\x12[\n" +
+	"\rSetGameParams\x12\x1e.nezia.v1.SetGameParamsRequest\x1a\x1f.nezia.v1.SetGameParamsResponse\x12G\n" +
+	"\n" +
+	"ListMacros\x12\x1b.nezia.v1.ListMacrosRequest\x1a\x1c.nezia.v1.ListMacrosResponse\x12M\n" +
+	"\fResolveMacro\x12\x1d.nezia.v1.ResolveMacroRequest\x1a\x1e.nezia.v1.ResolveMacroResponse\x12[\n" +
 	"\x16SubscribeNotifications\x12'.nezia.v1.SubscribeNotificationsRequest\x1a\x16.nezia.v1.Notification0\x01b\x06proto3"
 
 var (
@@ -4405,7 +4765,7 @@ func file_nezia_v1_daemon_proto_rawDescGZIP() []byte {
 }
 
 var file_nezia_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_nezia_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
+var file_nezia_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
 var file_nezia_v1_daemon_proto_goTypes = []any{
 	(BufferStorage)(0),                    // 0: nezia.v1.BufferStorage
 	(AdpcmLayer)(0),                       // 1: nezia.v1.AdpcmLayer
@@ -4474,17 +4834,23 @@ var file_nezia_v1_daemon_proto_goTypes = []any{
 	(*PlayContainerRequest)(nil),          // 64: nezia.v1.PlayContainerRequest
 	(*DestroyContainerRequest)(nil),       // 65: nezia.v1.DestroyContainerRequest
 	(*DestroyContainerResponse)(nil),      // 66: nezia.v1.DestroyContainerResponse
-	(*BufferId)(nil),                      // 67: nezia.v1.BufferId
-	(*PlayingHandle)(nil),                 // 68: nezia.v1.PlayingHandle
-	(*SnapshotHandle)(nil),                // 69: nezia.v1.SnapshotHandle
-	(*BusHandle)(nil),                     // 70: nezia.v1.BusHandle
-	(*ContainerHandle)(nil),               // 71: nezia.v1.ContainerHandle
+	(*ListMacrosRequest)(nil),             // 67: nezia.v1.ListMacrosRequest
+	(*ListMacrosResponse)(nil),            // 68: nezia.v1.ListMacrosResponse
+	(*MacroInfo)(nil),                     // 69: nezia.v1.MacroInfo
+	(*ResolveMacroRequest)(nil),           // 70: nezia.v1.ResolveMacroRequest
+	(*ResolveMacroResponse)(nil),          // 71: nezia.v1.ResolveMacroResponse
+	(*MacroCurve)(nil),                    // 72: nezia.v1.MacroCurve
+	(*BufferId)(nil),                      // 73: nezia.v1.BufferId
+	(*PlayingHandle)(nil),                 // 74: nezia.v1.PlayingHandle
+	(*SnapshotHandle)(nil),                // 75: nezia.v1.SnapshotHandle
+	(*BusHandle)(nil),                     // 76: nezia.v1.BusHandle
+	(*ContainerHandle)(nil),               // 77: nezia.v1.ContainerHandle
 }
 var file_nezia_v1_daemon_proto_depIdxs = []int32{
 	0,  // 0: nezia.v1.LoadBufferRequest.storage:type_name -> nezia.v1.BufferStorage
 	1,  // 1: nezia.v1.LoadBufferRequest.max_layer:type_name -> nezia.v1.AdpcmLayer
-	67, // 2: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
-	67, // 3: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
+	73, // 2: nezia.v1.LoadBufferResponse.buffer:type_name -> nezia.v1.BufferId
+	73, // 3: nezia.v1.PlayRequest.buffer:type_name -> nezia.v1.BufferId
 	12, // 4: nezia.v1.PlayRequest.clip:type_name -> nezia.v1.ClipParams
 	15, // 5: nezia.v1.ClipParams.spatial:type_name -> nezia.v1.SpatialParams
 	54, // 6: nezia.v1.ClipParams.effects:type_name -> nezia.v1.EffectDef
@@ -4494,8 +4860,8 @@ var file_nezia_v1_daemon_proto_depIdxs = []int32{
 	2,  // 10: nezia.v1.GameParamLink.target:type_name -> nezia.v1.GameParamTarget
 	3,  // 11: nezia.v1.SpatialParams.model:type_name -> nezia.v1.AttenuationModel
 	8,  // 12: nezia.v1.SourceSendDef.position:type_name -> nezia.v1.ChainPosition
-	68, // 13: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
-	68, // 14: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 13: nezia.v1.PlayResponse.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 14: nezia.v1.StopRequest.playing:type_name -> nezia.v1.PlayingHandle
 	23, // 15: nezia.v1.SetGameParamsRequest.values:type_name -> nezia.v1.GameParamValue
 	4,  // 16: nezia.v1.SubscribeNotificationsRequest.kinds:type_name -> nezia.v1.NotificationKind
 	31, // 17: nezia.v1.Notification.voice_ended:type_name -> nezia.v1.VoiceEnded
@@ -4516,25 +4882,25 @@ var file_nezia_v1_daemon_proto_depIdxs = []int32{
 	46, // 32: nezia.v1.Notification.filtered_voice_overflow:type_name -> nezia.v1.FilteredVoiceOverflow
 	47, // 33: nezia.v1.Notification.param_voice_overflow:type_name -> nezia.v1.ParamVoiceOverflow
 	48, // 34: nezia.v1.Notification.subscriber_lagged:type_name -> nezia.v1.SubscriberLagged
-	68, // 35: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 35: nezia.v1.VoiceEnded.playing:type_name -> nezia.v1.PlayingHandle
 	5,  // 36: nezia.v1.VoiceEnded.reason:type_name -> nezia.v1.EndReason
-	67, // 37: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
-	68, // 38: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
-	68, // 39: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
-	68, // 40: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
+	73, // 37: nezia.v1.StreamingUnderrun.buffer:type_name -> nezia.v1.BufferId
+	74, // 38: nezia.v1.EventEnded.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 39: nezia.v1.UserNotify.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 40: nezia.v1.EventFailed.playing:type_name -> nezia.v1.PlayingHandle
 	7,  // 41: nezia.v1.EventFailed.reason:type_name -> nezia.v1.EventFailReason
-	68, // 42: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
-	68, // 43: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 42: nezia.v1.EventStarted.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 43: nezia.v1.PlayFailed.playing:type_name -> nezia.v1.PlayingHandle
 	6,  // 44: nezia.v1.PlayFailed.reason:type_name -> nezia.v1.PlayFailReason
-	68, // 45: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
-	69, // 46: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
-	68, // 47: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
-	68, // 48: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
-	68, // 49: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
-	68, // 50: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 45: nezia.v1.ContainerPicked.playing:type_name -> nezia.v1.PlayingHandle
+	75, // 46: nezia.v1.SnapshotFadeCompleted.snapshot:type_name -> nezia.v1.SnapshotHandle
+	74, // 47: nezia.v1.VoiceStarted.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 48: nezia.v1.VoiceVirtualized.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 49: nezia.v1.VoiceRestored.playing:type_name -> nezia.v1.PlayingHandle
+	74, // 50: nezia.v1.LoopWrapped.playing:type_name -> nezia.v1.PlayingHandle
 	52, // 51: nezia.v1.LoadMixerRequest.mixer:type_name -> nezia.v1.MixerDef
 	51, // 52: nezia.v1.LoadMixerResponse.buses:type_name -> nezia.v1.NamedBus
-	70, // 53: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
+	76, // 53: nezia.v1.NamedBus.bus:type_name -> nezia.v1.BusHandle
 	53, // 54: nezia.v1.MixerDef.buses:type_name -> nezia.v1.BusDef
 	60, // 55: nezia.v1.MixerDef.sends:type_name -> nezia.v1.SendDef
 	54, // 56: nezia.v1.BusDef.effects:type_name -> nezia.v1.EffectDef
@@ -4548,40 +4914,47 @@ var file_nezia_v1_daemon_proto_depIdxs = []int32{
 	13, // 64: nezia.v1.EffectParamLink.param:type_name -> nezia.v1.GameParamDef
 	61, // 65: nezia.v1.SendDef.compressor:type_name -> nezia.v1.CompressorTarget
 	8,  // 66: nezia.v1.SendDef.position:type_name -> nezia.v1.ChainPosition
-	67, // 67: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
+	73, // 67: nezia.v1.CreateContainerRequest.children:type_name -> nezia.v1.BufferId
 	12, // 68: nezia.v1.CreateContainerRequest.clip:type_name -> nezia.v1.ClipParams
-	71, // 69: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
-	71, // 70: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	71, // 71: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
-	9,  // 72: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
-	11, // 73: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
-	18, // 74: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
-	20, // 75: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
-	27, // 76: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
-	49, // 77: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
-	62, // 78: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
-	64, // 79: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
-	65, // 80: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
-	25, // 81: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
-	22, // 82: nezia.v1.PreviewDaemon.SetGameParams:input_type -> nezia.v1.SetGameParamsRequest
-	29, // 83: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
-	10, // 84: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
-	17, // 85: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
-	19, // 86: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
-	21, // 87: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
-	28, // 88: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
-	50, // 89: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
-	63, // 90: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
-	17, // 91: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
-	66, // 92: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
-	26, // 93: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
-	24, // 94: nezia.v1.PreviewDaemon.SetGameParams:output_type -> nezia.v1.SetGameParamsResponse
-	30, // 95: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
-	84, // [84:96] is the sub-list for method output_type
-	72, // [72:84] is the sub-list for method input_type
-	72, // [72:72] is the sub-list for extension type_name
-	72, // [72:72] is the sub-list for extension extendee
-	0,  // [0:72] is the sub-list for field type_name
+	77, // 69: nezia.v1.CreateContainerResponse.container:type_name -> nezia.v1.ContainerHandle
+	77, // 70: nezia.v1.PlayContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	77, // 71: nezia.v1.DestroyContainerRequest.container:type_name -> nezia.v1.ContainerHandle
+	69, // 72: nezia.v1.ListMacrosResponse.macros:type_name -> nezia.v1.MacroInfo
+	54, // 73: nezia.v1.ResolveMacroResponse.effects:type_name -> nezia.v1.EffectDef
+	72, // 74: nezia.v1.ResolveMacroResponse.curves:type_name -> nezia.v1.MacroCurve
+	9,  // 75: nezia.v1.PreviewDaemon.LoadBuffer:input_type -> nezia.v1.LoadBufferRequest
+	11, // 76: nezia.v1.PreviewDaemon.Play:input_type -> nezia.v1.PlayRequest
+	18, // 77: nezia.v1.PreviewDaemon.Stop:input_type -> nezia.v1.StopRequest
+	20, // 78: nezia.v1.PreviewDaemon.StopAll:input_type -> nezia.v1.StopAllRequest
+	27, // 79: nezia.v1.PreviewDaemon.Ping:input_type -> nezia.v1.PingRequest
+	49, // 80: nezia.v1.PreviewDaemon.LoadMixer:input_type -> nezia.v1.LoadMixerRequest
+	62, // 81: nezia.v1.PreviewDaemon.CreateContainer:input_type -> nezia.v1.CreateContainerRequest
+	64, // 82: nezia.v1.PreviewDaemon.PlayContainer:input_type -> nezia.v1.PlayContainerRequest
+	65, // 83: nezia.v1.PreviewDaemon.DestroyContainer:input_type -> nezia.v1.DestroyContainerRequest
+	25, // 84: nezia.v1.PreviewDaemon.ComputePeaks:input_type -> nezia.v1.ComputePeaksRequest
+	22, // 85: nezia.v1.PreviewDaemon.SetGameParams:input_type -> nezia.v1.SetGameParamsRequest
+	67, // 86: nezia.v1.PreviewDaemon.ListMacros:input_type -> nezia.v1.ListMacrosRequest
+	70, // 87: nezia.v1.PreviewDaemon.ResolveMacro:input_type -> nezia.v1.ResolveMacroRequest
+	29, // 88: nezia.v1.PreviewDaemon.SubscribeNotifications:input_type -> nezia.v1.SubscribeNotificationsRequest
+	10, // 89: nezia.v1.PreviewDaemon.LoadBuffer:output_type -> nezia.v1.LoadBufferResponse
+	17, // 90: nezia.v1.PreviewDaemon.Play:output_type -> nezia.v1.PlayResponse
+	19, // 91: nezia.v1.PreviewDaemon.Stop:output_type -> nezia.v1.StopResponse
+	21, // 92: nezia.v1.PreviewDaemon.StopAll:output_type -> nezia.v1.StopAllResponse
+	28, // 93: nezia.v1.PreviewDaemon.Ping:output_type -> nezia.v1.PingResponse
+	50, // 94: nezia.v1.PreviewDaemon.LoadMixer:output_type -> nezia.v1.LoadMixerResponse
+	63, // 95: nezia.v1.PreviewDaemon.CreateContainer:output_type -> nezia.v1.CreateContainerResponse
+	17, // 96: nezia.v1.PreviewDaemon.PlayContainer:output_type -> nezia.v1.PlayResponse
+	66, // 97: nezia.v1.PreviewDaemon.DestroyContainer:output_type -> nezia.v1.DestroyContainerResponse
+	26, // 98: nezia.v1.PreviewDaemon.ComputePeaks:output_type -> nezia.v1.ComputePeaksResponse
+	24, // 99: nezia.v1.PreviewDaemon.SetGameParams:output_type -> nezia.v1.SetGameParamsResponse
+	68, // 100: nezia.v1.PreviewDaemon.ListMacros:output_type -> nezia.v1.ListMacrosResponse
+	71, // 101: nezia.v1.PreviewDaemon.ResolveMacro:output_type -> nezia.v1.ResolveMacroResponse
+	30, // 102: nezia.v1.PreviewDaemon.SubscribeNotifications:output_type -> nezia.v1.Notification
+	89, // [89:103] is the sub-list for method output_type
+	75, // [75:89] is the sub-list for method input_type
+	75, // [75:75] is the sub-list for extension type_name
+	75, // [75:75] is the sub-list for extension extendee
+	0,  // [0:75] is the sub-list for field type_name
 }
 
 func init() { file_nezia_v1_daemon_proto_init() }
@@ -4626,7 +4999,7 @@ func file_nezia_v1_daemon_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nezia_v1_daemon_proto_rawDesc), len(file_nezia_v1_daemon_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   58,
+			NumMessages:   64,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

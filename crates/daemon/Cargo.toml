@@ -14,6 +14,7 @@ path = "src/main.rs"
 # core クレートはパッケージ名 `nezia`。lib 名衝突を避け `nezia_core` で取り込む
 # (nezia-ffi と同じ慣習)。
 nezia_core = { package = "nezia", path = "../core" }
+nezia-authoring-core = { path = "../authoring-core" }
 
 # gRPC / Protocol Buffers (CONCEPT.md §2)。
 tonic = "0.12"

@@ -54,6 +54,13 @@ service PreviewDaemon {
   // 値は名前ごとに 1 つで、LoadMixer や Play より先に書いてもよい (定義が届いたときに使う)。
   rpc SetGameParams(SetGameParamsRequest) returns (SetGameParamsResponse);
 
+  // 意図マクロの一覧。エンジンには触れない (ResolveMacro も同じ)。
+  rpc ListMacros(ListMacrosRequest) returns (ListMacrosResponse);
+
+  // 意図マクロを、普通のエフェクトの設定に変える。結果は BusDef.effects (sound なら
+  // ClipParams.effects にも) へそのまま入れられる。鳴っている音には影響しない。
+  rpc ResolveMacro(ResolveMacroRequest) returns (ResolveMacroResponse);
+
   // エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
   // push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
   // 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
@@ -543,4 +550,41 @@ message DestroyContainerRequest {
 message DestroyContainerResponse {
   // false = 未存在 or generation 不一致。
   bool destroyed = 1;
+}
+
+message ListMacrosRequest {}
+message ListMacrosResponse {
+  repeated MacroInfo macros = 1;
+}
+
+message MacroInfo {
+  string name = 1;  // ResolveMacro に渡す名前
+  string label = 2;
+  string description = 3;
+  // サウンド (ClipParams.effects) に付けられる。false ならバスだけ。
+  bool sound = 4;
+  // サウンドで強さをゲームパラメータにつなげる。GAME_PARAM_TARGET_LOW_PASS のカーブに、
+  // 強さ (0..1) をそのまま並べる。
+  bool sound_low_pass_link = 5;
+}
+
+message ResolveMacroRequest {
+  string name = 1;   // 大文字小文字は区別しない
+  float amount = 2;  // 強さ 0..1
+  // 2 以上なら、強さで動く項目の表も返す (上限 4096)。0 = 返さない。
+  uint32 points = 3;
+}
+message ResolveMacroResponse {
+  // つなぐ順。数と並びは amount によらない。
+  repeated EffectDef effects = 1;
+  repeated MacroCurve curves = 2;
+}
+
+// 強さで動く項目 1 つの表。
+message MacroCurve {
+  uint32 effect = 1;        // effects の番号
+  uint32 effect_param = 2;  // EffectParamLink.effect_param と同じ番号
+  // 強さ 0..1 を等間隔に並べた値。EffectParamLink.curve にそのまま使うと、
+  // パラメータの範囲の下端が強さ 0、上端が 1 になる (逆順にすれば逆)。
+  repeated float curve = 3;
 }

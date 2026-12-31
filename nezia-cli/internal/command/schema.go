@@ -105,6 +105,26 @@ func cmdSchema(env *Env) int {
 				},
 			},
 			{
+				Name: "macro list",
+				Output: map[string]string{
+					"macros": "object[] (name, label, description, sound: clip.effects にも使える, " +
+						"soundLowPassLink: clip.params の LOW_PASS のカーブに amount を直接並べられる)",
+				},
+			},
+			{
+				Name: "macro resolve",
+				Args: []schemaArg{
+					{Name: "name", Type: "string", Positional: true},
+					{Name: "amount", Type: "float (0..1)", Positional: true, Optional: true, Default: 1.0},
+					{Name: "--points", Type: "int (2..4096)", Optional: true},
+				},
+				Output: map[string]string{
+					"effects": "EffectDef[] (mixer load の buses[].effects と --clip の effects にそのまま使える)",
+					"curves": "object[]? (--points 指定時。effect = effects の番号, effectParam, " +
+						"curve = amount 0..1 での値。effects[].links[].curve にそのまま使える)",
+				},
+			},
+			{
 				Name: "container create",
 				Args: []schemaArg{
 					{Name: "buffer...", Type: "string", Positional: true},

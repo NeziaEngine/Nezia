@@ -69,7 +69,7 @@ AIエージェントに優しいインターフェースは、そのままエデ
 - **per-command 呼び出しでの daemon spawn**: セッション所有者 (Unity なら Editor) が
   spawn する。一瞬で終わる cli を親にすると parent PID self-exit が誤発火するため
   ([daemon CONCEPT.md](../daemon/CONCEPT.md) 参照)
-- **音声処理・アセット変換**: すべて daemon / core の責務
+- **音声処理・アセット変換・音作りの計算**: すべて daemon / core / [authoring-core](../authoring/CONCEPT.md) の責務
 - **UI**: フロントの責務
 
 ---
@@ -129,6 +129,7 @@ nezia-cli schema                                # 全コマンド仕様の機械
 nezia-cli subscribe [--kinds a,b]               # (Tier 2) 通知 JSONL ストリーム
 nezia-cli mixer load <path> / bus list          # (Tier 2)
 nezia-cli param set <name> <value> [...]        # ゲームパラメータの値 (鳴っている音にすぐ効く)
+nezia-cli macro list|resolve <name> [amount]     # 意図マクロをエフェクトの設定に変える
 ```
 
 - RPC への写像は薄く保ち、cli 独自のロジック (リトライ・キャッシュ等) は持たない。

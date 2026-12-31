@@ -56,7 +56,7 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 
 ## 設計ドキュメント
 
-詳細な設計は `docs/design/{core,daemon,ffi,integration,cli}/` に分離している。実装時に該当領域のドキュメントを読むこと。
+詳細な設計は `docs/design/{core,authoring,daemon,ffi,integration,cli}/` に分離している。実装時に該当領域のドキュメントを読むこと。
 
 - [ECS アーキテクチャ](docs/design/core/ecs.md) — Entity/Component/System の役割定義、命名規則、update() パターン、データ構造の使い分け (ECS / 登録簿 / 任意コンポーネント) とメモリのガードレール
 - [スレッドモデル](docs/design/core/threading.md) — ゲーム / 制御 / サウンドの 3 層 (0.3.x)、リアルタイム制約、経路の振り分けと順序柵
@@ -67,7 +67,6 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [サウンドオブジェクト](docs/design/core/sound-object.md) — Clip / Container の定義を core に (0.3.x)。64 B の ClipDef、定義をサウンドスレッドと共有し再生コマンドは 1 件
 - [DSP パイプライン](docs/design/core/dsp.md) — バス単位エフェクトチェーンの土台、種別別 World 構造、パラメータ更新経路
 - [プロシージャルサウンド (Synth)](docs/design/core/synth.md) — 構想段階。トポロジ固定・パラメータとモードで自由度を出す汎用シンセをサウンドオブジェクトとして。複数フィルタ種類 (Biquad / SVF / Ladder / Comb)、stage-major の SoA 処理
-- [意図マクロ (Intent Macro)](docs/design/core/intent-macro.md) — アルゴリズム非依存エフェクト選択 (柱2)。amount 1 軸が curve 経由で複数 param を協調、メインスレッドで既存エフェクト層に展開
 - [ストリーミング再生](docs/design/core/streaming.md) — 長尺 BGM のストリーミング再生、ミラーバッファ方式 SPSC リング、DoD 維持戦略
 - [圧縮保持と Audio LOD (層つき ADPCM)](docs/design/core/adpcm.md) — 静的バッファを Base 3bit + Mid 1bit + High 2bit の上乗せ層で保持 (0.3.x)。64 フレーム独立ブロックを全ボイスぶんまとめて SIMD 展開、出力に出るノイズの大きさで使う層を選び、連続的にフェード
 - [Mixer Snapshot](docs/design/core/snapshot.md) — ミキサーパラメータの宣言的 Snapshot とクロスフェード補間 (Phase 3-2)
@@ -80,6 +79,8 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [マスター出力キャプチャ](docs/design/core/capture.md) — Unity Recorder 等向けの master post-fader PCM タップ (lock-free SPSC + DSP クロック)
 - [Notification](docs/design/core/notification.md) — エンジンからの通知。状態共有 (ビットセット) + 小リング、FFI は一括コピー、コールバックの振り分けはラッパー (0.3.x)
 - [統合戦略](docs/design/integration/CONCEPT.md) — エンジン標準サウンド API（Unity AudioSource / UE AudioComponent 等）とのドロップイン互換方針
+- [authoring-core コンセプト](docs/design/authoring/CONCEPT.md) — 音を設計するときの処理を置くクレート。core に依存し、core からは見えない。画面は別クレート (authoring-gui)、外からは nezia-cli → daemon 経由
+- [意図マクロ (Intent Macro)](docs/design/authoring/intent-macro.md) — 「こもり」などの意図と強さから、エフェクトの設定を作る (柱2)。編集のときだけの機能で、アセットには計算後の数値を保存する
 - [nezia-cli コンセプト](docs/design/cli/CONCEPT.md) — daemon の front door となる Go 製 CLI。AIエージェント特化 + エディタ拡張フレンドリー（Process 起動 + stdout 1 行 JSON、gRPC は cli↔daemon に閉じる）
 
 ## コーディング規約

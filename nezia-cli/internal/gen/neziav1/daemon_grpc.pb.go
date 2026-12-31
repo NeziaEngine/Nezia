@@ -40,6 +40,8 @@ const (
 	PreviewDaemon_DestroyContainer_FullMethodName       = "/nezia.v1.PreviewDaemon/DestroyContainer"
 	PreviewDaemon_ComputePeaks_FullMethodName           = "/nezia.v1.PreviewDaemon/ComputePeaks"
 	PreviewDaemon_SetGameParams_FullMethodName          = "/nezia.v1.PreviewDaemon/SetGameParams"
+	PreviewDaemon_ListMacros_FullMethodName             = "/nezia.v1.PreviewDaemon/ListMacros"
+	PreviewDaemon_ResolveMacro_FullMethodName           = "/nezia.v1.PreviewDaemon/ResolveMacro"
 	PreviewDaemon_SubscribeNotifications_FullMethodName = "/nezia.v1.PreviewDaemon/SubscribeNotifications"
 )
 
@@ -77,6 +79,11 @@ type PreviewDaemonClient interface {
 	// ゲームパラメータの値を書く。鳴っている音とミキサーにすぐ効く。
 	// 値は名前ごとに 1 つで、LoadMixer や Play より先に書いてもよい (定義が届いたときに使う)。
 	SetGameParams(ctx context.Context, in *SetGameParamsRequest, opts ...grpc.CallOption) (*SetGameParamsResponse, error)
+	// 意図マクロの一覧。エンジンには触れない (ResolveMacro も同じ)。
+	ListMacros(ctx context.Context, in *ListMacrosRequest, opts ...grpc.CallOption) (*ListMacrosResponse, error)
+	// 意図マクロを、普通のエフェクトの設定に変える。結果は BusDef.effects (sound なら
+	// ClipParams.effects にも) へそのまま入れられる。鳴っている音には影響しない。
+	ResolveMacro(ctx context.Context, in *ResolveMacroRequest, opts ...grpc.CallOption) (*ResolveMacroResponse, error)
 	// エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
 	// push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
 	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
@@ -202,6 +209,26 @@ func (c *previewDaemonClient) SetGameParams(ctx context.Context, in *SetGamePara
 	return out, nil
 }
 
+func (c *previewDaemonClient) ListMacros(ctx context.Context, in *ListMacrosRequest, opts ...grpc.CallOption) (*ListMacrosResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListMacrosResponse)
+	err := c.cc.Invoke(ctx, PreviewDaemon_ListMacros_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *previewDaemonClient) ResolveMacro(ctx context.Context, in *ResolveMacroRequest, opts ...grpc.CallOption) (*ResolveMacroResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveMacroResponse)
+	err := c.cc.Invoke(ctx, PreviewDaemon_ResolveMacro_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *previewDaemonClient) SubscribeNotifications(ctx context.Context, in *SubscribeNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Notification], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &PreviewDaemon_ServiceDesc.Streams[0], PreviewDaemon_SubscribeNotifications_FullMethodName, cOpts...)
@@ -255,6 +282,11 @@ type PreviewDaemonServer interface {
 	// ゲームパラメータの値を書く。鳴っている音とミキサーにすぐ効く。
 	// 値は名前ごとに 1 つで、LoadMixer や Play より先に書いてもよい (定義が届いたときに使う)。
 	SetGameParams(context.Context, *SetGameParamsRequest) (*SetGameParamsResponse, error)
+	// 意図マクロの一覧。エンジンには触れない (ResolveMacro も同じ)。
+	ListMacros(context.Context, *ListMacrosRequest) (*ListMacrosResponse, error)
+	// 意図マクロを、普通のエフェクトの設定に変える。結果は BusDef.effects (sound なら
+	// ClipParams.effects にも) へそのまま入れられる。鳴っている音には影響しない。
+	ResolveMacro(context.Context, *ResolveMacroRequest) (*ResolveMacroResponse, error)
 	// エンジンからの通知 (core の `Notification`) を購読する。接続中は daemon → client へ
 	// push し続ける。購読開始「以降」の通知のみが流れる (過去分のリプレイはしない)。
 	// 配信バッファが溢れた場合、遅い購読者はドロップされずに古い通知を取りこぼす
@@ -302,6 +334,12 @@ func (UnimplementedPreviewDaemonServer) ComputePeaks(context.Context, *ComputePe
 }
 func (UnimplementedPreviewDaemonServer) SetGameParams(context.Context, *SetGameParamsRequest) (*SetGameParamsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetGameParams not implemented")
+}
+func (UnimplementedPreviewDaemonServer) ListMacros(context.Context, *ListMacrosRequest) (*ListMacrosResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListMacros not implemented")
+}
+func (UnimplementedPreviewDaemonServer) ResolveMacro(context.Context, *ResolveMacroRequest) (*ResolveMacroResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveMacro not implemented")
 }
 func (UnimplementedPreviewDaemonServer) SubscribeNotifications(*SubscribeNotificationsRequest, grpc.ServerStreamingServer[Notification]) error {
 	return status.Errorf(codes.Unimplemented, "method SubscribeNotifications not implemented")
@@ -525,6 +563,42 @@ func _PreviewDaemon_SetGameParams_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PreviewDaemon_ListMacros_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListMacrosRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PreviewDaemonServer).ListMacros(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PreviewDaemon_ListMacros_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PreviewDaemonServer).ListMacros(ctx, req.(*ListMacrosRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PreviewDaemon_ResolveMacro_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveMacroRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PreviewDaemonServer).ResolveMacro(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PreviewDaemon_ResolveMacro_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PreviewDaemonServer).ResolveMacro(ctx, req.(*ResolveMacroRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PreviewDaemon_SubscribeNotifications_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(SubscribeNotificationsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -586,6 +660,14 @@ var PreviewDaemon_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetGameParams",
 			Handler:    _PreviewDaemon_SetGameParams_Handler,
+		},
+		{
+			MethodName: "ListMacros",
+			Handler:    _PreviewDaemon_ListMacros_Handler,
+		},
+		{
+			MethodName: "ResolveMacro",
+			Handler:    _PreviewDaemon_ResolveMacro_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

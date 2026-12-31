@@ -301,10 +301,8 @@ NeziaEngine.ClearParameter(rpm, car);           // 全体の値に戻す
 
 ## 意図マクロ・Synth とのつなぎ方
 
-- **[意図マクロ](intent-macro.md)**: `amount` は「範囲 0〜1 のゲームパラメータ」として表せる。そうすると
-  マクロは「エフェクト + つなぎの束」になり、`amount` を変えても値を 1 回書くだけで済む (いまの設計は、
-  変えるたびにパラメータの数だけコマンドを送る)。「体力が減るとこもる」は、体力の値をそのまま `amount` に使えばよい。
-  この形にするかは、意図マクロの設計の見直しで決める。
+- **[意図マクロ](../authoring/intent-macro.md)**: 編集のときに、エフェクトの設定とカーブを作る機能。ゲームの値で強さを
+  動かすときは、作ったカーブをここのつなぎにする。ランタイムにマクロ専用の仕組みはない。
 - **[Synth](synth.md)**: 変調源の 1 つとして、エミッターから見た値をそのまま読む。
 
 ## このバージョンでは扱わない
@@ -459,4 +457,4 @@ daemon は `crates/daemon/src/param.rs`、proto は `GameParamDef` / `GameParamL
 
 - [スレッドモデル](threading.md) / [エミッター](emitter.md) / [サウンドオブジェクト](sound-object.md) / [3D サウンド](spatial.md)
 - [バスルーティング](bus.md) / [Mixer Snapshot](snapshot.md)
-- [意図マクロ](intent-macro.md) / [Synth](synth.md)
+- [意図マクロ](../authoring/intent-macro.md) / [Synth](synth.md)

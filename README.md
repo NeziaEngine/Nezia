@@ -93,6 +93,7 @@ AI エージェントが扱いやすい形式で設計しているため、
 |---|---|---|
 | [`crates/core`](crates/core) | サウンドエンジン本体（`SoundEngine` / `nezia` クレート）。Rust から直接使える | Rust アプリ、上位クレート |
 | [`crates/ffi`](crates/ffi) | `core` を C ABI で公開する薄いラッパー（`nezia-ffi`）。C ヘッダと C# バインディングを自動生成 | Unity / Unreal / C++ エンジン |
+| [`crates/authoring-core`](crates/authoring-core) | 音を設計するときの処理（意図マクロなど）。`core` に依存し、ゲームには入らない | daemon、将来のオーサリングツール |
 | [`crates/daemon`](crates/daemon) | `core` を gRPC サービスとして公開するデーモン（`nezia-daemon`） | エディタ統合、オーサリングツール |
 | [`nezia-cli`](nezia-cli) | daemon を操作する Go 製 CLI（1 行 JSON 出力） | Unity Editor、AI エージェント |
 
@@ -104,7 +105,8 @@ AI エージェントが扱いやすい形式で設計しているため、
 - **[利用者ガイド](docs/guide/)** — `core` を使うための入門・概念・API 解説
 - **[ロードマップ](docs/roadmap/roadmap.md)** — 実装の優先順位と判断基準
 - **[設計ドキュメント](docs/design/)** — 内部設計の詳細
-  - [`docs/design/core/`](docs/design/core/) — ECS / スレッドモデル / バス / 3D サウンド / Event・エミッター / Sound Dictionary / 層つき ADPCM / ゲームパラメータ / 意図マクロ / 通知 (Notification) など
+  - [`docs/design/core/`](docs/design/core/) — ECS / スレッドモデル / バス / 3D サウンド / Event・エミッター / Sound Dictionary / 層つき ADPCM / ゲームパラメータ / 通知 (Notification) など
+  - [`docs/design/authoring/`](docs/design/authoring/) — 編集ツール用のクレート (authoring-core) と意図マクロ
   - [`docs/design/ffi/`](docs/design/ffi/) — C ABI 設計、パニック越境遮断、ABI 安定性
   - [`docs/design/daemon/`](docs/design/daemon/) — gRPC サービス設計
   - [`docs/design/cli/`](docs/design/cli/) — nezia-cli のコンセプト
