@@ -68,6 +68,7 @@ ID は**論理ID（Hash ID）**と**物理ID（Entity ID）**の二層構造を�
 - [DSP パイプライン](docs/design/core/dsp.md) — バス単位エフェクトチェーンの土台、種別別 World 構造、パラメータ更新経路
 - [プロシージャルサウンド (Synth)](docs/design/core/synth.md) — 構想段階。トポロジ固定・パラメータとモードで自由度を出す汎用シンセをサウンドオブジェクトとして。複数フィルタ種類 (Biquad / SVF / Ladder / Comb)、stage-major の SoA 処理
 - [ストリーミング再生](docs/design/core/streaming.md) — 長尺 BGM のストリーミング再生、ミラーバッファ方式 SPSC リング、DoD 維持戦略
+- [非同期ロード](docs/design/core/async-load.md) — ロード用スレッド 1 本でデコードと圧縮 (0.4.x)。ID は終わったときに発行し、結果は通知、ロード中の再生は待って鳴らす
 - [圧縮保持と Audio LOD (層つき ADPCM)](docs/design/core/adpcm.md) — 静的バッファを Base 3bit + Mid 1bit + High 2bit の上乗せ層で保持 (0.3.x)。64 フレーム独立ブロックを全ボイスぶんまとめて SIMD 展開、出力に出るノイズの大きさで使う層を選び、連続的にフェード
 - [Mixer Snapshot](docs/design/core/snapshot.md) — ミキサーパラメータの宣言的 Snapshot とクロスフェード補間 (Phase 3-2)
 - [Send / Sidechain Ducking](docs/design/core/send.md) — バス間副ルート (DAG 化) と Sidechain 駆動 Compressor (Phase 3-3)

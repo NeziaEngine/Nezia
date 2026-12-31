@@ -196,7 +196,7 @@ impl EngineCore {
     /// 通知の種類ごとの購読を切り替える。購読していない種類は、サウンドスレッドでも
     /// 制御側でも積まずに捨てる (以後に起きたものから効く)。
     ///
-    /// `VoiceEnded` と `EventEnded` は後始末に要るので常に届き、`false` を渡しても変わらない
+    /// `VoiceEnded` / `EventEnded` / `BufferLoaded` / `LoadFailed` は後始末に要るので常に届き、`false` を渡しても変わらない
     /// (戻り値 `false`)。既定では頻度の高いもの (`ContainerPicked` / `VoiceStarted` /
     /// `VoiceVirtualized` / `VoiceRestored` / `LoopWrapped`) 以外を購読している。
     /// `LoopWrapped` は初めて購読したときにボイスごとの回数の領域を確保する。

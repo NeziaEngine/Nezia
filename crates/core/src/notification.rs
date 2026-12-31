@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, Ordering};
 
 use crate::buffer_pool::BufferId;
 use crate::event::{EventFailReason, PlayingId};
+use crate::loader::{LoadFailReason, LoadId};
 use crate::snapshot::SnapshotId;
 
 /// サウンドスレッド → メインスレッドの小リングの容量 (低頻度の通知専用)。
@@ -112,6 +113,16 @@ pub enum Notification {
     /// ローパスのカーブは `max_filtered_voices` も) を超え、カーブなしで鳴らしたボイスがある。
     /// `count` の数え方は `FilteredVoiceOverflow` と同じ。
     ParamVoiceOverflow { count: u32 },
+    /// 非同期ロード (`load_async`) が終わり、バッファを使えるようになった。
+    ///
+    /// 1 つのロードには、`BufferLoaded` か `LoadFailed` のどちらかが必ず 1 回だけ届く。届いたら、
+    /// 渡した元データはもう読まれない。
+    BufferLoaded { load: LoadId, buffer: BufferId },
+    /// 非同期ロードが失敗した、またはキャンセルされた。
+    LoadFailed {
+        load: LoadId,
+        reason: LoadFailReason,
+    },
 }
 
 const _: () = assert!(std::mem::size_of::<Notification>() <= 16);
@@ -150,11 +161,13 @@ pub enum NotificationKind {
     LoopWrapped = 14,
     FilteredVoiceOverflow = 15,
     ParamVoiceOverflow = 16,
+    BufferLoaded = 17,
+    LoadFailed = 18,
 }
 
 impl NotificationKind {
     /// すべての種類 (値の順)。
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::VoiceEnded,
         Self::StreamingUnderrun,
         Self::CaptureOverflow,
@@ -172,6 +185,8 @@ impl NotificationKind {
         Self::LoopWrapped,
         Self::FilteredVoiceOverflow,
         Self::ParamVoiceOverflow,
+        Self::BufferLoaded,
+        Self::LoadFailed,
     ];
 
     /// 値から種類を得る (範囲外は `None`)。
@@ -180,11 +195,14 @@ impl NotificationKind {
         Self::ALL.get(usize::from(v)).copied()
     }
 
-    /// 常に届く種類か。ボイスと Playing の後始末 (ラッパーの表の掃除など) に要るので、
+    /// 常に届く種類か。後始末 (ラッパーの表の掃除、非同期ロードの元データの解放など) に要るので、
     /// 購読をやめることはできない。
     #[must_use]
     pub const fn is_always_on(self) -> bool {
-        matches!(self, Self::VoiceEnded | Self::EventEnded)
+        matches!(
+            self,
+            Self::VoiceEnded | Self::EventEnded | Self::BufferLoaded | Self::LoadFailed
+        )
     }
 
     /// 既定で購読する種類か。頻度の高いもの (`ContainerPicked` とボイスの状態 4 種) は
@@ -229,6 +247,8 @@ impl Notification {
             Self::LoopWrapped { .. } => NotificationKind::LoopWrapped,
             Self::FilteredVoiceOverflow { .. } => NotificationKind::FilteredVoiceOverflow,
             Self::ParamVoiceOverflow { .. } => NotificationKind::ParamVoiceOverflow,
+            Self::BufferLoaded { .. } => NotificationKind::BufferLoaded,
+            Self::LoadFailed { .. } => NotificationKind::LoadFailed,
         }
     }
 }

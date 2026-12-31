@@ -172,12 +172,34 @@ impl AudioBufferPool {
         self.insert_with_streaming(Arc::new(buffer), None)
     }
 
+    /// 複数のバッファをまとめて格納する。共有の表の差し替え (件数に比例するコピー) は 1 回で済む。
+    pub(crate) fn insert_all(
+        &mut self,
+        buffers: impl IntoIterator<Item = AudioBuffer>,
+    ) -> Vec<BufferId> {
+        let ids: Vec<_> = buffers
+            .into_iter()
+            .map(|b| self.place(Arc::new(b), None))
+            .collect();
+        if !ids.is_empty() {
+            self.sync_shared();
+        }
+        ids
+    }
+
     /// streaming worker handle 付きでバッファを格納する内部実装。
     fn insert_with_streaming(
         &mut self,
         buffer: Arc<AudioBuffer>,
         streaming: Option<StreamingHandle>,
     ) -> BufferId {
+        let id = self.place(buffer, streaming);
+        self.sync_shared();
+        id
+    }
+
+    /// スロットに置く。サウンドスレッドから見えるのは、次の `sync_shared` から。
+    fn place(&mut self, buffer: Arc<AudioBuffer>, streaming: Option<StreamingHandle>) -> BufferId {
         let (index, generation) = self.allocate_slot();
         let id = BufferId { index, generation };
         // streaming の場合、サウンドスレッドが Event::StreamingUnderrun 発火時に
@@ -188,7 +210,6 @@ impl AudioBufferPool {
         }
         self.buffers[index as usize] = Some(buffer);
         self.streaming_handles[index as usize] = streaming;
-        self.sync_shared();
         id
     }
 

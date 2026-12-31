@@ -1,5 +1,7 @@
 use crate::audio::AudioBuffer;
 use crate::buffer_pool::BufferId;
+use crate::loader::{LoadId, LoadResult};
+use crate::notification::Notification;
 use crate::streaming::StreamingHandle;
 
 use super::EngineCore;
@@ -12,6 +14,39 @@ impl EngineCore {
     /// (`SoundEngine::load_with` など)。
     pub fn add_buffer(&mut self, buffer: AudioBuffer) -> BufferId {
         self.buffer_pool.insert(buffer)
+    }
+
+    /// 終わった非同期ロードをまとめて登録し、結果を通知に積む。
+    pub(crate) fn finish_loads(
+        &mut self,
+        loads: Vec<(LoadId, Result<AudioBuffer, crate::LoadFailReason>)>,
+    ) {
+        let mut buffers = Vec::with_capacity(loads.len());
+        let mut loaded = Vec::with_capacity(loads.len());
+        for (load, result) in loads {
+            match result {
+                Ok(buffer) => {
+                    loaded.push(load);
+                    buffers.push(buffer);
+                }
+                Err(reason) => self.notify(Notification::LoadFailed { load, reason }),
+            }
+        }
+        for (load, buffer) in loaded.into_iter().zip(self.buffer_pool.insert_all(buffers)) {
+            self.notify(Notification::BufferLoaded { load, buffer });
+        }
+    }
+
+    /// まだ取り出されていない通知から、非同期ロードの結果を探す。
+    pub(crate) fn load_result(&self, id: LoadId) -> Option<LoadResult> {
+        self.outbox
+            .iter()
+            .chain(&self.pending_notifications)
+            .find_map(|n| match *n {
+                Notification::BufferLoaded { load, buffer } if load == id => Some(Ok(buffer)),
+                Notification::LoadFailed { load, reason } if load == id => Some(Err(reason)),
+                _ => None,
+            })
     }
 
     #[cfg(test)]

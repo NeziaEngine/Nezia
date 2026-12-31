@@ -37,9 +37,19 @@
 | `update_mode()` | `UpdateMode` | 起動したモード |
 | `update(&mut self)` | `()` | このフレームに積んだ要求 (再生・`post_event`・Playing やバスへの操作) を送る (同期: その場で解決、非同期: 制御スレッドを起こす) |
 | `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (再生終了など) を取り出して `f` に渡す (同期: 先に制御側の処理を行う、非同期: 処理済みの通知を受け取り制御スレッドを起こす) |
-| `set_notification_enabled(kind, enabled)` | `bool` | 通知の種類ごとの購読を切り替える (既定は頻度の高い `ContainerPicked` / `VoiceStarted` / `VoiceVirtualized` / `VoiceRestored` / `LoopWrapped` 以外を購読)。`VoiceEnded` / `EventEnded` は常に届き、外そうとすると `false` |
+| `set_notification_enabled(kind, enabled)` | `bool` | 通知の種類ごとの購読を切り替える (既定は頻度の高い `ContainerPicked` / `VoiceStarted` / `VoiceVirtualized` / `VoiceRestored` / `LoopWrapped` 以外を購読)。`VoiceEnded` / `EventEnded` / `BufferLoaded` / `LoadFailed` は常に届き、外そうとすると `false` |
 | `is_notification_enabled(kind)` | `bool` | その種類を購読しているか |
 | `pending_requests()` | `usize` | まだ `update()` で解決していない要求の数 |
+
+### 非同期ロード
+
+デコードと圧縮をロード用スレッドで行う。使わなければスレッドは作らない。設計は [async-load.md](../design/core/async-load.md)。
+
+| メソッド | 戻り値 | 説明 |
+|---|---|---|
+| `load_async(LoadSource, LoadOptions)` | `io::Result<LoadId>` | ファイル・バイト列・PCM を非同期にロードする。結果は `BufferLoaded { load, buffer }` か `LoadFailed { load, reason }` の通知で、必ず 1 回届く |
+| `wait_load(LoadId)` | `Option<Result<BufferId, LoadFailReason>>` | 終わるまで待つ（順番待ちなら、その場でロードする）。ロード中の音をすぐ鳴らすときに使う。通知は後から届く |
+| `cancel_load(LoadId)` | `bool` | やめる。入れ違いで `BufferLoaded` が届くことがある |
 
 ### ゲームパラメータ
 

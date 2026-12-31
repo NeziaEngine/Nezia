@@ -14,6 +14,7 @@
 mod attenuation_curve;
 mod audio_meta;
 mod buffer;
+mod buffer_async;
 mod buffer_reader;
 mod bus;
 mod capture;
@@ -41,6 +42,7 @@ mod types;
 pub use attenuation_curve::*;
 pub use audio_meta::*;
 pub use buffer::*;
+pub use buffer_async::*;
 pub use buffer_reader::*;
 pub use bus::*;
 pub use capture::*;
