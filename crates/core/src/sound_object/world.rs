@@ -2,6 +2,7 @@
 
 use crate::buffer_pool::BufferId;
 use crate::entity::EntityId;
+use crate::param::{NO_LINKS, ParamLinks};
 use crate::spatial::AttenuationCurveId;
 use crate::switch::SwitchGroupId;
 
@@ -190,13 +191,13 @@ impl SoundObjectWorld {
     /// Clip をまとめて登録する (定義表の公開は 1 回)。`master` は出力バス未指定時の既定。
     pub(crate) fn register_clips(
         &mut self,
-        params: &[ClipParams],
+        params: &[(ClipParams, ParamLinks)],
         master: EntityId,
     ) -> Vec<SoundId> {
         let mut ids = Vec::with_capacity(params.len());
         let mut defs = Vec::with_capacity(params.len());
         let mut chains = Vec::new();
-        for p in params {
+        for (p, links) in params {
             let index = self.alloc();
             let generation = self.slots[index as usize].generation;
             let id = SoundId { index, generation };
@@ -208,6 +209,7 @@ impl SoundObjectWorld {
                         owner: id,
                         effects: p.effects,
                         sends: p.sends,
+                        params: *links,
                     },
                 ));
                 c
@@ -362,6 +364,19 @@ impl SoundObjectWorld {
         SoundId {
             index,
             generation: slot.generation,
+        }
+    }
+
+    /// Clip のゲームパラメータのつなぎ (Clip でない・つなぎが無いなら `NO_LINKS`)。
+    pub(crate) fn clip_links(&self, id: SoundId) -> ParamLinks {
+        match self.slots.get(id.index as usize) {
+            Some(s) if s.generation == id.generation => match s.kind {
+                Kind::Clip { chain, .. } if chain != CHAIN_NONE => {
+                    self.chains.get(chain).map_or(NO_LINKS, |c| c.params)
+                }
+                _ => NO_LINKS,
+            },
+            _ => NO_LINKS,
         }
     }
 
@@ -549,6 +564,11 @@ fn pick_avoid_last(len: u32, last: u32, mut rng: u64) -> (u32, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reg(w: &mut SoundObjectWorld, params: &[ClipParams]) -> Vec<SoundId> {
+        let params: Vec<_> = params.iter().map(|p| (*p, NO_LINKS)).collect();
+        w.register_clips(&params, MASTER)
+    }
     use crate::sound_object::SequenceJoin;
 
     fn world() -> (SoundObjectWorld, super::super::ChunkTableReader<ClipDef>) {
@@ -562,7 +582,7 @@ mod tests {
         let (table, clips) = ClipTable::new();
         let (chains, chain_reader) = ChainTable::new();
         let mut w = SoundObjectWorld::new(table, chains);
-        let plain = w.register_clips(&[ClipParams::new(buf(1))], MASTER)[0];
+        let plain = reg(&mut w, &[ClipParams::new(buf(1))])[0];
         assert_eq!(clips.get(plain.index).unwrap().chain, CHAIN_NONE);
 
         let mut p = ClipParams::new(buf(2));
@@ -570,7 +590,7 @@ mod tests {
             cutoff_hz: 800.0,
             q: 0.7
         }));
-        let a = w.register_clips(&[p], MASTER)[0];
+        let a = reg(&mut w, &[p])[0];
         let c = clips.get(a.index).unwrap().chain;
         assert_eq!(c, 0);
         let def = chain_reader.get(c).unwrap();
@@ -579,7 +599,7 @@ mod tests {
 
         // 解除すると雛形の件は再利用され、新しい持ち主が書かれる。
         assert!(w.unregister(a));
-        let b = w.register_clips(&[p], MASTER)[0];
+        let b = reg(&mut w, &[p])[0];
         assert_eq!(clips.get(b.index).unwrap().chain, c);
         assert_eq!(chain_reader.get(c).unwrap().owner, b);
     }
@@ -602,7 +622,7 @@ mod tests {
         let mut p = ClipParams::new(buf(5));
         p.volume = 0.5;
         p.looping = true;
-        let id = w.register_clips(&[p], MASTER)[0];
+        let id = reg(&mut w, &[p])[0];
         let def = r.get(id.index).unwrap();
         assert_eq!(def.generation, id.generation);
         assert_eq!(def.buffer_index, 5);
@@ -614,12 +634,12 @@ mod tests {
     #[test]
     fn unregister_bumps_generation_and_invalidates() {
         let (mut w, r) = world();
-        let id = w.register_clips(&[ClipParams::new(buf(1))], MASTER)[0];
+        let id = reg(&mut w, &[ClipParams::new(buf(1))])[0];
         assert!(w.unregister(id));
         assert!(w.resolve(id).is_none());
         assert_ne!(r.get(id.index).unwrap().generation, id.generation);
         // 再利用されたスロットは新しい世代。
-        let id2 = w.register_clips(&[ClipParams::new(buf(2))], MASTER)[0];
+        let id2 = reg(&mut w, &[ClipParams::new(buf(2))])[0];
         assert_eq!(id2.index, id.index);
         assert_ne!(id2.generation, id.generation);
     }
@@ -627,7 +647,7 @@ mod tests {
     #[test]
     fn random_requires_registered_children_and_avoids_last() {
         let (mut w, _) = world();
-        let a = w.register_clips(&[ClipParams::new(buf(1)), ClipParams::new(buf(2))], MASTER);
+        let a = reg(&mut w, &[ClipParams::new(buf(1)), ClipParams::new(buf(2))]);
         assert!(w.register_random(&[]).is_none());
         let stale = SoundId {
             index: 99,
@@ -646,7 +666,7 @@ mod tests {
     #[test]
     fn sequence_step_advances_and_wraps() {
         let (mut w, _) = world();
-        let c = w.register_clips(&[1, 2, 3].map(|i| ClipParams::new(buf(i))), MASTER);
+        let c = reg(&mut w, &[1, 2, 3].map(|i| ClipParams::new(buf(i))));
         assert!(w.register_sequence_step(&[]).is_none());
         let seq = w.register_sequence_step(&c).unwrap();
         let got: Vec<u32> = (0..5)
@@ -658,7 +678,7 @@ mod tests {
     #[test]
     fn continuous_flattens_nested_children() {
         let (mut w, _) = world();
-        let c = w.register_clips(&[1, 2, 3, 4].map(|i| ClipParams::new(buf(i))), MASTER);
+        let c = reg(&mut w, &[1, 2, 3, 4].map(|i| ClipParams::new(buf(i))));
         let p = SequenceParams::default();
         assert!(w.register_sequence_continuous(&[], p).is_none());
         for join in [SequenceJoin::Gap(-1.0), SequenceJoin::Crossfade(f32::NAN)] {
@@ -703,7 +723,7 @@ mod tests {
     #[test]
     fn continuous_limits_the_flattened_length() {
         let (mut w, _) = world();
-        let c = w.register_clips(&[ClipParams::new(buf(1))], MASTER)[0];
+        let c = reg(&mut w, &[ClipParams::new(buf(1))])[0];
         let p = SequenceParams::default();
         let half = w.register_sequence_continuous(&[c; 32], p).unwrap();
         // Random などは、選ばれうる一番長い子で数える。
@@ -716,7 +736,7 @@ mod tests {
     #[test]
     fn switch_picks_by_value_then_default_then_silence() {
         let (mut w, _) = world();
-        let c = w.register_clips(&[1, 2, 3].map(|i| ClipParams::new(buf(i))), MASTER);
+        let c = reg(&mut w, &[1, 2, 3].map(|i| ClipParams::new(buf(i))));
         let g = SwitchGroupId {
             index: 0,
             generation: 0,
@@ -752,7 +772,7 @@ mod tests {
     #[test]
     fn unregistering_a_container_compacts_children() {
         let (mut w, _) = world();
-        let c = w.register_clips(&[1, 2, 3].map(|i| ClipParams::new(buf(i))), MASTER);
+        let c = reg(&mut w, &[1, 2, 3].map(|i| ClipParams::new(buf(i))));
         let g = SwitchGroupId {
             index: 0,
             generation: 0,
@@ -777,7 +797,7 @@ mod tests {
     #[test]
     fn nested_random_resolves_to_clip() {
         let (mut w, _) = world();
-        let clips = w.register_clips(&[ClipParams::new(buf(7))], MASTER);
+        let clips = reg(&mut w, &[ClipParams::new(buf(7))]);
         let inner = w.register_random(&clips).unwrap();
         let outer = w.register_random(&[inner]).unwrap();
         assert_eq!(w.resolve(outer).unwrap().buffer, buf(7));

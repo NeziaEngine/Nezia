@@ -90,6 +90,7 @@ impl EngineCore {
         self.buffer_pool.collect_garbage();
         self.curve_registry.collect_garbage();
         self.snapshot_registry.collect_garbage();
+        self.params.collect();
 
         // 2. サウンドスレッドからの低頻度通知 (小リング)。積んだ後に購読をやめた分はここで捨てる。
         while let Some(n) = self.notification_consumer.try_pop() {

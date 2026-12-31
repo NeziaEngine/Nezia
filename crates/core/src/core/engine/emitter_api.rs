@@ -45,6 +45,7 @@ impl EngineCore {
                     emitter_slot: id.index,
                 });
         }
+        self.params.emitter_destroyed(id.index);
         self.queue_command(Command::ReleaseEmitter {
             slot: id.index,
             stop,

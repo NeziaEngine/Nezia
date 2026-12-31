@@ -180,6 +180,7 @@ impl EngineCore {
             + self.events.memory_bytes() as u64
             + self.dictionary.memory_bytes() as u64
             + self.switches.memory_bytes() as u64
+            + self.params.memory_bytes() as u64
             + self.playings.memory_bytes() as u64
             + self.sequence_slots.memory_bytes() as u64
             + self.direct.memory_bytes() as u64

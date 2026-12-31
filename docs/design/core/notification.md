@@ -16,6 +16,7 @@
 > - 済 (10-3): daemon の `SubscribeNotifications` (proto の `Notification` は core と 1:1、購読者ごとに
 >   `kinds` で絞り込む)、`SourceHandle` → `PlayingHandle`、nezia-cli の `subscribe --kinds`
 > - 済 (13-1): `FilteredVoiceOverflow { count }` (コーンの上限超過、FFI の種類 15)
+> - 済 (0.4.x): `ParamVoiceOverflow { count }` (ゲームパラメータのカーブの上限超過、FFI の種類 16)
 
 **Notification** は「エンジン内で起きた出来事」をゲーム側へ知らせる仕組み。
 ゲームが呼ぶ **Event** (アクションのリスト、[event.md](event.md)) とは逆向きであり、
@@ -104,6 +105,7 @@ enum EndReason { Finished, Stopped, Stolen, StopAll, EmitterReleased, Failed }
 | サウンド | `SnapshotFadeCompleted` | 低 | 小リング | ON |
 | サウンド | `StreamingUnderrun` / `CaptureOverflow` | 低 | 小リング | ON |
 | サウンド | `FilteredVoiceOverflow` (コーン / LPF の上限超過) | 低 | 小リング | ON |
+| サウンド | `ParamVoiceOverflow` (ゲームパラメータのカーブの上限超過) | 低 | 小リング | ON |
 | サウンド | `EmitterReleased` | ライフサイクル | エミッター用ビットセット | 常に ON (内部用) |
 | 制御 | `EventStarted` / `EventFailed { reason }` | ライフサイクル | 制御側の列 + 小リング | ON |
 | 制御 | `EventEnded` | ライフサイクル | Playing 終了ビットセット | 常に ON (ラッパーの後始末用) |

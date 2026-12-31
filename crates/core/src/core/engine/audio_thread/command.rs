@@ -62,6 +62,10 @@ pub(super) fn process_command(
                 );
             }
             stop_all(source_world, spatial_world, end_state);
+            // 音が尽きた、破棄済みのエミッターの値を返す。
+            if let Some(p) = spatial_world.params_mut() {
+                p.free_orphans(|slot| emitter_world.is_sounding(slot));
+            }
         }
         Command::ReleaseEmitter { slot, stop } => {
             if stop {
@@ -74,6 +78,9 @@ pub(super) fn process_command(
                     }
                 }
             }
+            if let Some(p) = spatial_world.params_mut() {
+                p.emitter_released(slot, emitter_world.is_sounding(slot));
+            }
             emitter_world.release(slot, emitter_release);
             // スロットは再利用されるので上書きを消しておく。
             overrides.set(slot, OverrideRow::NONE);
@@ -81,6 +88,7 @@ pub(super) fn process_command(
         Command::SetEmitterOverride { slot, row } => {
             overrides.set(slot, row);
         }
+        Command::Param(cmd) => spatial_world.param_command(cmd),
         Command::UpdateProcessOrder { order, len } => {
             bus_world.set_process_order(&order[..len as usize]);
         }
@@ -164,7 +172,7 @@ pub(super) fn process_command(
                 ),
                 spatial_init,
             );
-            // エフェクト / Send の雛形。持ち主が違えば (件が再利用された直後) 使わない。
+            // エフェクト / Send / ゲームパラメータの雛形。持ち主が違えば (件が再利用された直後) 使わない。
             if spawned && def.chain != CHAIN_NONE {
                 let owner = crate::sound_object::SoundId {
                     index: clip_slot,
@@ -176,9 +184,13 @@ pub(super) fn process_command(
                     .filter(|c| c.owner == owner)
                 {
                     // 発音したボイスは密配列の末尾にいる。
+                    let dense = source_world.len() - 1;
+                    if !chain.params[0].is_none() {
+                        spatial_world.attach_params(dense, &chain.params);
+                    }
                     attach_clip_chain(
                         &chain,
-                        source_world.len() - 1,
+                        dense,
                         bus_world,
                         source_world,
                         effect_world,

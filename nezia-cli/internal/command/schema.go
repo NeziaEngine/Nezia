@@ -119,7 +119,8 @@ func cmdSchema(env *Env) int {
 				Args: []schemaArg{{Name: "--kinds", Type: "string (comma-separated kinds, 省略 = 既定の種類)", Optional: true}},
 				Output: "JSONL stream: {notification: voice_ended|streaming_underrun|capture_overflow|event_ended|user_notify|event_failed|" +
 					"event_started|play_failed|container_picked|snapshot_fade_completed|device_lost|voice_started|" +
-					"voice_virtualized|voice_restored|loop_wrapped|subscriber_lagged, ...}",
+					"voice_virtualized|voice_restored|loop_wrapped|filtered_voice_overflow|" +
+					"param_voice_overflow|subscriber_lagged, ...}",
 			},
 			{Name: "batch", Output: "stdin から 1 行 1 コマンド、stdout に 1 行 1 結果 (JSONL)"},
 			{Name: "schema", Output: "this document"},

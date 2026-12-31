@@ -1,0 +1,394 @@
+//! 制御側: 値の種類・カーブ・エミッターの上書きの登録簿。
+
+use std::sync::Arc;
+
+use ringbuf::traits::Producer;
+
+use super::curve::CurveRegistry;
+use super::{
+    ClipParam, CurveTable, GameParamCurveId, GameParamDef, GameParamId, GameParamSource,
+    GameParamTarget, NO_LINKS, ParamCommand, ParamLink, ParamLinks, ParamRule, ParamShared,
+    ParamWorld,
+};
+use crate::config::EngineConfig;
+
+const NONE: u16 = u16::MAX;
+
+struct Slot {
+    generation: u32,
+    live: bool,
+    source: GameParamSource,
+    /// この値を使う Clip の数。
+    refs: u32,
+    min: f32,
+    inv_range: f32,
+}
+
+/// 上書きの行。エミッターごとに `next` でつなぐ (空きの行も同じ列でつなぐ)。
+#[derive(Clone, Copy)]
+struct Override {
+    param: u16,
+    next: u16,
+}
+
+pub(crate) struct ParamHost {
+    max_params: usize,
+    max_overrides: usize,
+    max_voices: usize,
+    max_sources: usize,
+    max_emitters: usize,
+    sample_rate: f32,
+    install: ringbuf::HeapProd<Box<ParamWorld>>,
+    curve_table: CurveTable,
+    curves: CurveRegistry,
+    /// 最初の登録で確保する。
+    shared: Option<Arc<ParamShared>>,
+    world_bytes: usize,
+    slots: Vec<Slot>,
+    free_params: Vec<u16>,
+    /// エミッター → 最初の上書き。
+    heads: Box<[u16]>,
+    overrides: Vec<Override>,
+    free_override: u16,
+}
+
+impl ParamHost {
+    pub(crate) fn new(
+        config: &EngineConfig,
+        sample_rate: f32,
+        install: ringbuf::HeapProd<Box<ParamWorld>>,
+    ) -> Self {
+        let (curves, curve_table) = CurveRegistry::new();
+        Self {
+            max_params: config.max_game_params,
+            max_overrides: config.max_param_overrides,
+            max_voices: config.max_param_voices,
+            max_sources: config.max_sources,
+            max_emitters: config.max_emitters,
+            sample_rate,
+            install,
+            curve_table,
+            curves,
+            shared: None,
+            world_bytes: 0,
+            slots: Vec::new(),
+            free_params: Vec::new(),
+            heads: Box::default(),
+            overrides: Vec::new(),
+            free_override: NONE,
+        }
+    }
+
+    pub(crate) fn memory_bytes(&self) -> usize {
+        use crate::memory::{boxed_slice_bytes, vec_cap_bytes};
+        self.curves.memory_bytes()
+            + self.world_bytes
+            + self.shared.as_ref().map_or(0, |s| s.memory_bytes())
+            + vec_cap_bytes(&self.slots)
+            + vec_cap_bytes(&self.free_params)
+            + boxed_slice_bytes(&self.heads)
+            + vec_cap_bytes(&self.overrides)
+    }
+
+    /// 上限から決まる量をすべて確保し、サウンドスレッドへ渡す。2 回目からは何もしない。
+    pub(crate) fn ensure_allocated(&mut self) {
+        if self.shared.is_some() || self.max_params == 0 {
+            return;
+        }
+        let shared = Arc::new(ParamShared::new(self.max_params, self.max_overrides));
+        let world = Box::new(ParamWorld::new(
+            Arc::clone(&shared),
+            Arc::clone(&self.curve_table),
+            self.max_params,
+            self.max_overrides,
+            self.max_voices,
+            self.max_sources,
+            self.sample_rate,
+        ));
+        self.world_bytes = world.memory_bytes();
+        // 渡すのは 1 回だけなので、必ず空いている。
+        let _ = self.install.try_push(world);
+        self.slots.reserve_exact(self.max_params);
+        self.free_params.reserve_exact(self.max_params);
+        self.heads = vec![NONE; self.max_emitters].into_boxed_slice();
+        self.overrides = (0..self.max_overrides)
+            .map(|i| Override {
+                param: NONE,
+                next: if i + 1 < self.max_overrides {
+                    (i + 1) as u16
+                } else {
+                    NONE
+                },
+            })
+            .collect();
+        self.free_override = if self.max_overrides > 0 { 0 } else { NONE };
+        self.shared = Some(shared);
+    }
+
+    // ── 値の種類 ────────────────────────────────────────────────
+
+    pub(crate) fn register(&mut self, def: &GameParamDef) -> Option<(GameParamId, ParamCommand)> {
+        if !def.is_valid() || self.max_params == 0 {
+            return None;
+        }
+        self.ensure_allocated();
+        let shared = self.shared.as_ref()?;
+        let inv_range = 1.0 / (def.max - def.min);
+        let slot = Slot {
+            generation: 0,
+            live: true,
+            source: def.source,
+            refs: 0,
+            min: def.min,
+            inv_range,
+        };
+        let index = match self.free_params.pop() {
+            Some(i) => {
+                let s = &mut self.slots[usize::from(i)];
+                *s = Slot {
+                    generation: s.generation,
+                    ..slot
+                };
+                i
+            }
+            None if self.slots.len() < self.max_params => {
+                self.slots.push(slot);
+                (self.slots.len() - 1) as u16
+            }
+            None => return None,
+        };
+        let s = &self.slots[usize::from(index)];
+        shared.set_target(index, s.normalize(def.default));
+        let speed = |t: f32| if t > 0.0 { 1.0 / t } else { f32::INFINITY };
+        let (a, b) = match def.source {
+            GameParamSource::Game => (speed(def.rise_seconds), speed(def.fall_seconds)),
+            GameParamSource::Distance | GameParamSource::Direction => (def.min, inv_range),
+        };
+        let rule = ParamRule {
+            source: def.source,
+            a,
+            b,
+        };
+        let id = GameParamId {
+            index: u32::from(index),
+            generation: s.generation,
+        };
+        Some((id, ParamCommand::Install { index, rule }))
+    }
+
+    /// 登録を解除する。使う Clip が残っていれば、番号を返すのはそれらの解除の後になる。
+    pub(crate) fn unregister(&mut self, id: GameParamId) -> Option<Option<ParamCommand>> {
+        let index = self.resolve(id)?;
+        let s = &mut self.slots[usize::from(index)];
+        s.live = false;
+        s.generation = s.generation.wrapping_add(1);
+        Some((s.refs == 0).then_some(ParamCommand::RetireParam { index }))
+    }
+
+    fn resolve(&self, id: GameParamId) -> Option<u16> {
+        self.slots
+            .get(id.index as usize)
+            .filter(|s| s.live && s.generation == id.generation)
+            .map(|_| id.index as u16)
+    }
+
+    /// 書ける (自動の値でない) 種類と、0〜1 に直した値。
+    fn writable(&self, id: GameParamId, value: f32) -> Option<(u16, f32)> {
+        let index = self.resolve(id)?;
+        let s = &self.slots[usize::from(index)];
+        (s.source == GameParamSource::Game && !value.is_nan()).then(|| (index, s.normalize(value)))
+    }
+
+    pub(crate) fn set_global(&self, id: GameParamId, value: f32) -> bool {
+        let Some((index, t)) = self.writable(id, value) else {
+            return false;
+        };
+        let Some(shared) = &self.shared else {
+            return false;
+        };
+        shared.set_target(index, t);
+        true
+    }
+
+    // ── エミッターの上書き ──────────────────────────────────────
+
+    /// エミッターの値を書く。初めてなら行を割り当て、送るコマンドを返す。
+    /// 値の種類が無効・上書きの上限なら `Err`。
+    pub(crate) fn set_override(
+        &mut self,
+        emitter_slot: u32,
+        id: GameParamId,
+        value: f32,
+    ) -> Result<Option<ParamCommand>, ()> {
+        let (param, t) = self.writable(id, value).ok_or(())?;
+        let shared = self.shared.as_ref().ok_or(())?;
+        let head = &mut self.heads[emitter_slot as usize];
+        let mut row = *head;
+        while row != NONE {
+            let o = self.overrides[usize::from(row)];
+            if o.param == param {
+                shared.set_target(self.max_params as u16 + row, t);
+                return Ok(None);
+            }
+            row = o.next;
+        }
+        let row = self.free_override;
+        if row == NONE {
+            return Err(());
+        }
+        let o = &mut self.overrides[usize::from(row)];
+        self.free_override = o.next;
+        *o = Override { param, next: *head };
+        *head = row;
+        let value = self.max_params as u16 + row;
+        shared.set_target(value, t);
+        Ok(Some(ParamCommand::Attach {
+            value,
+            emitter_slot,
+            param,
+        }))
+    }
+
+    /// エミッターの上書きを外す。上書きしていなければ `None`。
+    pub(crate) fn clear_override(
+        &mut self,
+        emitter_slot: u32,
+        id: GameParamId,
+    ) -> Option<ParamCommand> {
+        let param = self.resolve(id)?;
+        let row = self.unlink(emitter_slot, |_, o| o.param == param)?;
+        Some(ParamCommand::Detach {
+            value: self.max_params as u16 + row,
+        })
+    }
+
+    /// エミッターの列から、条件に合う最初の行を抜く。空きに戻すのは返却ビットが届いてから。
+    fn unlink(&mut self, emitter_slot: u32, found: impl Fn(u16, Override) -> bool) -> Option<u16> {
+        let mut prev = NONE;
+        let mut row = *self.heads.get(emitter_slot as usize)?;
+        while row != NONE {
+            let o = self.overrides[usize::from(row)];
+            if found(row, o) {
+                match prev {
+                    NONE => self.heads[emitter_slot as usize] = o.next,
+                    p => self.overrides[usize::from(p)].next = o.next,
+                }
+                self.overrides[usize::from(row)].param = NONE;
+                return Some(row);
+            }
+            prev = row;
+            row = o.next;
+        }
+        None
+    }
+
+    /// エミッターの破棄。行はボイスが尽きるまで鳴っている音が使うので、つながりだけを切る
+    /// (サウンドスレッドは `ReleaseEmitter` で知る)。
+    pub(crate) fn emitter_destroyed(&mut self, emitter_slot: u32) {
+        while self.unlink(emitter_slot, |_, _| true).is_some() {}
+    }
+
+    // ── カーブ ──────────────────────────────────────────────────
+
+    pub(crate) fn create_curve(
+        &mut self,
+        target: GameParamTarget,
+        points: &[f32],
+    ) -> Option<GameParamCurveId> {
+        if self.max_params == 0 {
+            return None;
+        }
+        self.curves
+            .create(super::curve::ParamCurve::new(target, points)?)
+    }
+
+    pub(crate) fn destroy_curve(&mut self, id: GameParamCurveId) -> Option<Option<ParamCommand>> {
+        let unused = self.curves.destroy(id)?;
+        Some(self.retire_curve(unused, id.index as u16))
+    }
+
+    /// 番号を返す手続きを始める。一式が無い (値を 1 つも登録していない) なら、使う音も無いので
+    /// すぐ空ける。
+    fn retire_curve(&mut self, unused: bool, index: u16) -> Option<ParamCommand> {
+        if !unused {
+            return None;
+        }
+        if self.shared.is_none() {
+            self.curves.free(&[index]);
+            return None;
+        }
+        Some(ParamCommand::RetireCurve { index })
+    }
+
+    // ── Clip のつなぎ ───────────────────────────────────────────
+
+    /// Clip のつなぎを番号に解決する。無効なものがあれば `None`。
+    pub(crate) fn resolve_links(&self, params: &[Option<ClipParam>]) -> Option<ParamLinks> {
+        let mut links = NO_LINKS;
+        for (link, p) in links.iter_mut().zip(params.iter().flatten()) {
+            *link = ParamLink {
+                value: self.resolve(p.param)?,
+                curve: self.curves.resolve(p.curve)?,
+            };
+        }
+        Some(links)
+    }
+
+    pub(crate) fn retain_links(&mut self, links: &ParamLinks) {
+        for l in links.iter().filter(|l| !l.is_none()) {
+            self.slots[usize::from(l.value)].refs += 1;
+            self.curves.retain(l.curve);
+        }
+    }
+
+    /// Clip の解除。使う Clip がなくなった、解除済みの値とカーブを返し始める。
+    pub(crate) fn release_links(&mut self, links: &ParamLinks, mut send: impl FnMut(ParamCommand)) {
+        for l in links.iter().filter(|l| !l.is_none()) {
+            let s = &mut self.slots[usize::from(l.value)];
+            s.refs -= 1;
+            if s.refs == 0 && !s.live {
+                send(ParamCommand::RetireParam { index: l.value });
+            }
+            let unused = self.curves.release(l.curve);
+            if let Some(c) = self.retire_curve(unused, l.curve) {
+                send(c);
+            }
+        }
+    }
+
+    // ── 回収 ────────────────────────────────────────────────────
+
+    /// サウンドスレッドが使い終わった番号を空ける (`pump()` から毎回呼ぶ)。
+    pub(crate) fn collect(&mut self) {
+        self.curves.collect_garbage();
+        let Some(shared) = self.shared.clone() else {
+            return;
+        };
+        // サウンドスレッドは、種類より先にその上書きを返す。種類を先に読めば、読めた種類の
+        // 上書きはこの後に必ず読める (逆だと、解除した種類の行がエミッターの列に残る)。
+        let mut params = Vec::new();
+        shared.released_params.drain(|i| params.push(i));
+        shared.released_overrides.drain(|row| {
+            if self.overrides[usize::from(row)].param != NONE {
+                // 種類の解除で返ってきた行。まだエミッターの列につながっている。
+                for e in 0..self.heads.len() as u32 {
+                    if self.unlink(e, |r, _| r == row).is_some() {
+                        break;
+                    }
+                }
+            }
+            self.overrides[usize::from(row)].next = self.free_override;
+            self.free_override = row;
+        });
+        self.free_params.extend(params);
+        let mut curves = Vec::new();
+        shared.released_curves.drain(|i| curves.push(i));
+        self.curves.free(&curves);
+    }
+}
+
+impl Slot {
+    fn normalize(&self, value: f32) -> f32 {
+        ((value - self.min) * self.inv_range).clamp(0.0, 1.0)
+    }
+}

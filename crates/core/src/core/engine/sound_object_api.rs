@@ -10,6 +10,7 @@ use crate::emitter::EmitterId;
 use crate::entity::EntityId;
 use crate::event::PlayingId;
 use crate::notification::{Notification, NotificationKind, PlayFailReason};
+use crate::param::ParamLinks;
 use crate::sequence::{ChildRef, JoinFrames};
 use crate::sound_object::{
     ClipParams, ClipSendTarget, Resolved, ResolvedClip, SequenceJoin, SequenceParams, SoundId,
@@ -20,7 +21,8 @@ use crate::switch::SwitchGroupId;
 use super::EngineCore;
 
 impl EngineCore {
-    /// Clip を登録する。バッファ・出力バス・Send の送り先バスが無効なら `None`。
+    /// Clip を登録する。バッファ・出力バス・Send の送り先バス・ゲームパラメータのつなぎが
+    /// 無効なら `None`。
     #[must_use]
     pub fn register_clip(&mut self, params: &ClipParams) -> Option<SoundId> {
         self.register_clips(std::slice::from_ref(params))
@@ -32,29 +34,30 @@ impl EngineCore {
     /// Clip をまとめて登録する (定義表の公開は 1 回)。入力と同じ順で、無効な要素は `None`。
     /// アセットの読み込み単位でまとめて呼ぶと、表の差し替えが 1 回で済む。
     pub fn register_clips(&mut self, params: &[ClipParams]) -> Vec<Option<SoundId>> {
-        let valid: Vec<bool> = params
+        let valid: Vec<Option<(ClipParams, ParamLinks)>> = params
             .iter()
             .map(|p| {
                 let bus_ok = |b: EntityId| self.bus_routing.resolve_dense(b).is_some();
-                self.buffer_pool.resolve(p.buffer).is_some()
+                let ok = self.buffer_pool.resolve(p.buffer).is_some()
                     && p.output_bus.is_none_or(bus_ok)
                     && p.sends.iter().flatten().all(|s| match s.target {
                         ClipSendTarget::Bus(b) => bus_ok(b),
                         ClipSendTarget::CompressorSidechain(c) => self.compressor_bus(c).is_some(),
-                    })
+                    });
+                ok.then(|| self.params.resolve_links(&p.params))
+                    .flatten()
+                    .map(|links| (*p, links))
             })
             .collect();
-        let ok: Vec<ClipParams> = params
-            .iter()
-            .zip(&valid)
-            .filter(|(_, v)| **v)
-            .map(|(p, _)| *p)
-            .collect();
+        let ok: Vec<_> = valid.iter().flatten().copied().collect();
+        for (_, links) in &ok {
+            self.params.retain_links(links);
+        }
         let master = self.master_bus();
         let mut ids = self.sound_objects.register_clips(&ok, master).into_iter();
         valid
             .into_iter()
-            .map(|v| if v { ids.next() } else { None })
+            .map(|v| v.and_then(|_| ids.next()))
             .collect()
     }
 
@@ -96,7 +99,12 @@ impl EngineCore {
     /// 登録を解除する。鳴っている音には影響しない (発音時に必要な値はボイスへ写してある)。
     /// 解除後の ID と、解除前に送ったが未処理の再生は失敗する。
     pub fn unregister_sound(&mut self, id: SoundId) -> bool {
-        self.sound_objects.unregister(id)
+        let links = self.sound_objects.clip_links(id);
+        if !self.sound_objects.unregister(id) {
+            return false;
+        }
+        self.release_param_links(&links);
+        true
     }
 
     /// エミッター上でサウンドオブジェクトを再生する (即時)。「`Play` 1 つだけの Event」

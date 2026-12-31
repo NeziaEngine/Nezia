@@ -63,6 +63,12 @@ impl<T: TableEntry> ChunkTable<T> {
         )
     }
 
+    /// 公開中の 1 件。
+    pub(crate) fn get(&self, index: u32) -> Option<&T> {
+        let i = index as usize;
+        self.current.get(i / CHUNK)?.get(i % CHUNK)
+    }
+
     /// 確保済みのバイト数 (チャンク + 目次)。
     pub(crate) fn memory_bytes(&self) -> usize {
         self.current.len() * (CHUNK * std::mem::size_of::<T>() + std::mem::size_of::<Chunk<T>>())

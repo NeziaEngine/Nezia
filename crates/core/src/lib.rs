@@ -16,6 +16,7 @@ mod limiter;
 mod memory;
 mod metrics;
 mod notification;
+mod param;
 mod published;
 #[cfg(test)]
 mod rt_check;
@@ -97,6 +98,13 @@ pub use sound_object::{
 
 /// Switch Group のハンドルと、エミッターごとの上書きの上限。設計は `docs/design/core/container.md`。
 pub use switch::{MAX_EMITTER_SWITCHES, SwitchGroupId};
+
+/// ゲームパラメータ (ゲームの値で、鳴っている音を連続的に変える)。設計は
+/// `docs/design/core/game-parameter.md`。
+pub use param::{
+    ClipParam, GameParamCurveId, GameParamDef, GameParamId, GameParamSource, GameParamTarget,
+    MAX_CLIP_PARAMS, MAX_PARAM_CURVES,
+};
 
 /// エミッター (音を出す主体) のハンドルと、姿勢の一括更新要素。
 pub use emitter::{

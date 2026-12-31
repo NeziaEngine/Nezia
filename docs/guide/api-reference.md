@@ -15,6 +15,8 @@
 | `ClipParams` | Clip（鳴り方の定義）の登録用パラメータ。`ClipParams::new(buf)` で既定値（2D・音量 1・ピッチ 1・ループなし・優先度 128・マスター出力）|
 | `ClipSpatial` | Clip の 3D 設定（`model` / `min_distance` / `max_distance` / `rolloff` / `doppler_level` / `curve` / `cone`）|
 | `ClipCone` | サウンドコーン（`inner_angle` / `outer_angle` は全体の角度（度）、`outer_gain` は外側の音量、`outer_lpf` は外側のこもり 0〜1）。同時に使えるのは `EngineConfig::max_filtered_voices`（既定 512）ボイスまで。超えた分はコーンなしで鳴り、`FilteredVoiceOverflow` が届く |
+| `GameParamId` / `GameParamDef` | ゲームパラメータ（ゲームの値で、鳴っている音を連続的に変える）のハンドルと定義。`GameParamDef::new(min, max, default)` は 0.1 秒で追いかける値。`source` を `Distance` / `Direction` にすると、距離・向きがそのまま値になる |
+| `ClipParam` / `GameParamCurveId` / `GameParamTarget` | Clip のつなぎ（どの値を、どのカーブで）。カーブが動かすのは `Volume`（dB）/ `Pitch`（半音）/ `LowPass`（こもり 0〜1、素材はモノラルになる）|
 | `EmitterId` | エミッター（音を出す主体）のハンドル |
 | `EmitterOverride` | エミッター単位で Clip の値を上書きする設定 |
 | `Notification` / `EndReason` / `PlayFailReason` | `poll_notifications` で届く通知と、ボイスの終了理由・発音に失敗した理由 |
@@ -30,13 +32,30 @@
 |---|---|---|
 | `new()` | `Result<Self, _>` | エンジンを起動する |
 | `with_config(EngineConfig)` | `Result<Self, _>` | 容量と `update_mode` (`Sync` / `Async`: 制御側の処理を回すスレッド) を指定して起動する |
-| `EngineConfig::memory_budget(sample_rate, channels)` | `Result<MemoryBudget, _>` | 設定から使うメモリ量を、起動せずに求める（起動時に確保する分・録音を有効にしたとき・プロファイラを有効にしたとき） |
+| `EngineConfig::memory_budget(sample_rate, channels)` | `Result<MemoryBudget, _>` | 設定から使うメモリ量を、起動せずに求める（起動時に確保する分・録音を有効にしたとき・プロファイラを有効にしたとき・ゲームパラメータを使ったとき） |
 | `update_mode()` | `UpdateMode` | 起動したモード |
 | `update(&mut self)` | `()` | このフレームに積んだ要求 (再生・`post_event`・Playing やバスへの操作) を送る (同期: その場で解決、非同期: 制御スレッドを起こす) |
 | `poll_notifications(&mut self, f: impl FnMut(Notification))` | `()` | 通知 (再生終了など) を取り出して `f` に渡す (同期: 先に制御側の処理を行う、非同期: 処理済みの通知を受け取り制御スレッドを起こす) |
 | `set_notification_enabled(kind, enabled)` | `bool` | 通知の種類ごとの購読を切り替える (既定は頻度の高い `ContainerPicked` / `VoiceStarted` / `VoiceVirtualized` / `VoiceRestored` / `LoopWrapped` 以外を購読)。`VoiceEnded` / `EventEnded` は常に届き、外そうとすると `false` |
 | `is_notification_enabled(kind)` | `bool` | その種類を購読しているか |
 | `pending_requests()` | `usize` | まだ `update()` で解決していない要求の数 |
+
+### ゲームパラメータ
+
+`ClipParams::add_param(ClipParam)` で Clip につなぐ（4 件まで）。使わなければメモリは 0、最初の登録で約 23 KB
+（既定の上限のとき）。同時にカーブを使えるのは `EngineConfig::max_param_voices`（既定 256）ボイスまでで、超えた分は
+カーブなしで鳴り、`ParamVoiceOverflow` が届く。
+
+| メソッド | 戻り値 | 説明 |
+|---|---|---|
+| `register_game_param(&GameParamDef)` | `Option<GameParamId>` | 値の種類を登録（`EngineConfig::max_game_params`、既定 128 まで） |
+| `unregister_game_param(id)` | `bool` | 登録を解除。鳴っている音はそのときの値のまま |
+| `set_game_param(id, 値)` | `bool` | 全体の値を書く。範囲外は丸める |
+| `set_emitter_game_param(emitter, id, 値)` | `bool` | エミッターの値を書く（全体の値より優先）。全エミッターの合計で `EngineConfig::max_param_overrides`（既定 512）件まで |
+| `batch_set_emitter_game_param(id, &[(EmitterId, f32)])` | `usize` | 多数のエミッターの値をまとめて書く。書けた数を返す |
+| `clear_emitter_game_param(emitter, id)` | `bool` | エミッターの値を外し、全体の値に戻す |
+| `create_game_param_curve(target, &[f32])` | `Option<GameParamCurveId>` | 値の範囲に等間隔で並べた縦軸の値から、カーブを作る |
+| `destroy_game_param_curve(id)` | `bool` | カーブを破棄。使っている Clip と鳴っている音には影響しない |
 
 ### バッファ
 

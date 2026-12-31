@@ -250,6 +250,13 @@ impl AudioThread {
         &self.spatial_world
     }
 
+    #[cfg(test)]
+    pub(in crate::core::engine) fn param_voice_count(&mut self) -> usize {
+        self.spatial_world
+            .params_mut()
+            .map_or(0, |p| p.voice_count())
+    }
+
     /// cpal のコールバック 1 回分の処理。
     pub(in crate::core::engine) fn process(&mut self, data: &mut [f32]) {
         // 以下で確保・解放をしたらテストを失敗させる。`arc-swap` だけは、スレッドごとに最初の
@@ -277,6 +284,11 @@ impl AudioThread {
         let frames_in_callback = (sample_count / self.device_channels.max(1)) as u64;
         // ロックフリーでバッファリストのスナップショットを取得。
         let buffers = self.shared_buffers.load();
+        // 前のコールバックで音が尽きた、破棄済みのエミッターの値を返す (コマンドより前)。
+        let emitter_world = &self.emitter_world;
+        if let Some(p) = self.spatial_world.params_mut() {
+            p.free_orphans(|slot| emitter_world.is_sounding(slot));
+        }
 
         while let Some(cmd) = self.command_consumer.try_pop() {
             // Event 層のコマンドは時刻付きアクションの表とアクションの実行に要る状態を触るので、
@@ -495,6 +507,9 @@ impl AudioThread {
         // Phase 3-1: Custom Attenuation Curve のレジストリも snapshot 取得。
         let curves = self.shared_curves.load();
 
+        // ゲームパラメータの値を目標へ近づける。
+        self.spatial_world.update_param_values(frames_in_callback);
+
         // 空間計算 pass 1: 鳴っているエミッターの幾何計算をエミッター単位で 1 回だけ行う。
         EmitterSpatialSystem::update(
             &mut self.emitter_world,
@@ -571,6 +586,20 @@ impl AudioThread {
                 &self.metrics,
                 self.notify_bits,
                 Notification::FilteredVoiceOverflow { count: overflow },
+            );
+        }
+
+        // ゲームパラメータも同じ。
+        let overflow = self
+            .spatial_world
+            .params_mut()
+            .map_or(0, |p| p.take_overflow());
+        if overflow > 0 {
+            emit_notification(
+                &mut self.notification_producer,
+                &self.metrics,
+                self.notify_bits,
+                Notification::ParamVoiceOverflow { count: overflow },
             );
         }
 
