@@ -2,6 +2,7 @@ use crate::core::sparse_set::SparseSet;
 use crate::entity::EntityId;
 use crate::event::PlayingId;
 
+use super::fade::Applied;
 use super::{EffectId, MAX_EFFECTS, MAX_VOICE_EFFECTS};
 
 /// 公開: 論理エフェクト種別。
@@ -86,6 +87,8 @@ pub struct EffectWorld {
     pub(super) position: Vec<EffectPosition>,
     pub(super) slot_index: Vec<u8>,
     pub(super) enabled: Vec<bool>,
+    /// 前のコールバックで掛けたか。オン・オフの切り替わりをつなぐのに使う。
+    pub(super) applied: Vec<Applied>,
     /// 種別別 World における dense index。種別 World 側 swap-remove 時に再マップされる。
     pub(super) state_index: Vec<u32>,
 }
@@ -109,6 +112,7 @@ impl EffectWorld {
             position: Vec::with_capacity(CAP),
             slot_index: Vec::with_capacity(CAP),
             enabled: Vec::with_capacity(CAP),
+            applied: Vec::with_capacity(CAP),
             state_index: Vec::with_capacity(CAP),
         }
     }
@@ -130,6 +134,7 @@ impl EffectWorld {
             + vec_cap_bytes(&self.position)
             + vec_cap_bytes(&self.slot_index)
             + vec_cap_bytes(&self.enabled)
+            + vec_cap_bytes(&self.applied)
             + vec_cap_bytes(&self.state_index)
     }
 
@@ -163,6 +168,7 @@ impl EffectWorld {
         self.position.push(position);
         self.slot_index.push(slot_index);
         self.enabled.push(true);
+        self.applied.push(Applied::New);
         self.state_index.push(state_index);
         true
     }
@@ -177,6 +183,7 @@ impl EffectWorld {
         let _position = self.position.swap_remove(dense);
         let _slot = self.slot_index.swap_remove(dense);
         let _enabled = self.enabled.swap_remove(dense);
+        let _applied = self.applied.swap_remove(dense);
         let state_index = self.state_index.swap_remove(dense);
         Some((kind, state_index))
     }

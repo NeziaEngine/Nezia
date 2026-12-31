@@ -1,5 +1,6 @@
 mod biquad;
 mod compressor;
+mod fade;
 mod hpf;
 mod limiter;
 mod lpf;
@@ -229,7 +230,7 @@ mod tests {
         let mut worlds = EffectWorlds::new();
         // 上で構築した lpf state を worlds に移し替える。
         worlds.lpf = lpf;
-        EffectSystem::apply_chain(&meta, &mut worlds, &[id], &mut buf, 1);
+        EffectSystem::apply_chain(&mut meta, &mut worlds, &[id], &mut buf, 1);
         let max_abs = buf[2048..].iter().map(|v| v.abs()).fold(0.0_f32, f32::max);
         assert!(
             max_abs < 0.2,
@@ -310,7 +311,7 @@ mod tests {
         let original = buf.clone();
         let mut worlds = EffectWorlds::new();
         worlds.lpf = lpf;
-        EffectSystem::apply_chain(&meta, &mut worlds, &[id], &mut buf, 1);
+        EffectSystem::apply_chain(&mut meta, &mut worlds, &[id], &mut buf, 1);
         assert_eq!(buf, original, "disabled effect must pass through");
     }
 }

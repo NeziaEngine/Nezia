@@ -413,7 +413,7 @@ impl AudioThread {
     ) -> MixOutcome {
         let mut ctx = MixCtx {
             spatial: &mut self.spatial_world,
-            effect_world: &self.effect_world,
+            effect_world: &mut self.effect_world,
             effect_worlds: &mut self.effect_worlds,
             mono_scratch: &mut self.mono_scratch,
             adpcm: &mut self.adpcm,

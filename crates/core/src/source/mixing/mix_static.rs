@@ -209,7 +209,7 @@ mod tests {
         let frames = samples.len() / src_channels;
         let mut bus = vec![0.0f32; frames * 2];
         let mut mono = vec![0.0f32; frames];
-        let world = EffectWorld::new();
+        let mut world = EffectWorld::new();
         let mut worlds = EffectWorlds::new();
         let mut out = VoiceOutput {
             bus: &mut bus,
@@ -220,7 +220,7 @@ mod tests {
             lpf: None,
             sends: &[],
             mono: &mut mono,
-            effect_world: &world,
+            effect_world: &mut world,
             effect_worlds: &mut worlds,
         };
         mix_static(samples, src_channels, frames, 0.0, 1.0, false, &mut out);
@@ -350,7 +350,7 @@ mod tests {
         moving: bool,
     ) -> Vec<u32> {
         const FRAMES: usize = 100;
-        let world = EffectWorld::new();
+        let mut world = EffectWorld::new();
         let mut worlds = EffectWorlds::new();
         let mut mono = vec![9.0f32; FRAMES];
         let (mut offset, mut got) = (0.25, Vec::new());
@@ -375,7 +375,7 @@ mod tests {
                 lpf: None,
                 sends: if send { &sends } else { &[] },
                 mono: &mut mono,
-                effect_world: &world,
+                effect_world: &mut world,
                 effect_worlds: &mut worlds,
             };
             let frames = samples.len() / channels;
@@ -399,7 +399,7 @@ mod tests {
             .collect();
         let mut far = vec![0i16; FAR];
         far.extend(&near);
-        let world = EffectWorld::new();
+        let mut world = EffectWorld::new();
         let mut worlds = EffectWorlds::new();
         let mut run = |samples: &[i16], mut offset: f64| {
             let start = offset;
@@ -415,7 +415,7 @@ mod tests {
                     lpf: None,
                     sends: &[],
                     mono: &mut [],
-                    effect_world: &world,
+                    effect_world: &mut world,
                     effect_worlds: &mut worlds,
                 };
                 let len = samples.len();

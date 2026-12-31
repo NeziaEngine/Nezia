@@ -26,6 +26,7 @@
 //!
 //! `MAX_LIMITERS` 体ぶんの状態を初期化時に一括確保し、サウンドスレッドでは alloc しない。
 
+use super::fade::Fade;
 use super::{EffectId, MAX_LIMITERS};
 use crate::ramp::ramp_all;
 
@@ -152,7 +153,8 @@ impl LimiterWorld {
     /// `channels < 2` のときは何もしない (Compressor と同じ運用、Bus は常にステレオ)。
     /// ceiling を変えたときは、音量の段差が出ないよう `buf` の長さをかけて直線で動かす。
     /// 出力の上限は、その間は途中の値、終わりのフレームから新しい値になる。
-    pub fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize) {
+    /// オン・オフを切り替えたコールバックでは、混ぜている途中の音が上限を超えることがある。
+    pub(super) fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize, fade: Fade) {
         let i = dense as usize;
         if i >= self.states.len() || channels < 2 {
             return;
@@ -160,6 +162,10 @@ impl LimiterWorld {
         let s = &mut self.states[i];
         let frames = buf.len() / channels;
         let [ceiling] = ramp_all(&mut s.applied, [s.ceiling_lin], frames);
+        if fade == Fade::In {
+            s.gain = 1.0;
+        }
+        let mix = fade.mix(frames);
         let release = s.release_coeff;
 
         for n in 0..frames {
@@ -183,11 +189,16 @@ impl LimiterWorld {
                 s.gain += release * (target - s.gain);
             }
 
-            buf[base] = l * s.gain;
-            buf[base + 1] = r * s.gain;
+            let gain = if mix.is_flat() {
+                s.gain
+            } else {
+                1.0 + (s.gain - 1.0) * mix.at(n)
+            };
+            buf[base] = l * gain;
+            buf[base + 1] = r * gain;
             // 3ch 以降は同じ gain を適用 (5.1 等は将来対応)。
             for ch in 2..channels {
-                buf[base + ch] *= s.gain;
+                buf[base + ch] *= gain;
             }
         }
     }
@@ -249,7 +260,7 @@ mod tests {
         // 信号は ±0.5 で ceiling 以下なので素通し (gain は 1.0 のまま)。
         let mut buf = vec![0.5_f32; 256];
         let original = buf.clone();
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
         for (a, b) in buf.iter().zip(original.iter()) {
             assert!((a - b).abs() < 1e-6, "expected pass-through: {a} vs {b}");
         }
@@ -265,7 +276,7 @@ mod tests {
 
         // 振幅 2.0 の信号は ceiling = 1.0 を 2x オーバー。出力は ceiling 以下に張り付く。
         let mut buf = vec![2.0_f32; 256];
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
         for &s in buf.iter() {
             assert!(
                 s.abs() <= 1.0 + 1e-5,
@@ -289,7 +300,7 @@ mod tests {
         w.flush_dirty(48000.0);
 
         let mut buf = vec![1.0_f32; 256];
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
         for &s in buf.iter() {
             assert!(s.abs() <= 0.5 + 1e-3, "exceeded -6 dB ceiling: {s}");
         }
@@ -305,7 +316,7 @@ mod tests {
 
         // 一度 overshoot させて gain を下げる。
         let mut hot = vec![2.0_f32; 64];
-        w.apply(d, &mut hot, 2);
+        w.apply(d, &mut hot, 2, Fade::Full);
         let gain_after_hot = w.states[d as usize].gain;
         assert!(
             gain_after_hot < 1.0,
@@ -314,7 +325,7 @@ mod tests {
 
         // 信号が ceiling 以下に戻れば release で gain が 1.0 に向けて回復する。
         let mut quiet = vec![0.1_f32; 4096];
-        w.apply(d, &mut quiet, 2);
+        w.apply(d, &mut quiet, 2, Fade::Full);
         let gain_after_quiet = w.states[d as usize].gain;
         assert!(
             gain_after_quiet > gain_after_hot,

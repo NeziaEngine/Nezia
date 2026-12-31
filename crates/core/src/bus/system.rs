@@ -17,7 +17,7 @@ impl BusSystem {
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         world: &mut BusWorld,
-        effect_world: &EffectWorld,
+        effect_world: &mut EffectWorld,
         effect_worlds: &mut EffectWorlds,
         output_buffer: &mut [f32],
         device_channels: usize,

@@ -10,13 +10,13 @@ use crate::param::MAX_BUS_PARAMS;
 use crate::snapshot::{BusGainEntry, EffectParamEntry, Snapshot, SnapshotEffectKind};
 
 impl Rig {
-    fn effect(&mut self, bus: EntityId, kind: EffectKind) -> EffectId {
+    pub(super) fn effect(&mut self, bus: EntityId, kind: EffectKind) -> EffectId {
         self.core
             .add_effect(EffectTarget::Bus(bus), kind, EffectPosition::Pre)
             .unwrap()
     }
 
-    fn play_into(&mut self, bus: EntityId, samples: &[f32]) {
+    pub(super) fn play_into(&mut self, bus: EntityId, samples: &[f32]) {
         let c = self.clip_of(samples, 1, &[], |p| p.output_bus = Some(bus));
         self.play(c);
     }
@@ -405,7 +405,8 @@ fn assert_smooth<P: EffectParamId>(before: &[(P, f32)], param: P, value: f32) {
 #[test]
 fn reverb_levels_move_smoothly() {
     use ReverbParam::{Dry, Wet};
-    let base = [(Wet, 0.0), (Dry, 1.0)];
+    // wet 0 / dry 1 と ratio 1 は処理を飛ばすので、わずかに効かせておく (`bypass.rs` で別に調べる)。
+    let base = [(Wet, 0.01), (Dry, 1.0)];
     assert_smooth(&base, Dry, 0.0);
     assert_smooth(&base, Wet, 1.0);
     assert_smooth(&[(Wet, 1.0), (Dry, 0.0)], Wet, 0.5);
@@ -418,7 +419,7 @@ fn dynamics_levels_move_smoothly() {
     // 素材は -20 dB。threshold と ceiling は、そこから下げると最初から均等に効く。
     let base = [(ThresholdDb, -20.0), (Ratio, 4.0), (KneeDb, 0.0)];
     assert_smooth(&base, ThresholdDb, -30.0);
-    let base = [(ThresholdDb, -30.0), (Ratio, 1.0), (KneeDb, 0.0)];
+    let base = [(ThresholdDb, -30.0), (Ratio, 1.01), (KneeDb, 0.0)];
     assert_smooth(&base, Ratio, 4.0);
     assert_smooth(&base, Ratio, f32::INFINITY);
     let base = [(ThresholdDb, -20.0), (Ratio, 4.0), (KneeDb, 0.0)];
