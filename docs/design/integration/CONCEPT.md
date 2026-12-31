@@ -348,7 +348,7 @@ Clip の組み立て (再生ごとのエフェクト / Send 付与・カーブ�
 | 順位 | 経路 | 用途 |
 |---|---|---|
 | 1 | `Assets/.../*.wav` 等を Project に置く → ScriptedImporter が `NeziaAudioClip` 化 → `NeziaAudioSource.clip` にドラッグ | **新規プロジェクト・本番ワークフロー** |
-| 2 | `Nezia.Buffer.LoadFromBytes(byte[])` | 動的ロード（DLC・WebRequest・Addressables 等で取得したバイト列） |
+| 2 | `NeziaAudioClip.LoadFromBytesAsync(nativeData)` / `Nezia.Buffer.LoadFromBytes(byte[])` | 動的ロード（DLC・WebRequest 等で取得したバイト列）。前者は C# のヒープを使わない |
 | 3 | `Nezia.Buffer.LoadFromAudioClip(AudioClip)` | 既存 `AudioClip` 資産の **移行期間のみ** の暫定利用 |
 
 経路 1 が Nezia のすべてのメリット（再エンコード劣化なし・メモリ二重持ちなし・
