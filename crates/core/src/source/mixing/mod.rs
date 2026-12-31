@@ -181,7 +181,7 @@ impl SourceMixingSystem {
     pub fn update(
         world: &mut SourceWorld,
         spatial: &mut SpatialWorld,
-        effect_world: &EffectWorld,
+        effect_world: &mut EffectWorld,
         effect_worlds: &mut EffectWorlds,
         mono_scratch: &mut [f32],
         adpcm: &mut AdpcmWork,
@@ -296,7 +296,7 @@ impl SourceMixingSystem {
 /// [`mix_voice`] が使う、ボイスに共通の状態。
 pub(crate) struct MixCtx<'a> {
     pub spatial: &'a mut SpatialWorld,
-    pub effect_world: &'a EffectWorld,
+    pub effect_world: &'a mut EffectWorld,
     pub effect_worlds: &'a mut EffectWorlds,
     pub mono_scratch: &'a mut [f32],
     pub adpcm: &'a mut AdpcmWork,

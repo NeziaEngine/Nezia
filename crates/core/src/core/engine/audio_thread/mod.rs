@@ -556,7 +556,7 @@ impl AudioThread {
             SourceMixingSystem::update(
                 &mut self.source_world,
                 &mut self.spatial_world,
-                &self.effect_world,
+                &mut self.effect_world,
                 &mut self.effect_worlds,
                 &mut self.mono_scratch,
                 &mut self.adpcm,
@@ -639,7 +639,7 @@ impl AudioThread {
         // バス処理 → output_buffer へ書き出し。
         BusSystem::update(
             &mut self.bus_world,
-            &self.effect_world,
+            &mut self.effect_world,
             &mut self.effect_worlds,
             data,
             self.device_channels,

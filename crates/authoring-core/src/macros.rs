@@ -1,5 +1,5 @@
 //! 意図マクロ: 「こもり」のような意図と強さ (`amount` 0〜1) から、エフェクトの設定を求める。
-//! 設計は `docs/design/core/intent-macro.md`。
+//! 設計は `docs/design/authoring/intent-macro.md`。
 //!
 //! 状態は持たない。結果は普通のエフェクトの設定で、使う側はマクロだったことを知らなくてよい。
 

@@ -17,7 +17,7 @@ pub(super) struct VoiceOutput<'a> {
     pub lpf: Option<VoiceLpf<'a>>,
     pub sends: &'a [SendOutput],
     pub mono: &'a mut [f32],
-    pub effect_world: &'a EffectWorld,
+    pub effect_world: &'a mut EffectWorld,
     pub effect_worlds: &'a mut EffectWorlds,
 }
 

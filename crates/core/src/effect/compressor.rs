@@ -11,6 +11,7 @@
 //! 1 体あたり: パラメータ + envelope L/R + 係数キャッシュ + 32KB sidechain buffer。
 
 use super::EffectId;
+use super::fade::Fade;
 use crate::bus::MAX_MIX_BUFFER_SIZE;
 use crate::ramp::ramp_all;
 
@@ -232,19 +233,30 @@ impl CompressorWorld {
         }
     }
 
+    /// いまの設定では音を変えないか。
+    pub(super) fn is_neutral(&self, dense: u32) -> bool {
+        let state = self.states.get(dense as usize);
+        state.is_some_and(|s| s.ratio == 1.0 && s.makeup_db == 0.0)
+    }
+
     /// 1 チェーンスロット分の信号を処理する (in-place)。
     ///
     /// `channels >= 2` のステレオを想定。L/R 別検波ではなくステレオリンク (`max(|L|, |R|)`) で
     /// 同一 gain reduction を適用する。
     /// threshold / ratio / knee / makeup を変えたときは、音量の段差が出ないよう `buf` の長さを
     /// かけて直線で動かす。
-    pub fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize) {
+    pub(super) fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize, fade: Fade) {
         let i = dense as usize;
         if i >= self.states.len() || channels < 2 {
             return;
         }
         let s = &mut self.states[i];
         let frames = buf.len() / channels;
+        if fade == Fade::In {
+            s.envelope = 0.0;
+            s.applied = [f32::NAN; 4];
+        }
+        let mix = fade.mix(frames);
         let attack = s.attack_coeff;
         let release = s.release_coeff;
         let to = [s.threshold_db, 1.0 / s.ratio, s.knee_db, s.makeup_db];
@@ -289,7 +301,10 @@ impl CompressorWorld {
             };
 
             // makeup ゲイン込みで線形ゲインに戻す。
-            let gain_lin = db_to_linear(gr_db + makeup_db);
+            let mut gain_lin = db_to_linear(gr_db + makeup_db);
+            if !mix.is_flat() {
+                gain_lin = 1.0 + (gain_lin - 1.0) * mix.at(n);
+            }
 
             buf[base] = l * gain_lin;
             buf[base + 1] = r * gain_lin;
@@ -359,7 +374,7 @@ mod tests {
         // 振幅 0.1 (= -20dB) は -10dB threshold より下。
         let mut buf = vec![0.1_f32; 256];
         let original = buf.clone();
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
         for (a, b) in buf.iter().zip(original.iter()) {
             assert!(
                 (a - b).abs() < 1e-4,
@@ -383,7 +398,7 @@ mod tests {
         // 振幅 1.0 (= 0 dB) は -20dB threshold を 20dB 超える。
         // ratio=4 で reduction = 20 * (1 - 1/4) = 15dB → 線形 ≈ 0.178
         let mut buf = vec![1.0_f32; 256];
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
         // attack=0 なので最初のサンプルから即時適用。
         let last = buf[buf.len() - 2]; // L サンプル
         assert!(
@@ -412,7 +427,7 @@ mod tests {
         }
 
         let mut buf = vec![1.0_f32; 256];
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
         // sidechain を見て reduction が乗っているはず。
         let last = buf[buf.len() - 2];
         assert!(last < 0.5, "sidechain should drive reduction; got {last}");

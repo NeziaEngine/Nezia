@@ -556,7 +556,8 @@ impl SoundEngine {
         self.core().remove_effect(id)
     }
 
-    /// エフェクトを enable / disable する (状態は保持、apply_chain でスキップされる)。
+    /// エフェクトを enable / disable する (1 コールバックかけてつなぐ)。
+    /// オフの間は処理を飛ばし、オンに戻すと残響などは残さずに始める。
     #[must_use]
     pub fn set_effect_enabled(&mut self, id: EffectId, enabled: bool) -> bool {
         self.core().set_effect_enabled(id, enabled)

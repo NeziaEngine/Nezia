@@ -1,3 +1,5 @@
+use super::fade::Fade;
+
 /// Biquad 1 段フィルタ係数 (Direct Form I の Transposed Form II 用に正規化済み)。
 ///
 /// Robert Bristow-Johnson "Audio EQ Cookbook" の RBJ 式に従う。
@@ -108,6 +110,69 @@ impl BiquadState {
         self.y2 = self.y1;
         self.y1 = y;
         y
+    }
+}
+
+/// Butterworth 前後の Q。これより外では、範囲の端のカットオフでも音が変わる。
+fn is_plain_q(q: f32) -> bool {
+    (0.5..=1.0).contains(&q)
+}
+
+/// 全開の LPF か (20 kHz 以上)。
+pub(super) fn is_open_lpf(cutoff_hz: f32, q: f32) -> bool {
+    cutoff_hz >= 20_000.0 && is_plain_q(q)
+}
+
+/// 全開の HPF か (20 Hz 以下)。
+pub(super) fn is_open_hpf(cutoff_hz: f32, q: f32) -> bool {
+    cutoff_hz <= 20.0 && is_plain_q(q)
+}
+
+/// `buf` を in-place で処理する。1 チャンネルなら `left` だけを使い、3 チャンネル目からは
+/// `left` を使い回す。
+pub(super) fn process_buf(
+    c: &BiquadCoeffs,
+    left: &mut BiquadState,
+    right: &mut BiquadState,
+    buf: &mut [f32],
+    channels: usize,
+    fade: Fade,
+) {
+    if fade == Fade::In {
+        *left = BiquadState::default();
+        *right = BiquadState::default();
+    }
+    let mix = fade.mix(buf.len() / channels.max(1));
+    if mix.is_flat() {
+        process_with(c, left, right, buf, channels, |_, _, wet| wet);
+    } else {
+        process_with(c, left, right, buf, channels, |n, dry, wet| {
+            dry + (wet - dry) * mix.at(n)
+        });
+    }
+}
+
+/// `out(フレーム, 入力, フィルタの出力)` を書き戻す。
+#[inline(always)]
+fn process_with(
+    c: &BiquadCoeffs,
+    left: &mut BiquadState,
+    right: &mut BiquadState,
+    buf: &mut [f32],
+    channels: usize,
+    out: impl Fn(usize, f32, f32) -> f32,
+) {
+    if channels <= 1 {
+        for (n, s) in buf.iter_mut().enumerate() {
+            *s = out(n, *s, left.process(*s, c));
+        }
+        return;
+    }
+    for (n, frame) in buf.chunks_exact_mut(channels).enumerate() {
+        for (ch, s) in frame.iter_mut().enumerate() {
+            let state = if ch == 1 { &mut *right } else { &mut *left };
+            *s = out(n, *s, state.process(*s, c));
+        }
     }
 }
 

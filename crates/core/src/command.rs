@@ -195,7 +195,8 @@ pub enum Command {
     },
     /// エフェクトを削除する。
     DespawnEffect { id: EffectId },
-    /// エフェクトを enable / disable する (状態は保持、apply_chain でスキップされる)。
+    /// エフェクトを enable / disable する (1 コールバックかけてつなぐ)。
+    /// オフの間は処理を飛ばし、オンに戻すと残響などは残さずに始める。
     SetEffectEnabled { id: EffectId, enabled: bool },
     /// エフェクトパラメータを設定する。`param` は種別ごとの enum を `as u8` でキャスト。
     SetEffectParam { id: EffectId, param: u8, value: f32 },

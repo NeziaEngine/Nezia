@@ -1,4 +1,5 @@
-use super::biquad::{BiquadCoeffs, BiquadState};
+use super::biquad::{BiquadCoeffs, BiquadState, process_buf};
+use super::fade::Fade;
 use super::{EffectId, MAX_PEQ};
 
 /// Parametric / Peaking EQ ワールド (Biquad 1 段、2ch 対応、細粒度 SoA)。
@@ -152,10 +153,11 @@ impl PeakingEqWorld {
         &self.gain_db
     }
 
-    /// dirty フラグが立っているエントリの係数を再計算する。
+    /// dirty フラグが立っているエントリの係数を再計算する (コールバック冒頭で呼ぶ)。
+    /// 音を変えない設定へ移る間は前の係数のまま消していくので、使うときまで計算しない。
     pub fn flush_dirty(&mut self, sample_rate: f32) {
         for i in 0..self.dirty.len() {
-            if self.dirty[i] {
+            if self.dirty[i] && !self.is_neutral(i as u32) {
                 self.coeffs[i] = BiquadCoeffs::peaking_eq(
                     self.center_hz[i],
                     self.q[i],
@@ -167,36 +169,19 @@ impl PeakingEqWorld {
         }
     }
 
-    /// in-place で 1 チェーンスロット分の信号を処理する。
-    pub fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize) {
+    /// いまの設定では音を変えないか。
+    pub(super) fn is_neutral(&self, dense: u32) -> bool {
+        let i = dense as usize;
+        i < self.dirty.len() && self.gain_db[i] == 0.0
+    }
+
+    /// in-place で 1 チェーンスロット分の信号を処理する (`channels = 1` ならモノラル)。
+    pub(super) fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize, fade: Fade) {
         let i = dense as usize;
         if i >= self.coeffs.len() {
             return;
         }
-        let c = self.coeffs[i];
-        let frames = buf.len() / channels.max(1);
-        match channels {
-            1 => {
-                let s = &mut self.state_l[i];
-                for sample in buf.iter_mut().take(frames) {
-                    *sample = s.process(*sample, &c);
-                }
-            }
-            _ => {
-                let sl = &mut self.state_l[i];
-                let sr = &mut self.state_r[i];
-                for n in 0..frames {
-                    let base = n * channels;
-                    let l = buf[base];
-                    let r = buf[base + 1];
-                    buf[base] = sl.process(l, &c);
-                    buf[base + 1] = sr.process(r, &c);
-                    for ch in 2..channels {
-                        let v = buf[base + ch];
-                        buf[base + ch] = sl.process(v, &c);
-                    }
-                }
-            }
-        }
+        let (left, right) = (&mut self.state_l[i], &mut self.state_r[i]);
+        process_buf(&self.coeffs[i], left, right, buf, channels, fade);
     }
 }

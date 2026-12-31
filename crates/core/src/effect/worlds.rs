@@ -157,6 +157,21 @@ impl EffectWorlds {
         }
     }
 
+    /// いまの設定では音を変えないので、処理を飛ばしてよいか。
+    ///
+    /// Limiter は、いまの音が上限に届くかを見ないと分からないので飛ばさない。
+    #[inline]
+    pub(super) fn is_neutral(&self, kind: EffectKind, state: u32) -> bool {
+        match kind {
+            EffectKind::Lpf => self.lpf.is_neutral(state),
+            EffectKind::Hpf => self.hpf.is_neutral(state),
+            EffectKind::PeakingEq => self.peq.is_neutral(state),
+            EffectKind::Reverb => self.reverb.is_neutral(state),
+            EffectKind::Compressor => self.compressor.is_neutral(state),
+            EffectKind::Limiter => false,
+        }
+    }
+
     /// 全種別の `flush_dirty` をまとめて呼ぶ (コールバック冒頭の係数再計算)。
     /// `ReverbWorld::flush_dirty` のみ sample_rate 不要だが内側で吸収する。
     #[inline]

@@ -21,6 +21,7 @@ use super::EngineCore;
 use super::audio_thread::AudioThread;
 
 mod bus;
+mod bypass;
 
 const RATE: f32 = 48_000.0;
 const BLOCK: usize = 480; // 10 ms

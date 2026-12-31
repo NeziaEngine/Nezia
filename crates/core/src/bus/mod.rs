@@ -53,7 +53,7 @@ mod tests {
         ) {
             BusSystem::update(
                 world,
-                &self.effect,
+                &mut self.effect,
                 &mut self.worlds,
                 output,
                 channels,

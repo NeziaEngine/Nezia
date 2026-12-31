@@ -43,6 +43,7 @@ NEZIA ENGINE におけるエフェクト処理（フィルタ・リバーブ等�
 | Bus 内挿入位置 | **Pre-Fader / Post-Fader 2 段チェーン**（`EffectPosition::Pre \| Post`）| Post-Fader 1 段のみ | Wwise / ADX2 / FMOD いずれも Pre/Post 両対応。本格ミドルウェア準拠 |
 | Source 内挿入位置 | **Pre-Spatial / Post-Spatial 2 段チェーン**（同 enum を流用）。Phase 2 は Pre のみ実装、Post は Phase 3+ | 1 段のみ | Wwise Voice 構造に準拠。Pre はモノラル（距離 LPF/遮蔽 HPF 用）、Post はステレオ（L/R 独立処理用）|
 | パラメータ更新経路 | 既定はコマンド経路。**high-frequency なスカラーのみ Atomic per-slot** | 全部 Atomic | エフェクトの大半のパラメータは「シーン切替時に 1 度だけ動く」レベル。Atomic は per-frame 駆動の少数に限る |
+| 音を変えないエフェクト | 値を見て自動で飛ばす。切り替えは 1 コールバックかけて混ぜる | 値に関係なく毎回計算する | ゲームの値につないだエフェクトは、効いていない時間が長い ([詳細](#掛けないエフェクトを飛ばす)) |
 | 効果なしバスの扱い | `effect_count[d] == 0` で全スキップ | 常にチェーン関数を呼ぶ | 設計ガードレール 3「最速経路を保つ」に従い、エフェクト未使用バスを劣化させない |
 
 ---
@@ -71,6 +72,7 @@ SoundEngine（ファサード）
         │     ├── owner[]: Owner              ── Bus(dense) | Source(dense) の多態
         │     ├── slot_index[]: u8            ── チェーン内位置
         │     ├── enabled[]: bool             ── タグコンポーネント相当
+        │     ├── applied[]: u8               ── 前のコールバックで掛けたか
         │     └── state_index[]: u32          ── 種別別 World の dense index
         │
         ├── LpfWorld   ── 専用 SoA（cutoff, q, prev_in_l/r, prev_out_l/r …）
@@ -233,9 +235,46 @@ struct ReverbState {
 
 逆引きテーブル `effect_id_at_dense: Vec<EffectId>` を種別 World 側に持たせることで O(1) で再マップできる。
 
-### 共通: enabled タグ
+### 掛けないエフェクトを飛ばす
 
-`enabled[i] == false` のエフェクトは状態を保持したまま処理だけスキップする。バス mute と同様、ホットループで `if !enabled[i] { continue; }` の 1 分岐で素通しできる。
+次のどちらかなら、エフェクトの処理を飛ばす (`EffectSystem::apply_chain`)。
+
+- `enabled` がオフ
+- いまの値では音を変えない (`EffectWorlds::is_neutral`)
+
+| エフェクト | 音を変えないとみなす値 |
+|---|---|
+| LPF | カットオフ 20 kHz 以上、Q 0.5〜1.0 |
+| HPF | カットオフ 20 Hz 以下、Q 0.5〜1.0 |
+| Peaking EQ | gain 0 dB |
+| Reverb | wet 0、dry 1 |
+| Compressor | ratio 1、makeup 0 dB |
+| Limiter | なし (音が上限に届くかは、処理しないと分からない) |
+
+- **判定は毎回、値から行う**。コマンド・Snapshot・ゲームパラメータのどれで動かしても効き、印の付け忘れが起きない。
+- **切り替わるコールバックでは、原音と直線で混ぜる** (`fade.rs`)。オン・オフも、値による切り替えも同じ。
+  混ぜる計算は各エフェクトのループの中で行い、作業用のバッファは持たない。増えるメモリは 1 個につき 1 バイト
+  (`applied`)。Reverb は wet / dry の音量を動かすだけで同じ結果になる。
+- **掛け始めるときに、前の状態を消す**。残すと、Reverb は止める前の残響を鳴らす。そのため残響は、掛け始めてから
+  新しく溜まる。
+- LPF / HPF / EQ が音を変えない値へ移る間は、前の係数のまま消していく。先に全開の係数へ切り替えると、大きく跳ねる。
+- 追加した直後だけは混ぜずに、最初から掛ける。
+- 20 Hz の HPF で直流を取り除いていた場合は、飛ばされて効かなくなる。20 Hz より上にする。
+- Limiter をオン・オフしたコールバックの間は、混ぜた音が上限を超えることがある。
+
+**計測**: M4 Max、480 フレーム、音 1 つとエフェクト 1 個を 4 組。最新の stable (1.101) の中央値。エフェクトなしは 2.4 µs。
+`cargo test --release -p nezia --lib measure_bypass -- --ignored --nocapture` で測り直せる。
+
+| エフェクト | 音を変えない値 (前 → 後) | 効いている値 (前 → 後) |
+|---|---:|---:|
+| LPF | 10.4 → 2.4 µs | 10.5 → 6.5 µs |
+| HPF | 10.5 → 2.5 µs | 10.5 → 6.4 µs |
+| Peaking EQ | 10.5 → 2.5 µs | 10.5 → 6.0 µs |
+| Reverb | 27.6 → 2.5 µs | 27.6 → 27.4 µs |
+| Compressor | 12.1 → 3.0 µs | 12.1 → 11.9 µs |
+
+効いている値でもフィルターが速くなったのは、ループを書き直して、左右をまとめて計算できるようになったため
+(1.89 では約 8%)。
 
 ---
 

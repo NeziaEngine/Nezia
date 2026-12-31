@@ -10,6 +10,7 @@
 //! `EngineConfig::max_reverbs` 体ぶんを初期化時に確保する (sound thread alloc 0)。
 
 use super::EffectId;
+use super::fade::Fade;
 use crate::ramp::ramp_all;
 
 /// comb filter 数 (Freeverb 既定)。
@@ -25,6 +26,9 @@ const STEREO_SPREAD: usize = 23;
 
 /// allpass 内部 feedback (Freeverb 既定)。
 const ALLPASS_FEEDBACK: f32 = 0.5;
+
+/// 掛けていないときの音量 ([`ReverbState::applied`] の並び)。
+const DRY_ONLY: [f32; 3] = [0.0, 0.0, 1.0];
 
 /// 1 reverb インスタンスあたりの最大遅延サンプル合計 (44.1kHz 基準で見積もり、Vec 容量計算用)。
 fn delay_total_44k() -> usize {
@@ -295,21 +299,45 @@ impl ReverbWorld {
         }
     }
 
+    /// いまの設定では音を変えないか (残響なし、原音はそのまま)。
+    pub(super) fn is_neutral(&self, dense: u32) -> bool {
+        let state = self.states.get(dense as usize);
+        state.is_some_and(|s| s.wet == 0.0 && s.dry == 1.0)
+    }
+
+    /// 前の残響を消し、原音だけの状態にする。
+    fn clear_tail(&mut self, i: usize) {
+        let stride = self.delay_stride as usize;
+        self.delay_pool[i * stride..(i + 1) * stride].fill(0.0);
+        let s = &mut self.states[i];
+        s.comb_filter_store_l = [0.0; N_COMBS];
+        s.comb_filter_store_r = [0.0; N_COMBS];
+        s.applied = DRY_ONLY;
+    }
+
     /// 1 チェーンスロット分の信号を処理する (in-place)。
     ///
     /// `channels >= 2` を想定。Bus 専用 (Phase 2-3) のためモノラル経路は実装しない。
     /// `dry` を残しつつ `wet` をブレンドする (in-place で wet/dry mix)。
     /// wet / dry / width を変えたときは、段差が出ないよう `buf` の長さをかけて直線で動かす。
-    pub fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize) {
+    pub(super) fn apply(&mut self, dense: u32, buf: &mut [f32], channels: usize, fade: Fade) {
         let i = dense as usize;
         if i >= self.states.len() || channels < 2 {
             return;
+        }
+        if fade == Fade::In {
+            self.clear_tail(i);
         }
         let s = &mut self.states[i];
         let frames = buf.len() / channels;
         let wet1 = s.wet * (s.width * 0.5 + 0.5);
         let wet2 = s.wet * ((1.0 - s.width) * 0.5);
-        let [wet1, wet2, dry] = ramp_all(&mut s.applied, [wet1, wet2, s.dry], frames);
+        // 掛けないときの音量は「原音だけ」なので、そこへ動かせば混ぜる計算が要らない。
+        let to = match fade {
+            Fade::Out => DRY_ONLY,
+            _ => [wet1, wet2, s.dry],
+        };
+        let [wet1, wet2, dry] = ramp_all(&mut s.applied, to, frames);
         let feedback = s.comb_feedback;
         let damp1 = s.comb_damp;
         let damp2 = 1.0 - damp1;
@@ -454,7 +482,7 @@ mod tests {
 
         let original: Vec<f32> = (0..512).map(|n| (n as f32 * 0.01).sin()).collect();
         let mut buf = original.clone();
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
         // dry=1.0 / wet=0.0 ならば in_l と out_l は完全一致 (allpass/comb 出力は wet=0 で消える)。
         for (a, b) in buf.iter().zip(original.iter()) {
             assert!(
@@ -485,7 +513,7 @@ mod tests {
         let mut buf = vec![0.0_f32; frames * 2];
         buf[0] = 1.0;
         buf[1] = 1.0;
-        w.apply(d, &mut buf, 2);
+        w.apply(d, &mut buf, 2, Fade::Full);
 
         // 1000 frame 以降にも一定のエネルギーが残っていることをチェック。
         let tail_energy: f32 = buf[1000 * 2..].iter().map(|x| x * x).sum();

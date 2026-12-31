@@ -491,7 +491,7 @@ mod tests {
         moving: bool,
         mut mix: impl FnMut(f64, &mut VoiceOutput<'_>) -> (f64, usize),
     ) -> (Vec<f32>, Vec<f32>, Vec<(u64, usize)>) {
-        let world = EffectWorld::new();
+        let mut world = EffectWorld::new();
         let mut worlds = EffectWorlds::new();
         let (mut bus, mut sent, mut at) = (vec![], vec![], vec![]);
         let mut offset = 3.25;
@@ -516,7 +516,7 @@ mod tests {
                 lpf: None,
                 sends: if send { &sends } else { &[] },
                 mono: &mut vec![9.0; frames],
-                effect_world: &world,
+                effect_world: &mut world,
                 effect_worlds: &mut worlds,
             };
             let (next, produced) = mix(offset, &mut out);
