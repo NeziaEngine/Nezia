@@ -100,6 +100,14 @@ impl EmitterWorld {
         }
     }
 
+    /// ボイスを持っているか。
+    #[inline]
+    pub(crate) fn is_sounding(&self, slot: u32) -> bool {
+        self.slot_to_dense
+            .get(slot as usize)
+            .is_some_and(|&d| d != NONE)
+    }
+
     /// destroy の受理。ボイスが無ければ即解放を通知し、あればボイスが尽きた時点で通知する。
     pub(crate) fn release(&mut self, slot: u32, release: &EmitterReleaseState) {
         if slot == GLOBAL_EMITTER_SLOT || slot as usize >= self.slot_to_dense.len() {

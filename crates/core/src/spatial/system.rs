@@ -1,9 +1,11 @@
 use std::f32::consts::FRAC_PI_4;
 use std::sync::Arc;
 
+use super::cone::FilteredVoiceWorld;
 use super::curve::AttenuationCurve;
 use super::world::{AttenuationModel, SpatialWorld};
 use crate::emitter::EmitterResults;
+use crate::param::ParamOutput;
 
 /// SP-10: Doppler ピッチ倍率の許容範囲。
 /// 上限はリスナー超音速・分母 0 近傍の発散を抑える。
@@ -35,8 +37,10 @@ impl SpatialSystem {
         for i in 0..n {
             Self::compute_voice(world, vols, i, curves, results);
         }
-        // コーンは使うボイスだけを回す (使わないボイスの仕事は増えない)。
-        for row in 0..world.filtered.voices().len() {
+        // ゲームパラメータとコーンは使うボイスだけを回す (使わないボイスの仕事は増えない)。
+        // こもりの量はコーンの分と足すので、コーンより先に求める。
+        apply_params(world, results);
+        for row in 0..world.filtered.len() {
             apply_cone(world, row, results);
         }
     }
@@ -51,6 +55,21 @@ impl SpatialSystem {
         results: &EmitterResults,
     ) {
         Self::compute_voice(world, vols, i, curves, results);
+        let (emitter, spatial) = (world.emitter_slots[i], world.spatial_enabled[i]);
+        if let Some(out) = world
+            .params
+            .installed()
+            .and_then(|p| p.output_of(i, emitter, spatial, results))
+        {
+            apply_param_output(
+                &mut world.left_gains,
+                &mut world.right_gains,
+                &mut world.doppler_pitches,
+                &mut world.filtered,
+                i,
+                out,
+            );
+        }
         if let Some(row) = world.filtered.row_of(i) {
             apply_cone(world, row, results);
         }
@@ -96,15 +115,49 @@ impl SpatialSystem {
     }
 }
 
-/// SP-11: コーンの音量をゲインに掛け、内蔵 LPF の係数を決める。2D のボイスには効かない。
+/// ゲームパラメータの音量とピッチを掛け、こもりの量を LPF へ渡す。
+fn apply_params(world: &mut SpatialWorld, results: &EmitterResults) {
+    let SpatialWorld {
+        params,
+        emitter_slots,
+        spatial_enabled,
+        left_gains,
+        right_gains,
+        doppler_pitches,
+        filtered,
+        ..
+    } = world;
+    if let Some(p) = params.installed() {
+        p.apply(emitter_slots, spatial_enabled, results, |i, out| {
+            apply_param_output(left_gains, right_gains, doppler_pitches, filtered, i, out);
+        });
+    }
+}
+
+#[inline]
+fn apply_param_output(
+    left: &mut [f32],
+    right: &mut [f32],
+    pitch: &mut [f32],
+    filtered: &mut FilteredVoiceWorld,
+    i: usize,
+    out: ParamOutput,
+) {
+    left[i] *= out.gain;
+    right[i] *= out.gain;
+    pitch[i] *= out.pitch;
+    if let Some(amount) = out.low_pass {
+        filtered.set_param_amount(i, amount);
+    }
+}
+
+/// SP-11: コーンの音量をゲインに掛け、内蔵 LPF の係数を決める。2D のボイスにコーンは効かない。
 #[inline]
 fn apply_cone(world: &mut SpatialWorld, row: usize, results: &EmitterResults) {
-    let i = world.filtered.voices()[row] as usize;
-    if !world.spatial_enabled[i] {
-        return;
-    }
+    let i = world.filtered.voice_at(row);
     let slot = world.emitter_slots[i] as usize;
-    let gain = world.filtered.update_row(row, results.cos_facing[slot]);
+    let cos = world.spatial_enabled[i].then(|| results.cos_facing[slot]);
+    let gain = world.filtered.update_row(row, cos);
     world.left_gains[i] *= gain;
     world.right_gains[i] *= gain;
 }

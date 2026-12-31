@@ -110,6 +110,9 @@ impl VoiceLpf<'_> {
     }
 }
 
+/// `FilteredVoiceWorld::voices` の印: ゲームパラメータのカーブでもこもる。
+const PARAM_LPF: u32 = 1 << 31;
+
 /// `FilteredVoiceWorld::rows` の「コーンを使わない」。
 const ROW_NONE: u16 = u16::MAX;
 
@@ -120,11 +123,12 @@ const ROW_NONE: u16 = u16::MAX;
 pub(super) struct FilteredVoiceWorld {
     /// ボイス (dense 添字) → 行。使わないボイスは [`ROW_NONE`]。
     rows: Vec<u16>,
-    /// 行 → ボイス (dense 添字)。
+    /// 行 → ボイス (dense 添字、最上位ビットは [`PARAM_LPF`])。
     voices: Vec<u32>,
     cones: Vec<ConeDef>,
     /// LPF の状態。NaN は「まだ鳴っていない」。
     states: Vec<f32>,
+    /// LPF の係数。[`PARAM_LPF`] の行では、コーンの計算までの間、こもりの量を置く。
     coefs: Vec<f32>,
     capacity: usize,
     sample_rate: f32,
@@ -156,11 +160,6 @@ impl FilteredVoiceWorld {
             + vec_cap_bytes(&self.coefs)
     }
 
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        self.voices.len()
-    }
-
     pub(super) fn take_overflow(&mut self) -> u32 {
         std::mem::take(&mut self.overflow)
     }
@@ -177,7 +176,8 @@ impl FilteredVoiceWorld {
         if let Some(&row) = self.rows.get(dense)
             && row != ROW_NONE
         {
-            self.voices[row as usize] = dense as u32;
+            let v = &mut self.voices[row as usize];
+            *v = *v & PARAM_LPF | dense as u32;
         }
     }
 
@@ -194,6 +194,7 @@ impl FilteredVoiceWorld {
             self.cones[row] = cone;
             self.states[row] = f32::NAN;
             self.coefs[row] = 1.0;
+            self.voices[row] &= !PARAM_LPF;
             return;
         }
         if self.voices.len() >= self.capacity {
@@ -207,6 +208,30 @@ impl FilteredVoiceWorld {
         self.coefs.push(1.0);
     }
 
+    /// カーブでこもらせるボイスにする (コーンが無ければ、LPF だけの行を足す)。満杯なら `false`。
+    pub(super) fn enable_param_lpf(&mut self, dense: usize) -> bool {
+        if self.rows[dense] == ROW_NONE {
+            if self.voices.len() >= self.capacity {
+                return false;
+            }
+            self.set(dense, Some(ConeDef::NONE));
+        }
+        let row = self.rows[dense] as usize;
+        self.voices[row] |= PARAM_LPF;
+        self.coefs[row] = 0.0;
+        true
+    }
+
+    /// カーブで求めたこもりの量を渡す。コーンの分と足して係数にするのは [`Self::update_row`]。
+    #[inline]
+    pub(super) fn set_param_amount(&mut self, dense: usize, amount: f32) {
+        if let Some(row) = self.row_of(dense)
+            && self.voices[row] & PARAM_LPF != 0
+        {
+            self.coefs[row] = amount;
+        }
+    }
+
     fn release(&mut self, dense: usize) {
         let row = std::mem::replace(&mut self.rows[dense], ROW_NONE);
         if row == ROW_NONE {
@@ -218,13 +243,26 @@ impl FilteredVoiceWorld {
         self.states.swap_remove(r);
         self.coefs.swap_remove(r);
         if let Some(&moved) = self.voices.get(r) {
-            self.rows[moved as usize] = row;
+            self.rows[(moved & !PARAM_LPF) as usize] = row;
         }
     }
 
-    /// コーンを使うボイス (行の順)。
-    pub(super) fn voices(&self) -> &[u32] {
-        &self.voices
+    /// 行の数。
+    pub(super) fn len(&self) -> usize {
+        self.voices.len()
+    }
+
+    /// 行のボイス (dense 添字)。
+    #[inline]
+    pub(super) fn voice_at(&self, row: usize) -> usize {
+        (self.voices[row] & !PARAM_LPF) as usize
+    }
+
+    /// カーブでこもらせるボイスか。
+    #[inline]
+    pub(super) fn has_param_lpf(&self, dense: usize) -> bool {
+        self.row_of(dense)
+            .is_some_and(|row| self.voices[row] & PARAM_LPF != 0)
     }
 
     #[inline]
@@ -233,10 +271,13 @@ impl FilteredVoiceWorld {
         (row != ROW_NONE).then_some(row as usize)
     }
 
-    /// 行の LPF の係数を決め、音量を返す。
+    /// 行の LPF の係数を決め、コーンの音量を返す。`cos_facing` が `None` (2D) ならコーンは効かない。
     #[inline]
-    pub(super) fn update_row(&mut self, row: usize, cos_facing: f32) -> f32 {
-        let (gain, amount) = self.cones[row].evaluate(cos_facing);
+    pub(super) fn update_row(&mut self, row: usize, cos_facing: Option<f32>) -> f32 {
+        let (gain, mut amount) = cos_facing.map_or((1.0, 0.0), |c| self.cones[row].evaluate(c));
+        if self.voices[row] & PARAM_LPF != 0 {
+            amount += self.coefs[row];
+        }
         self.coefs[row] = lpf_coef(amount, self.sample_rate);
         gain
     }
@@ -248,7 +289,7 @@ impl FilteredVoiceWorld {
     #[inline]
     pub(super) fn lpf(&mut self, dense: usize, src_channels: usize) -> Option<VoiceLpf<'_>> {
         let row = self.row_of(dense)?;
-        if self.cones[row].outer_lpf == 0 {
+        if self.cones[row].outer_lpf == 0 && self.voices[row] & PARAM_LPF == 0 {
             return None;
         }
         let coef = self.coefs[row];
@@ -341,8 +382,8 @@ mod tests {
         assert_eq!(w.len(), 2);
         for (dense, want) in [(1, 0.4), (3, 0.3)] {
             let row = w.row_of(dense).unwrap();
-            assert_eq!(w.voices()[row] as usize, dense);
-            assert!((w.update_row(row, -1.0) - want).abs() < 1e-2);
+            assert_eq!(w.voice_at(row), dense);
+            assert!((w.update_row(row, Some(-1.0)) - want).abs() < 1e-2);
         }
         assert_eq!((w.row_of(0), w.row_of(2)), (None, None));
 

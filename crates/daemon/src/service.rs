@@ -178,6 +178,9 @@ fn to_proto_notification(n: nezia_core::Notification) -> Kind {
         N::FilteredVoiceOverflow { count } => {
             Kind::FilteredVoiceOverflow(pb::FilteredVoiceOverflow { count })
         }
+        N::ParamVoiceOverflow { count } => {
+            Kind::ParamVoiceOverflow(pb::ParamVoiceOverflow { count })
+        }
     }
 }
 

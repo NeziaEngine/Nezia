@@ -1,4 +1,5 @@
 use super::cone::{ConeDef, FilteredVoiceWorld, VoiceLpf};
+use crate::param::{ParamCommand, ParamLinks, ParamSink, param_channel};
 
 /// 距離減衰モデル。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +168,8 @@ pub struct SpatialWorld {
 
     /// コーン / 内蔵 LPF を使うボイスだけの列。
     pub(super) filtered: FilteredVoiceWorld,
+    /// ゲームパラメータのつなぎを持つボイスだけの列 (最初の値を登録するまで無い)。
+    pub(super) params: ParamSink,
 
     /// リスナー（シングルトン）。
     pub listener: ListenerState,
@@ -213,6 +216,7 @@ impl SpatialWorld {
             right_gains: Vec::with_capacity(max_sources),
             doppler_pitches: Vec::with_capacity(max_sources),
             filtered: FilteredVoiceWorld::new(max_sources, max_filtered, sample_rate),
+            params: param_channel().1,
             listener: ListenerState::default(),
             sound_speed: DEFAULT_SOUND_SPEED,
         }
@@ -284,6 +288,9 @@ impl SpatialWorld {
         self.right_gains.swap_remove(dense_index);
         self.doppler_pitches.swap_remove(dense_index);
         self.filtered.swap_remove_voice(dense_index);
+        if let Some(p) = self.params.installed() {
+            p.swap_remove_voice(dense_index, self.emitter_slots.len());
+        }
     }
 
     // ── 空間コンポーネント setter ──
@@ -326,14 +333,14 @@ impl SpatialWorld {
         self.filtered.take_overflow()
     }
 
-    /// ボイスにかける内蔵 LPF (2D のボイスとコーンの無いボイスは `None`)。
+    /// ボイスにかける内蔵 LPF (コーンもこもりのカーブも効かないボイスは `None`)。
     #[inline]
     pub(crate) fn voice_lpf(
         &mut self,
         dense_index: usize,
         src_channels: usize,
     ) -> Option<VoiceLpf<'_>> {
-        if !self.spatial_enabled[dense_index] {
+        if !self.spatial_enabled[dense_index] && !self.filtered.has_param_lpf(dense_index) {
             return None;
         }
         self.filtered.lpf(dense_index, src_channels)
@@ -349,6 +356,47 @@ impl SpatialWorld {
     #[cfg(test)]
     pub(crate) fn cone_count(&self) -> usize {
         self.filtered.len()
+    }
+
+    // ── ゲームパラメータ ──
+
+    pub(crate) fn set_param_sink(&mut self, sink: ParamSink) {
+        self.params = sink;
+    }
+
+    pub(crate) fn param_command(&mut self, cmd: ParamCommand) {
+        if let Some(p) = self.params.world_mut() {
+            p.command(cmd, &self.emitter_slots);
+        }
+    }
+
+    /// ボイスにつなぎを付ける。コーンの設定 (`set_cone`) の後に呼ぶ。
+    pub(crate) fn attach_params(&mut self, dense_index: usize, links: &ParamLinks) {
+        let Some(p) = self.params.world_mut() else {
+            return;
+        };
+        if p.attach_voice(dense_index, self.emitter_slots[dense_index], links)
+            && p.has_low_pass(links)
+            && !self.filtered.enable_param_lpf(dense_index)
+        {
+            p.count_overflow();
+        }
+    }
+
+    pub(crate) fn detach_params(&mut self, dense_index: usize) {
+        if let Some(p) = self.params.installed() {
+            p.detach_voice(dense_index);
+        }
+    }
+
+    pub(crate) fn params_mut(&mut self) -> Option<&mut crate::param::ParamWorld> {
+        self.params.installed()
+    }
+
+    pub(crate) fn update_param_values(&mut self, frames: u64) {
+        if let Some(p) = self.params.installed() {
+            p.update_values(frames, &self.emitter_slots);
+        }
     }
 
     /// ボイスが属するエミッターのスロットを設定する。

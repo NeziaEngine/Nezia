@@ -118,6 +118,7 @@ pub const NEZIA_NOTIFICATION_VOICE_VIRTUALIZED: u8 = 12;
 pub const NEZIA_NOTIFICATION_VOICE_RESTORED: u8 = 13;
 pub const NEZIA_NOTIFICATION_LOOP_WRAPPED: u8 = 14;
 pub const NEZIA_NOTIFICATION_FILTERED_VOICE_OVERFLOW: u8 = 15;
+pub const NEZIA_NOTIFICATION_PARAM_VOICE_OVERFLOW: u8 = 16;
 
 /// ボイスの終了理由 (`NeziaNotification::reason`、`kind == VOICE_ENDED` のとき有効)。
 /// 0 = 自然終了 / 1 = 停止 / 2 = StopAll / 3 = 発音失敗。
@@ -141,6 +142,7 @@ pub type NeziaEndReason = u8;
 /// | `VOICE_STARTED` / `VOICE_VIRTUALIZED` / `VOICE_RESTORED` | ボイスを生んだ Playing の index | generation | — |
 /// | `LOOP_WRAPPED` | ボイスを生んだ Playing の index | generation | 前回の poll から先頭に戻った回数 |
 /// | `FILTERED_VOICE_OVERFLOW` | コーンを付けられなかったボイスの数 | — | — |
+/// | `PARAM_VOICE_OVERFLOW` | ゲームパラメータのカーブを付けられなかったボイスの数 | — | — |
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NeziaNotification {
@@ -248,6 +250,11 @@ impl NeziaNotification {
             },
             N::FilteredVoiceOverflow { count } => Self {
                 kind: NEZIA_NOTIFICATION_FILTERED_VOICE_OVERFLOW,
+                a: count,
+                ..Self::default()
+            },
+            N::ParamVoiceOverflow { count } => Self {
+                kind: NEZIA_NOTIFICATION_PARAM_VOICE_OVERFLOW,
                 a: count,
                 ..Self::default()
             },
@@ -535,6 +542,8 @@ impl NeziaEngineConfig {
             max_buses: self.max_buses as usize,
             max_reverbs: self.max_reverbs as usize,
             max_compressors: self.max_compressors as usize,
+            // ゲームパラメータの設定はまだ C ABI に出していない。
+            ..EngineConfig::default()
         }
     }
 

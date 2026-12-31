@@ -616,10 +616,12 @@ impl AudioThread {
         true
     }
 
-    /// 行を次の出番まで待たせる。雛形から作ったエフェクトと Send、コーンはここで返す。
+    /// 行を次の出番まで待たせる。雛形から作ったエフェクトと Send、コーン、ゲームパラメータの
+    /// つなぎはここで返す。
     fn park(&mut self, slot: u16, row: usize) {
         self.clear_templates(row);
         self.source_world.park(row);
+        self.spatial_world.detach_params(row);
         self.spatial_world.set_cone(row, None);
         self.source_world
             .set_sequence_tag(row, SequenceTag::hidden(slot));
@@ -683,6 +685,7 @@ impl AudioThread {
         self.spatial_world.set_doppler_level(row, def.doppler_level);
         self.spatial_world.set_curve_index(row, child.curve_index);
         self.spatial_world.set_enabled(row, spatial);
+        self.spatial_world.detach_params(row);
         self.spatial_world.set_cone(row, def.cone());
         if def.chain == CHAIN_NONE {
             return;
@@ -694,6 +697,9 @@ impl AudioThread {
             .get(def.chain)
             .filter(|c| c.owner == child.clip)
         {
+            if !chain.params[0].is_none() {
+                self.spatial_world.attach_params(row, &chain.params);
+            }
             attach_clip_chain(
                 &chain,
                 row,

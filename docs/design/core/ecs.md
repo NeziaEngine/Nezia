@@ -170,7 +170,7 @@ impl BusSystem {
 
 | スレッド | ECS (World + System) | 登録簿 (アセット) |
 |---|---|---|
-| サウンド | `SourceWorld` / `BusWorld` / `SpatialWorld` / `EffectWorld` (既存)、`EmitterWorld` / `TimedActionWorld` / `SequenceWorld` (0.3.x)、任意コンポーネント `FilteredVoiceWorld` (コーン + ボイス内蔵 LPF) | `ClipDef` 表・カーブ表・バッファ表 (制御スレッドから `ArcSwap` で共有、読み取り専用) |
+| サウンド | `SourceWorld` / `BusWorld` / `SpatialWorld` / `EffectWorld` (既存)、`EmitterWorld` / `TimedActionWorld` / `SequenceWorld` (0.3.x)、任意コンポーネント `FilteredVoiceWorld` (コーン + ボイス内蔵 LPF)、`ParamWorld` (ゲームパラメータ、0.4.x) | `ClipDef` 表・カーブ表・バッファ表 (制御スレッドから `ArcSwap` で共有、読み取り専用) |
 | 制御 | `PlayingWorld` + `PlayingSystem`、通知の差分取得 `NotificationSystem` | `SoundObjectWorld` / `EventWorld` / `SoundDictionary` / Switch Group |
 | ゲーム | — (ID の発行と共有 SoA への書き込み口のみ) | — |
 
@@ -213,4 +213,4 @@ CPU 処理を増やすことは積極的に採用する。ただし **増やす 
 | ファサード | — | `SoundEngine` |
 | アセット | — | `AudioBuffer`, `ClipDef` |
 | アセット登録簿 | `World` (一括処理しないもの) | `SoundObjectWorld`, `EventWorld` |
-| 任意コンポーネント | `World` | `FilteredVoiceWorld` |
+| 任意コンポーネント | `World` | `FilteredVoiceWorld` / `ParamWorld` |

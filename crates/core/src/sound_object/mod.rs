@@ -20,6 +20,7 @@ use crate::buffer_pool::BufferId;
 use crate::bus::SendPosition;
 use crate::effect::{EffectId, MAX_EFFECTS_PER_SOURCE};
 use crate::entity::EntityId;
+use crate::param::{ClipParam, MAX_CLIP_PARAMS, NO_LINKS, ParamLinks};
 use crate::source::MAX_SENDS_PER_SOURCE;
 use crate::spatial::{AttenuationCurveId, AttenuationModel, ConeDef};
 
@@ -188,6 +189,8 @@ pub struct ClipParams {
     pub effects: [Option<ClipEffect>; MAX_CLIP_EFFECTS],
     /// Send の雛形 (前詰め)。`add_send` で追加する。
     pub sends: [Option<ClipSend>; MAX_CLIP_SENDS],
+    /// ゲームパラメータのつなぎ (前詰め)。`add_param` で追加する。
+    pub params: [Option<ClipParam>; MAX_CLIP_PARAMS],
 }
 
 impl ClipParams {
@@ -205,6 +208,7 @@ impl ClipParams {
             spatial: None,
             effects: [None; MAX_CLIP_EFFECTS],
             sends: [None; MAX_CLIP_SENDS],
+            params: [None; MAX_CLIP_PARAMS],
         }
     }
 
@@ -220,8 +224,16 @@ impl ClipParams {
         push_first_free(&mut self.sends, send)
     }
 
+    /// ゲームパラメータのつなぎを末尾に足す。上限 (`MAX_CLIP_PARAMS`) なら `false`。
+    #[must_use]
+    pub fn add_param(&mut self, param: ClipParam) -> bool {
+        push_first_free(&mut self.params, param)
+    }
+
     pub(crate) fn has_chain(&self) -> bool {
-        self.effects.iter().any(Option::is_some) || self.sends.iter().any(Option::is_some)
+        self.effects.iter().any(Option::is_some)
+            || self.sends.iter().any(Option::is_some)
+            || self.params.iter().any(Option::is_some)
     }
 }
 
@@ -235,7 +247,7 @@ fn push_first_free<T>(slots: &mut [Option<T>], v: T) -> bool {
     }
 }
 
-/// サウンドスレッドと共有するエフェクト / Send の雛形 (雛形を持つ Clip だけが使う)。
+/// サウンドスレッドと共有するエフェクト / Send / ゲームパラメータの雛形 (雛形を持つ Clip だけが使う)。
 ///
 /// 雛形の数はボイス側の上限 (チェーン 4 段・Send 4 本) で決まっているので、範囲ではなく
 /// 固定長の 1 件にまとめる (空き件の再利用が単純で、断片化しない)。`owner` は持ち主の
@@ -245,6 +257,7 @@ pub(crate) struct ChainDef {
     pub owner: SoundId,
     pub effects: [Option<ClipEffect>; MAX_CLIP_EFFECTS],
     pub sends: [Option<ClipSend>; MAX_CLIP_SENDS],
+    pub params: ParamLinks,
 }
 
 impl ChainDef {
@@ -255,11 +268,12 @@ impl ChainDef {
         },
         effects: [None; MAX_CLIP_EFFECTS],
         sends: [None; MAX_CLIP_SENDS],
+        params: NO_LINKS,
     };
 }
 
-// 8 (owner) + 16 × 4 (エフェクト) + 20 × 4 (Send)。
-const _: () = assert!(std::mem::size_of::<ChainDef>() <= 152);
+// 8 (owner) + 16 × 4 (エフェクト) + 20 × 4 (Send) + 4 × 4 (ゲームパラメータ)。
+const _: () = assert!(std::mem::size_of::<ChainDef>() <= 168);
 
 /// `ClipDef::chain` の「雛形なし」。
 pub(crate) const CHAIN_NONE: u32 = u32::MAX;

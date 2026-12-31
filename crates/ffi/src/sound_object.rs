@@ -12,7 +12,7 @@ use crate::types::{
 };
 use nezia_core::{
     ClipCone, ClipEffect, ClipParams, ClipSend, ClipSendTarget, ClipSpatial, MAX_CLIP_EFFECTS,
-    MAX_CLIP_SENDS, SendPosition, SequenceJoin, SequenceParams, SoundId,
+    MAX_CLIP_PARAMS, MAX_CLIP_SENDS, SendPosition, SequenceJoin, SequenceParams, SoundId,
 };
 
 /// サウンドオブジェクトのハンドル (`core::SoundId` の ABI ミラー)。
@@ -215,6 +215,7 @@ impl NeziaClipParams {
             }),
             effects,
             sends,
+            params: [None; MAX_CLIP_PARAMS],
         })
     }
 }

@@ -112,6 +112,8 @@ pub enum Command {
         slot: u32,
         row: crate::emitter::OverrideRow,
     },
+    /// ゲームパラメータの登録・解除と、エミッターの上書きの付け外し。
+    Param(crate::param::ParamCommand),
     /// すべてのボイスを停止する。
     StopAll,
     /// バスを生成する。EntityId はメインスレッド側で事前計算済み。

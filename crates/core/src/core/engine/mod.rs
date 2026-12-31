@@ -24,6 +24,9 @@ mod handle;
 mod live_params;
 mod metrics_api;
 mod notification_dispatch;
+mod param_api;
+#[cfg(test)]
+mod param_tests;
 mod playing_api;
 mod profiler;
 mod profiler_api;
@@ -105,6 +108,7 @@ pub(super) const CAPTURE_RING_SECONDS: f32 = 1.0;
 /// - [`playing_api`] — Playing 単位の制御 (音量・ピッチ・位置・一時停止・3D・Send・状態の取得)
 /// - [`dictionary_api`] — 名前 (論理 ID) の登録・`post_event_by_name`
 /// - [`switch_api`] — Switch Group の登録と値の設定
+/// - [`param_api`] — ゲームパラメータの登録と値の設定
 /// - [`event_api`] — Event の登録・`post_event`・`stop_playing`
 /// - [`direct_api`] — 停止・一時停止の直接経路 (エミッター / Playing) と順序柵
 /// - [`control`] — フレーム単位コマンドバッファと制御側の解決 (`update()`)
@@ -160,6 +164,8 @@ pub(crate) struct EngineCore {
     pub(super) dictionary: crate::dictionary::SoundDictionary,
     /// Switch Group の値 (全体 + エミッターごとの上書き)。
     pub(super) switches: crate::switch::SwitchWorld,
+    /// ゲームパラメータの登録簿 (最初の値を登録するまで確保しない)。
+    pub(super) params: crate::param::ParamHost,
     /// 実行中の Event (Playing)。同期モードでは制御スレッドの代わりにメインが更新する。
     pub(super) playings: crate::event::PlayingWorld,
     /// 直接経路 (停止・一時停止) の共有状態。サウンドスレッドと共有。
@@ -239,9 +245,12 @@ pub(crate) fn memory_budget(
     channels: u16,
 ) -> MemoryBudget {
     let channels = usize::from(channels.max(1));
-    let (core, _audio) = EngineCore::build(config, sample_rate as f32, channels);
+    let (mut core, _audio) = EngineCore::build(config, sample_rate as f32, channels);
+    let fixed_bytes = core.memory_stats().breakdown_total();
+    core.params.ensure_allocated();
     MemoryBudget {
-        fixed_bytes: core.memory_stats().breakdown_total(),
+        fixed_bytes,
+        game_param_bytes: core.memory_stats().breakdown_total() - fixed_bytes,
         capture_bytes: (capture_ring_samples(sample_rate as f32, channels)
             * std::mem::size_of::<f32>()) as u64,
         profiler_bytes: profiler::profiler_buffer_bytes(config.max_sources),
@@ -350,11 +359,13 @@ impl EngineCore {
         let master_bus_id = bus_world.master_entity();
 
         let source_world = SourceWorld::with_capacity(config.max_sources);
-        let spatial_world = SpatialWorld::with_filtered(
+        let mut spatial_world = SpatialWorld::with_filtered(
             config.max_sources,
             config.max_filtered_voices,
             device_sample_rate,
         );
+        let (param_install, param_sink) = crate::param::param_channel();
+        spatial_world.set_param_sink(param_sink);
         let effect_world = EffectWorld::new();
         let effect_worlds = EffectWorlds::with_capacity(config.max_reverbs, config.max_compressors);
 
@@ -483,6 +494,7 @@ impl EngineCore {
             events: crate::event::EventWorld::new(),
             dictionary: crate::dictionary::SoundDictionary::new(),
             switches: crate::switch::SwitchWorld::new(),
+            params: crate::param::ParamHost::new(config, device_sample_rate, param_install),
             playing_done_scratch: Vec::with_capacity(config.max_playing),
             playings,
             direct,

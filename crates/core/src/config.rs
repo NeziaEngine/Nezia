@@ -36,6 +36,15 @@ pub const DEFAULT_MAX_REVERBS: usize = 4;
 /// 既定の Compressor の上限。
 pub const DEFAULT_MAX_COMPRESSORS: usize = 4;
 
+/// 既定の、ゲームパラメータの種類の上限。
+pub const DEFAULT_MAX_GAME_PARAMS: usize = 128;
+
+/// 既定の、エミッターごとのゲームパラメータの値の上限 (全エミッターの合計)。
+pub const DEFAULT_MAX_PARAM_OVERRIDES: usize = 512;
+
+/// 既定の、ゲームパラメータのカーブを同時に使えるボイスの上限。
+pub const DEFAULT_MAX_PARAM_VOICES: usize = 256;
+
 /// 制御側の処理 (`update()` と通知の処理) をどのスレッドで回すか
 /// (`docs/design/core/threading.md` の「制御スレッドと実行モード」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -80,6 +89,17 @@ pub struct EngineConfig {
     /// 同時に使える Compressor の上限 (`0..=256`)。既定 4。1 個あたり約 33 KB
     /// (sidechain の入力バッファ)。超えると `add_effect` が `None` を返す。`0` なら使わない。
     pub max_compressors: usize,
+    /// ゲームパラメータの種類の上限。既定 128。`0` なら使わない。
+    ///
+    /// ゲームパラメータの 3 つの上限で決まるメモリは、最初の値を登録したときに確保する
+    /// (`MemoryBudget::game_param_bytes`)。
+    pub max_game_params: usize,
+    /// エミッターごとのゲームパラメータの値の上限 (全エミッターの合計)。既定 512。超えると
+    /// `set_emitter_game_param` が `false` を返す。
+    pub max_param_overrides: usize,
+    /// ゲームパラメータのカーブを同時に使えるボイスの上限。既定 256。超えたボイスはカーブなしで
+    /// 鳴り、`Notification::ParamVoiceOverflow` が届く。
+    pub max_param_voices: usize,
     /// 音が小さいボイスで、層つき ADPCM の上の層を省く (Audio LOD)。既定は有効。
     pub audio_lod: bool,
     /// 層を省いて増えるノイズの上限 (dBFS、実効値)。既定 -72。低いほど省かなくなる。
@@ -117,6 +137,12 @@ impl EngineConfig {
         }
         if self.max_reverbs > MAX_EFFECTS || self.max_compressors > MAX_EFFECTS {
             return Err("max_reverbs and max_compressors must be <= 256");
+        }
+        if self.max_game_params > crate::param::MAX_PARAMS {
+            return Err("max_game_params is too large");
+        }
+        if self.max_game_params + self.max_param_overrides >= u16::MAX as usize {
+            return Err("max_game_params + max_param_overrides must be < 65535");
         }
         if !(-200.0..=0.0).contains(&self.audio_lod_noise_db) {
             return Err("audio_lod_noise_db must be in -200..=0");
@@ -159,6 +185,8 @@ pub struct MemoryBudget {
     pub capture_bytes: u64,
     /// 初めて `set_profiling_enabled(true)` したときに加わる分。
     pub profiler_bytes: u64,
+    /// 初めてゲームパラメータを登録したときに加わる分。
+    pub game_param_bytes: u64,
 }
 
 impl Default for EngineConfig {
@@ -173,6 +201,9 @@ impl Default for EngineConfig {
             max_buses: DEFAULT_MAX_BUSES,
             max_reverbs: DEFAULT_MAX_REVERBS,
             max_compressors: DEFAULT_MAX_COMPRESSORS,
+            max_game_params: DEFAULT_MAX_GAME_PARAMS,
+            max_param_overrides: DEFAULT_MAX_PARAM_OVERRIDES,
+            max_param_voices: DEFAULT_MAX_PARAM_VOICES,
             audio_lod: true,
             audio_lod_noise_db: DEFAULT_AUDIO_LOD_NOISE_DB,
             update_mode: UpdateMode::Sync,

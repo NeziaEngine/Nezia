@@ -108,6 +108,10 @@ pub enum Notification {
     /// コーン / 内蔵 LPF を同時に使えるボイスの上限 (`EngineConfig::max_filtered_voices`) を超え、
     /// コーンなしで鳴らしたボイスがある。`count` は今回のコールバックでの数 (Sequence は子ごとに数える)。
     FilteredVoiceOverflow { count: u32 },
+    /// ゲームパラメータのカーブを同時に使えるボイスの上限 (`EngineConfig::max_param_voices`、
+    /// ローパスのカーブは `max_filtered_voices` も) を超え、カーブなしで鳴らしたボイスがある。
+    /// `count` の数え方は `FilteredVoiceOverflow` と同じ。
+    ParamVoiceOverflow { count: u32 },
 }
 
 const _: () = assert!(std::mem::size_of::<Notification>() <= 16);
@@ -145,11 +149,12 @@ pub enum NotificationKind {
     VoiceRestored = 13,
     LoopWrapped = 14,
     FilteredVoiceOverflow = 15,
+    ParamVoiceOverflow = 16,
 }
 
 impl NotificationKind {
     /// すべての種類 (値の順)。
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::VoiceEnded,
         Self::StreamingUnderrun,
         Self::CaptureOverflow,
@@ -166,6 +171,7 @@ impl NotificationKind {
         Self::VoiceRestored,
         Self::LoopWrapped,
         Self::FilteredVoiceOverflow,
+        Self::ParamVoiceOverflow,
     ];
 
     /// 値から種類を得る (範囲外は `None`)。
@@ -222,6 +228,7 @@ impl Notification {
             Self::VoiceRestored { .. } => NotificationKind::VoiceRestored,
             Self::LoopWrapped { .. } => NotificationKind::LoopWrapped,
             Self::FilteredVoiceOverflow { .. } => NotificationKind::FilteredVoiceOverflow,
+            Self::ParamVoiceOverflow { .. } => NotificationKind::ParamVoiceOverflow,
         }
     }
 }

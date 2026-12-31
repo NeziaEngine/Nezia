@@ -34,6 +34,7 @@ use crate::entity::EntityId;
 use crate::event::{EventAction, EventId, PlayingId};
 use crate::metrics::{DropoutStats, DspStats};
 use crate::notification::{Notification, NotificationKind};
+use crate::param::{GameParamCurveId, GameParamDef, GameParamId, GameParamTarget};
 use crate::snapshot::SnapshotId;
 use crate::sound_object::{ClipParams, SequenceParams, SoundId};
 use crate::spatial::{AttenuationCurveId, AttenuationModel};
@@ -637,6 +638,64 @@ impl SoundEngine {
     /// エミッター単位のピッチ倍率。そのエミッターのすべてのボイスに掛かる。
     pub fn set_emitter_pitch(&mut self, id: EmitterId, pitch: f32) -> bool {
         self.core().set_emitter_pitch(id, pitch)
+    }
+
+    // ── ゲームパラメータ ──────────────────────────────────────
+    /// 値の種類を登録する。定義が不正・上限 (`EngineConfig::max_game_params`) なら `None`。
+    #[must_use]
+    pub fn register_game_param(&mut self, def: &GameParamDef) -> Option<GameParamId> {
+        self.core().register_game_param(def)
+    }
+
+    /// 登録を解除する。鳴っている音は、そのときの値のまま鳴り続ける。
+    pub fn unregister_game_param(&mut self, id: GameParamId) -> bool {
+        self.core().unregister_game_param(id)
+    }
+
+    /// 全体の値を書く。範囲外は丸める。無効な ID・自動の値・NaN なら `false`。
+    pub fn set_game_param(&mut self, id: GameParamId, value: f32) -> bool {
+        self.core().set_game_param(id, value)
+    }
+
+    /// エミッターの値を書く (全体の値より優先する)。無効な ID・自動の値・NaN、または上書きの上限
+    /// (`EngineConfig::max_param_overrides`) なら `false`。
+    pub fn set_emitter_game_param(
+        &mut self,
+        emitter: EmitterId,
+        id: GameParamId,
+        value: f32,
+    ) -> bool {
+        self.core().set_emitter_game_param(emitter, id, value)
+    }
+
+    /// 多数のエミッターの値をまとめて書く (毎フレーム用)。書けた数を返す。
+    pub fn batch_set_emitter_game_param(
+        &mut self,
+        id: GameParamId,
+        values: &[(EmitterId, f32)],
+    ) -> usize {
+        self.core().batch_set_emitter_game_param(id, values)
+    }
+
+    /// エミッターの値を外し、全体の値に戻す。上書きしていなければ `false`。
+    pub fn clear_emitter_game_param(&mut self, emitter: EmitterId, id: GameParamId) -> bool {
+        self.core().clear_emitter_game_param(emitter, id)
+    }
+
+    /// つなぎのカーブを作る。`points` は値の範囲に等間隔で並べた縦軸の値で、単位は `target` で
+    /// 決まる。点が無い・有限でない値がある・上限 (`MAX_PARAM_CURVES`) なら `None`。
+    #[must_use]
+    pub fn create_game_param_curve(
+        &mut self,
+        target: GameParamTarget,
+        points: &[f32],
+    ) -> Option<GameParamCurveId> {
+        self.core().create_game_param_curve(target, points)
+    }
+
+    /// カーブを破棄する。使っている Clip と鳴っている音には影響しない。
+    pub fn destroy_game_param_curve(&mut self, id: GameParamCurveId) -> bool {
+        self.core().destroy_game_param_curve(id)
     }
 
     /// Event を登録する。参照するサウンドオブジェクト・Snapshot・`PostEvent` の Event は
