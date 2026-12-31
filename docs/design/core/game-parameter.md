@@ -1,9 +1,9 @@
 # ゲームパラメータ (Game Parameter)
 
 > **0.4.x** (2026-12-31 決定)。[実装の手順](#実装の手順) の 1 (値・上書き・自動の値・Clip のつなぎ)、
-> 2 (バスの音量・エフェクトのつなぎ)、3 (C ABI と名前) まで済み。
+> 2 (バスの音量・エフェクトのつなぎ)、3 (C ABI と名前)、4 (Unity) まで済み。
 > 設計から変えた点と計測の結果は [手順 1](#手順-1-の実装メモ) / [手順 2](#手順-2-の実装メモ) /
-> [手順 3](#手順-3-の実装メモ) の実装メモ。
+> [手順 3](#手順-3-の実装メモ) / [手順 4](#手順-4-の実装メモ) の実装メモ。
 
 速度・体力・エンジン回転数のような **ゲームの値** で、鳴っている音の音量・ピッチ・こもりを連続的に変える。
 Wwise の RTPC、FMOD の Parameter、CRI ADX の AISAC に当たる。
@@ -245,8 +245,6 @@ CPU を増やすのは、どれも連続したメモリを読む処理に限る
 
 ## 公開 API
 
-Unity (手順 4) は案。
-
 ```rust
 impl SoundEngine {
     pub fn register_game_param(&mut self, def: &GameParamDef) -> Option<GameParamId>;
@@ -292,6 +290,7 @@ Unity:
 NeziaEngine.SetParameter(rpm, 3500f, car);      // この GameObject だけ
 NeziaEngine.SetParameter(rain, 0.8f);           // 全体
 NeziaEngine.SetParameter("rpm", 3500f, car);    // 名前でも呼べる
+NeziaEngine.ClearParameter(rpm, car);           // 全体の値に戻す
 ```
 
 - `NeziaGameParameter` アセット: 名前・種類 (ゲームが書く / 距離 / 向き)・範囲・初期値・上がる / 下がる時間。
@@ -324,7 +323,7 @@ NeziaEngine.SetParameter("rpm", 3500f, car);    // 名前でも呼べる
 | 1 **(済)** | core: 値・上書き・自動の値・Clip のつなぎ | 下のテストとベンチ。ゲインの段差の測定 |
 | 2 **(済)** | core: バスの音量・エフェクトのつなぎ | Snapshot と同時に使うテスト |
 | 3 **(済)** | FFI + 名前での指定 | C ABI の結合テスト |
-| 4 | Unity: アセット・Inspector・`SetParameter` | Play Mode のテスト |
+| 4 **(済)** | Unity: アセット・Inspector・`SetParameter` | Play Mode のテスト |
 | 5 | daemon / Editor の試聴で値を動かす | — |
 
 **テスト**: 上書きが全体に勝つ / エミッターのスロット再利用で値が残らない / 鳴り始めから正しい値 /
@@ -421,6 +420,25 @@ C ABI は `crates/ffi/src/game_param.rs`。
 - **結果コード**: NaN は `InvalidArgument`。無効な ID・自動の値・上書きの上限は、どれも `InvalidHandle` で返る。
 - 設定 3 項目 (`max_game_params` / `max_param_overrides` / `max_param_voices`) と、`NeziaMemoryBudget` の
   `game_param_bytes` を足した。構造体の大きさが変わるので、ラッパー側はバインディングと一緒に更新する。
+
+### 手順 4 の実装メモ
+
+Unity 側の `NeziaGameParameter` アセットと、`NeziaEngine.SetParameter` / `ClearParameter`。
+
+- **カーブの横軸は値そのもの** (0〜8000 rpm など)。0〜1 に直した値では、描くときに実際の値が分からないため。
+  登録時に範囲を 64 等分点で読み、ネイティブの表に渡す。
+- **名前は C# 側でアセットに直す**。GameObject の値をアセットごとに持つので、core の名前は使わない。
+  ハッシュの計算は同じ (小文字化した FNV-1a 32bit)。引いた結果は覚えておく。
+- **定義は登録後に変えられない** ので、Inspector で範囲などを変えたら登録し直し、全体の値・GameObject の値・
+  使っているサウンドとバスのつなぎを移す。鳴っている音は、変える前の値のまま鳴り終わる。
+- **上書きの枠を使うのは、エミッターがある GameObject だけ**。鳴らしていない GameObject の値は C# 側にだけ持つ。
+- **カーブは、つないだらすぐ破棄する**。使っているつなぎがなくなるまで解放されないので、ラッパーは寿命を管理しない。
+- バスには全体の値しか効かないので、距離・向きの値をつなぐと Mixer の検証で警告する。
+- `NeziaAudioSource` で `useClipDefaults` がオフのときは、コーンと同じく効かない (AudioSource 互換のため)。
+- **課題: カーブを一度に大量に返すと、直後のコマンドが遅れる**。返すコマンド (`RetireCurve`) は 1 本に 1 件で、
+  コマンドリングは 128 件なので、1 回のコールバックで運べるのもそこまで。Unity で 500 件の Clip を登録し直した
+  直後の再生は約 24 ms (つなぎなしは約 5 ms)、6000 件では 160〜305 ms 後に聞こえた。返す番号をためて、
+  1 件のコマンドに 64 本ぶんのビットを載せれば、上限の 4,096 本でも 64 件で済む (未対応)。
 
 ## 関連ドキュメント
 
