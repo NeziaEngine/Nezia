@@ -784,10 +784,12 @@ ListenerState:                      48B（right フィールド追加後）
 
 既存のスレッドモデルを踏襲する。
 
-- **メインスレッド**: `set_listener()` / `set_source_spatial()` を呼び出してコマンドをリングバッファに積む
-- **サウンドスレッド**: コールバック冒頭でコマンドをドレインして `SourceWorld` を更新し、直後の `SourceSystem::update()` で参照する
+- **リスナーの位置・向き・速度**: メインスレッドが最新の値を持ち、変えるたびに全体を triple buffer で渡す ([threading.md](threading.md))
+- **エミッターの位置・速度・向き**: 共有 atomic SoA に直接書く ([emitter.md](emitter.md))
+- **そのほかの設定** (フォーカス・音速など): コマンドをリングバッファに積む
+- **サウンドスレッド**: コールバック冒頭でコマンドと最新のリスナーを取り込み、空間計算で参照する
 
-`ListenerState` と SoA フィールドはすべてサウンドスレッド専有であり、ロック不要。
+サウンドスレッドが計算に使う `SpatialWorld` (`ListenerState` を含む) はサウンドスレッド専有であり、ロック不要。
 
 ---
 
@@ -852,9 +854,9 @@ let advance = pitch * doppler_pitches[i] * rate_ratio;
 
 | データ | 経路 | API |
 |---|---|---|
-| リスナー速度（毎フレーム） | listener triple buffer に同居（pose と同 publish） | `set_listener_velocity(vel)` |
-| ソース速度（バッチ・毎フレーム） | 専用 triple buffer（positions と同パターン） | `batch_set_source_velocities(updates)` |
-| Doppler レベル（低頻度） | コマンド | `set_source_doppler_level(id, level)` |
+| リスナー速度（毎フレーム） | listener triple buffer に同居（公開のたびに位置・向きと合わせて全体を書く） | `set_listener_velocity(vel)` |
+| エミッターの速度（毎フレーム） | 共有 atomic SoA（位置と同じ。[emitter.md](emitter.md)） | `batch_set_emitter_transforms(updates)` / `set_emitter_velocity(id, vel)` |
+| Doppler レベル（低頻度） | コマンド | `set_playing_doppler_level(playing, level)` |
 | 音速（極めて低頻度） | コマンド | `set_sound_speed(speed)` |
 
 ### SIMD 化の現状
