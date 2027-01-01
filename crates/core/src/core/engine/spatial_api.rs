@@ -8,20 +8,18 @@ impl EngineCore {
     /// triple buffer 経由で publish するため、リングバッファ詰まりで失敗しない。
     /// `forward` / `up` はメインスレッドで正規化してから受け渡す。
     pub fn set_listener(&mut self, position: [f32; 3], forward: [f32; 3], up: [f32; 3]) {
-        let buf = self.listener_input.input_buffer_mut();
-        buf.update(position, forward, up);
-        self.listener_input.publish();
+        self.listener.update(position, forward, up);
+        self.listener_input.write(self.listener);
     }
 
     /// SP-10: リスナーの速度ベクトル (m/s) を更新する。Doppler 計算に使用される。
     ///
     /// `set_listener` と同じ triple buffer に乗るため、両者は順序を問わず
-    /// 同フレーム内で呼び出して構わない。最後の publish で 1 回まとめて反映される。
+    /// 同フレーム内で呼び出して構わない。位置・向きは最後に設定した値のまま変わらない。
     /// 既定値 `[0,0,0]` では Doppler 効果は発生しない。
     pub fn set_listener_velocity(&mut self, velocity: [f32; 3]) {
-        let buf = self.listener_input.input_buffer_mut();
-        buf.velocity = velocity;
-        self.listener_input.publish();
+        self.listener.velocity = velocity;
+        self.listener_input.write(self.listener);
     }
 
     /// SP-06: リスナーフォーカスを設定する（変更時のみ呼び出す）。

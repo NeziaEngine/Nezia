@@ -21,6 +21,8 @@ mod effect_limit_tests;
 mod emitter_api;
 mod event_api;
 mod handle;
+#[cfg(test)]
+mod listener_tests;
 mod live_params;
 mod metrics_api;
 mod notification_dispatch;
@@ -130,6 +132,9 @@ pub(crate) struct EngineCore {
     /// Source 起点 Send を持つボイスのビットセット (スロット index)。ボイス終了時の
     /// Send 解放を、持っているボイスだけに絞るために使う。
     pub(super) source_has_sends: Vec<u64>,
+    /// 最後に設定されたリスナー。triple buffer の書き込み先には古い値が入っているので、
+    /// 一部だけを変えるときも、ここから全体を書く。
+    pub(super) listener: ListenerState,
     /// リスナー姿勢の triple buffer 入力側（newest-wins, alloc 無し）。
     pub(super) listener_input: triple_buffer::Input<ListenerState>,
     /// エミッターの発行・回収 (メインスレッド)。
@@ -491,6 +496,7 @@ impl EngineCore {
             notification_consumer,
             end_state,
             source_has_sends: vec![0; config.max_sources.div_ceil(64).max(1)],
+            listener: ListenerState::default(),
             listener_input,
             emitters: EmitterAllocator::with_capacity(config.max_emitters),
             emitter_shared,
